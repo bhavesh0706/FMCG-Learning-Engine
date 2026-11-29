@@ -97,7 +97,10 @@ services:
       FMCG_MAX_UPLOAD_MB: ${FMCG_MAX_UPLOAD_MB:-500}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # Same settings as before, all optional
-      FMCG_WHISPER_MODEL: ${FMCG_WHISPER_MODEL:-small}
+      FMCG_WHISPER_MODEL: ${FMCG_WHISPER_MODEL:-large-v3-turbo}
+      FMCG_WHISPER_FALLBACK_MODEL: ${FMCG_WHISPER_FALLBACK_MODEL:-small}
+      # Whisper models on the ai_models volume: downloaded once, kept across restarts
+      FMCG_WHISPER_CACHE: /srv/ai_service/models/whisper
       FMCG_ANALYSIS_WORKERS: ${FMCG_ANALYSIS_WORKERS:-1}
     extra_hosts:
       - "host.docker.internal:host-gateway"

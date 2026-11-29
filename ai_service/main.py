@@ -27,7 +27,8 @@ Settings (environment variables)
     OPENAI_API_KEY        required when USE_OLLAMA=false
     OPENAI_MODEL          default gpt-4o-mini
     OLLAMA_URL            default http://127.0.0.1:11434/api/generate
-    FMCG_REPORT_MODEL, FMCG_OLLAMA_KEEP_ALIVE, FMCG_WHISPER_MODEL, FMCG_LANGUAGES,
+    FMCG_REPORT_MODEL, FMCG_OLLAMA_KEEP_ALIVE, FMCG_WHISPER_MODEL, FMCG_WHISPER_FALLBACK_MODEL,
+    FMCG_WHISPER_CACHE, FMCG_LANGUAGES,
     FMCG_BRAND_HINTS, FMCG_DENOISE, ... work exactly as before.
 """
 
@@ -87,7 +88,7 @@ MAX_CONCURRENT = max(1, int(os.environ.get("AI_MAX_CONCURRENT", "1") or 1))
 # Loading these imports loads Whisper once, at startup (not on the first upload).
 from services import ollama_service  # noqa: E402
 from services.ollama_service import analyze_feedback  # noqa: E402
-from services.whisper_service import MODEL_NAME as WHISPER_MODEL  # noqa: E402
+from services.whisper_service import whisper as whisper_models  # noqa: E402
 
 from pipeline import MediaError, analyze_media  # noqa: E402
 
@@ -148,7 +149,9 @@ def health():
     return {
         "status": "healthy",
         "service": "ai",
-        "whisper_model": WHISPER_MODEL,
+        # The model transcribing now (the backend shows this); details below.
+        "whisper_model": whisper_models.active,
+        "whisper": whisper_models.status_info(),
         "llm_provider": ollama_service.PROVIDER,
         "llm_model": ollama_service.MODEL,
         "report_model": report_model,

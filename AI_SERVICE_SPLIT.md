@@ -108,6 +108,30 @@ docker compose up -d --build
 
 All the existing `FMCG_*` settings (Whisper model, languages, brand hints, denoise, report model…) work as before. Set them on the AI service (terminal 1).
 
+### Whisper models: primary with automatic fallback
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FMCG_WHISPER_MODEL` | `large-v3-turbo` | Primary transcription model |
+| `FMCG_WHISPER_FALLBACK_MODEL` | `small` | Used if the primary can't load, or fails while transcribing (`none` = no fallback) |
+| `FMCG_WHISPER_DEVICE` / `FMCG_WHISPER_COMPUTE_TYPE` | `cpu` / `int8` | As before |
+| `FMCG_WHISPER_CACHE` | Hugging Face cache (`~/.cache/huggingface/hub`) | Where models are downloaded; Docker uses `/srv/ai_service/models/whisper` (the `ai_models` volume) |
+
+- **Start-up:** the primary model loads. If it can't (download, files, memory), the fallback loads and the service keeps running. If both fail, start-up fails: it never pretends to transcribe.
+- **While transcribing:** if the primary model fails with a model/runtime error, it is released, the fallback loads once, and the same audio part is transcribed again. The fallback then stays active until the next restart. Errors another model can't fix (bad arguments, unreadable audio) are reported as they are, without switching.
+- **Translation:** large-v3-turbo can't do Whisper's own translation. That is only the last step of the translation chain (IndicTrans2 / NLLB, then Qwen come first); when it is needed, the fallback model is loaded for that one call and released.
+- **One model in memory** at a time (except that translation step).
+- `GET /health` shows `whisper_model` (the active model) and `whisper`: primary, fallback, active model, status (`ready` / `fallback` / `failed`) and the fallback reason. The log says which model processed each recording.
+
+Download the model once, in the AI service's own environment (it is then reused after restarts; `small` stays for the fallback):
+
+```bash
+cd ai_service
+.venv/bin/python -c "from faster_whisper.utils import download_model; print(download_model('large-v3-turbo'))"
+```
+
+Tests: `cd ai_service && .venv/bin/python -m unittest discover -s tests -t .`
+
 ## How it was tested
 
 The original code and the new split code (with `ai_service` running from its own folder) were run on the same 6 min 40 s recording (3 parts, one of them silent), with fixed stand-ins for Whisper and Ollama. The results matched:

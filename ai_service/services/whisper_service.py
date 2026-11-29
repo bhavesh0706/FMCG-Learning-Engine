@@ -11,11 +11,12 @@ Flow for every recording:
             understands Indian languages written in English letters
             ("swad manhe khoog gamyo")
          c. Whisper's own speech-to-English translation, only as the last fallback
-            (the small model often gets meaning wrong, e.g. turns praise into criticism)
+            (the small model often gets meaning wrong, e.g. turns praise into criticism;
+            large-v3-turbo can't translate, so the fallback model does this step)
                                       -> english_transcript (same timestamps style)
 
-Better recognition for Indian languages (no translation needed from Whisper):
-    $env:FMCG_WHISPER_MODEL = "large-v3-turbo"
+Models: large-v3-turbo by default, with "small" as the automatic fallback
+(FMCG_WHISPER_MODEL / FMCG_WHISPER_FALLBACK_MODEL; see whisper_models.py).
 
 `transcribe()` keeps its old return type (a list of {start, end, text}) and now
 returns English, so the existing analysis pipeline works without changes.
@@ -34,7 +35,7 @@ import re
 import sys
 from typing import Optional
 
-from faster_whisper import WhisperModel, decode_audio
+from faster_whisper import decode_audio
 
 from services.audio_cleanup import prepare_audio
 # Translation runs in a separate helper process, so a crash or stall there can never
@@ -46,10 +47,11 @@ from services import ollama_service
 # Language Whisper actually used in its latest transcription (when not forced).
 _last_language: Optional[str] = None
 
-# Same model as before (multilingual "small", CPU, int8).
-MODEL_NAME = os.environ.get("FMCG_WHISPER_MODEL", "small").strip() or "small"
-print(f"Loading Whisper model: {MODEL_NAME}")
-model = WhisperModel(MODEL_NAME, device="cpu", compute_type="int8")
+# The Whisper model: large-v3-turbo with "small" as automatic fallback (whisper_models.py).
+# Loaded now, at start-up, as before; if the primary model can't load, the fallback is used.
+from services.whisper_models import manager as whisper  # noqa: E402
+
+whisper.load()
 
 SAMPLE_RATE = 16000
 
@@ -263,16 +265,21 @@ def choose_language(all_language_probs) -> dict:
 def detect_language(audio_path_or_array) -> dict:
     """Detect the spoken language from Whisper's full distribution."""
     audio = _load(audio_path_or_array)
-    try:
-        _, _, all_probs = model.detect_language(
-            audio=audio,
-            vad_filter=True,  # ignore silence, which otherwise looks like random languages
-            language_detection_segments=DETECTION_WINDOWS,
-        )
-    except (AttributeError, TypeError):
-        # Older faster-whisper: detection still runs inside transcribe(), before any text.
-        _, info = model.transcribe(audio, vad_filter=True, beam_size=1)
-        all_probs = info.all_language_probs or [(info.language, info.language_probability)]
+
+    def detect(model):
+        try:
+            _, _, probs = model.detect_language(
+                audio=audio,
+                vad_filter=True,  # ignore silence, which otherwise looks like random languages
+                language_detection_segments=DETECTION_WINDOWS,
+            )
+            return probs
+        except (AttributeError, TypeError):
+            # Older faster-whisper: detection still runs inside transcribe(), before any text.
+            _, info = model.transcribe(audio, vad_filter=True, beam_size=1)
+            return info.all_language_probs or [(info.language, info.language_probability)]
+
+    all_probs = whisper.run(detect)
 
     result = choose_language(all_probs)
 
@@ -412,15 +419,20 @@ def retry_transcription(audio, task: str) -> list[dict]:
         f"(task={task}, automatic language detection)..."
     )
     global _last_language
-    segments, info = model.transcribe(
-        audio,
-        language=None,
-        task=task,
-        beam_size=8,
-        vad_filter=False,
-        condition_on_previous_text=True,
-        **{**LOOP_SAFE, "temperature": 0.0},
-    )
+
+    def run(model):
+        segments, info = model.transcribe(
+            audio,
+            language=None,
+            task=task,
+            beam_size=8,
+            vad_filter=False,
+            condition_on_previous_text=True,
+            **{**LOOP_SAFE, "temperature": 0.0},
+        )
+        return list(segments), info  # decode here, so a model error is caught by the fallback
+
+    segments, info = whisper.run_task(task, run)
     results = []
     for s in segments:
         text = s.text.strip()
@@ -481,18 +493,23 @@ def _echoes_prompt(segments: list[dict], lang: str) -> bool:
 def _transcribe_once(audio, language: str, task: str, hotwords, vad: bool = True, prompt: Optional[str] = None) -> list[dict]:
     """prompt: "" = no starting hint; None = the language's script hint (SCRIPT_PROMPTS)."""
     global _last_language
-    segments, info = model.transcribe(
-        audio,
-        language=language,          # fixed, so Whisper doesn't re-guess per window
-        task=task,                  # "transcribe" (same language) or "translate" (to English)
-        beam_size=5,
-        vad_filter=vad,
-        condition_on_previous_text=False,  # stops repeated / invented lines
-        hotwords=hotwords or None,  # brand names to listen for
-        # Keeps Whisper writing the speaker's own language and script (see SCRIPT_PROMPTS).
-        initial_prompt=prompt if prompt is not None else (SCRIPT_PROMPTS.get(language) if task == "transcribe" else None),
-        **LOOP_SAFE,
-    )
+
+    def run(model):
+        segments, info = model.transcribe(
+            audio,
+            language=language,          # fixed, so Whisper doesn't re-guess per window
+            task=task,                  # "transcribe" (same language) or "translate" (to English)
+            beam_size=5,
+            vad_filter=vad,
+            condition_on_previous_text=False,  # stops repeated / invented lines
+            hotwords=hotwords or None,  # brand names to listen for
+            # Keeps Whisper writing the speaker's own language and script (see SCRIPT_PROMPTS).
+            initial_prompt=prompt if prompt is not None else (SCRIPT_PROMPTS.get(language) if task == "transcribe" else None),
+            **LOOP_SAFE,
+        )
+        return list(segments), info  # decode here, so a model error is caught by the fallback
+
+    segments, info = whisper.run_task(task, run)
     results = []
     for s in segments:
         text = s.text.replace("\ufffd", "").strip()  # "�": a broken character, never speech
@@ -825,6 +842,7 @@ def transcribe_multilingual(audio_path, language: Optional[str] = None) -> dict:
     language: pass a code (e.g. "hi") to skip detection, for example to reuse the
               language detected on the first part for every later part.
     """
+    whisper.begin_recording()  # records which Whisper model(s) processed this audio
     # Measure background noise and remove it if the recording is noisy
     # (see audio_cleanup.py; controlled by FMCG_DENOISE).
     if isinstance(audio_path, (str, bytes)) or hasattr(audio_path, "__fspath__"):
@@ -938,6 +956,8 @@ def transcribe_multilingual(audio_path, language: Optional[str] = None) -> dict:
             f"{segment['text']}"
         )
     print("==========================================\n")
+    used = whisper.used_models()
+    print(f"Whisper model used for this audio: {', '.join(used) or 'none'}")
 
     return {
         "language": lang,
@@ -950,6 +970,7 @@ def transcribe_multilingual(audio_path, language: Optional[str] = None) -> dict:
         "original_transcript": original,
         "english_transcript": english,
         "translation_engine": translation_engine,
+        "whisper_models": used,
     }
 
 
