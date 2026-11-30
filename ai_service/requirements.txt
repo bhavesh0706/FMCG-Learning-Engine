@@ -8,5 +8,5 @@ cryptography==50.0.2     # decrypts OPENAI_API_KEY_ENC (services/secret_store.py
 numpy==2.5.3
 faster-whisper==1.2.1    # brings ctranslate2, av, onnxruntime, tokenizers, huggingface_hub
 onnxruntime==1.30.0
-av==18.1.0               # faster-whisper 1.2.1 calls av.open(metadata_errors=...), removed in PyAV 19
+av==18.1.1               # faster-whisper 1.2.1 calls av.open(metadata_errors=...), removed in PyAV 19 (18.1.0 was yanked)
 sherpa-onnx>=1.12        # main-speaker isolation (speaker_isolation.py)
