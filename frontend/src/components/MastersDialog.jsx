@@ -49,6 +49,32 @@ export default function MastersDialog({ onClose }) {
           </div>
         </fieldset>
       ))}
+      {lists && (lists.occupation || []).length > 0 && (
+        <fieldset className="assign-group">
+          <legend>Occupations by respondent type</legend>
+          <p className="muted small">The respondent form offers only the occupations ticked for the chosen respondent type. None ticked = every type.</p>
+          <div className="occ-map">
+            {(lists.occupation || []).filter((o) => o.is_active).map((o) => (
+              <div key={o.id} className="occ-map-row">
+                <strong>{o.name}</strong>
+                <span className="master-chips">
+                  {(lists.respondent_type || []).filter((t) => t.is_active).map((t) => {
+                    const on = (o.respondent_types || []).includes(t.name);
+                    return (
+                      <button key={t.id} type="button" className={`master-chip${on ? " is-on" : " is-off"}`} aria-pressed={on}
+                        onClick={async () => {
+                          const next = on ? o.respondent_types.filter((x) => x !== t.name) : [...(o.respondent_types || []), t.name];
+                          await changeMaster("occupation", o.id, { respondent_types: next }).catch((err) => setError(errorText(err, "Couldn't change it.")));
+                          load();
+                        }}>{t.name}</button>
+                    );
+                  })}
+                </span>
+              </div>
+            ))}
+          </div>
+        </fieldset>
+      )}
       <LovLists onError={setError} />
     </Modal>
   );

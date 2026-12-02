@@ -45,6 +45,8 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+
+from app.services.text_limits import PersonName
 from sqlalchemy.orm import Session
 
 from app.database.database import get_db
@@ -381,7 +383,7 @@ def survey_counts(db: Session, condition, tz_offset_minutes: int = 330) -> dict:
 
 
 class SignupIn(BaseModel):
-    name: str = Field(min_length=2, max_length=150)
+    name: PersonName
     identifier: str = Field(min_length=3, max_length=190)
     password: str = Field(min_length=8, max_length=128)
 

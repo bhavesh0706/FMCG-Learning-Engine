@@ -21,7 +21,10 @@ router = APIRouter(tags=["Masters"])
 
 
 def _out(v: MasterValue) -> dict:
-    return {"id": v.id, "name": v.name, "is_active": bool(v.is_active), "position": v.position}
+    out = {"id": v.id, "name": v.name, "is_active": bool(v.is_active), "position": v.position}
+    if v.kind == "occupation":
+        out["respondent_types"] = v.respondent_types or []  # empty = every respondent type
+    return out
 
 
 @router.get("/masters")
@@ -43,6 +46,8 @@ class MasterIn(BaseModel):
 class MasterPatch(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=80)
     is_active: Optional[bool] = None
+    # Occupations: the respondent types it applies to ([] = every type)
+    respondent_types: Optional[list[str]] = Field(default=None, max_length=50)
 
 
 def _kind(kind: str) -> str:
@@ -75,6 +80,14 @@ def change_value(kind: str, value_id: int, body: MasterPatch, request: Request, 
         v.name = " ".join(body.name.split())
     if body.is_active is not None:
         v.is_active = 1 if body.is_active else 0
+    if body.respondent_types is not None:
+        if kind != "occupation":
+            raise HTTPException(status_code=400, detail="Only occupations are linked to respondent types.")
+        known = {n.lower(): n for (n,) in db.query(MasterValue.name).filter(MasterValue.kind == "respondent_type")}
+        unknown = [t for t in body.respondent_types if t.strip().lower() not in known]
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"Unknown respondent type: {', '.join(unknown)}.")
+        v.respondent_types = list(dict.fromkeys(known[t.strip().lower()] for t in body.respondent_types)) or None
     db.commit()
     audit.note(request, summary=f"Changed “{v.name}” in {KINDS[kind]}")
     return _out(v)

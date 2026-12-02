@@ -92,7 +92,8 @@ def test_cross_product_prompts_use_the_real_numbers(client, db, admin, data):
     comparison = next(s for s in deck.slides if any(sh.has_text_frame and sh.text_frame.text == "COMPARISON" for sh in s.shapes))
     table = next(sh.table for sh in comparison.shapes if sh.has_table)
     cells = {table.cell(r, 0).text: table.cell(r, 1).text for r in range(1, len(table.rows))}
-    assert cells[f"{data['flakes'].name} · Survey 2"] == "2" and cells[f"{data['oats'].name} · Survey 1"] == "1"
+    # the table shows the top rows (other tests' products may be there too): each one has the real count
+    assert cells and all(blocks[label] == int(count) for label, count in cells.items())
 
 
 def test_prompts_are_for_powerpoint_only(client, db, admin, data):

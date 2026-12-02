@@ -10,7 +10,7 @@ Catalog management belongs to the organization (its portal's Catalog page).
 """
 
 import pytest
-from conftest import _unique, auth, make_user, open_round
+from conftest import end_live_surveys, _unique, auth, make_user, open_round
 
 from app.database.models import Category, Notification, Product
 
@@ -90,7 +90,8 @@ def test_every_organization_change_notifies_the_admins_with_what_changed(client,
     cid = client.post("/categories", headers=auth(org), json={"name": _unique("Drinks ")}).json()["id"]
     pid = client.post("/products", headers=auth(org), json={"category_id": cid, "name": "Mango Lassi", "sku": _unique("LAS-")}).json()["id"]
     open_round(db, db.get(Product, pid))  # admins see the product (and its changes) once a round has started
-    client.put(f"/products/{pid}", headers=auth(org), json={"name": "Mango Lassi 200 ml", "category_id": product.category_id})
+    client.put(f"/products/{pid}", headers=auth(org), json={"name": "Mango Lassi 200 ml"})  # a product keeps its category
+    end_live_surveys(db)  # a product can't be deactivated while its survey collects
     client.delete(f"/products/{pid}", headers=auth(org))
     client.put(f"/products/{pid}", headers=auth(org), json={"is_active": True})
     client.put(f"/categories/{cid}", headers=auth(org), json={"name": "Dairy drinks"})
@@ -108,7 +109,6 @@ def test_every_organization_change_notifies_the_admins_with_what_changed(client,
         ], titles
     update = _bell(db, admin)[1]
     assert "Name: Mango Lassi → Mango Lassi 200 ml" in update.data["changes"]
-    assert any(c.startswith("Category: Drinks") for c in update.data["changes"])
     assert update.data["product_id"] == pid and update.data["action"] == "updated"
     assert "Mango Lassi 200 ml" in update.message
 
@@ -117,6 +117,7 @@ def test_deletions_are_reported_by_name(client, db, admin, org):
     cid = client.post("/categories", headers=auth(org), json={"name": _unique("Temp ")}).json()["id"]
     pid = client.post("/products", headers=auth(org), json={"category_id": cid, "name": "Typo Prodcut"}).json()["id"]
     open_round(db, db.get(Product, pid))  # the admins had seen it
+    end_live_surveys(db)  # a product can't be deactivated while its survey collects
     client.delete(f"/products/{pid}", headers=auth(org))
     client.delete(f"/products/{pid}/permanent", headers=auth(org))
     last = _bell(db, admin)[-1]
@@ -144,3 +145,14 @@ def test_only_active_admins_are_notified(client, db, admin, org, alice, product)
     client.put(f"/products/{product.id}", headers=auth(org), json={"description": "New pack"})
     assert len(_bell(db, admin)) == 1
     assert _bell(db, retired) == [] and _bell(db, alice) == [] and _bell(db, org) == []
+
+def test_a_product_cant_be_deactivated_while_its_survey_collects(client, db):
+    from conftest import open_round
+
+    org = make_user(db, role="client")
+    cid = client.post("/categories", headers=auth(org), json={"name": _unique("Live ")}).json()["id"]
+    pid = client.post("/products", headers=auth(org), json={"category_id": cid, "name": _unique("Live product ")}).json()["id"]
+    open_round(db, db.get(Product, pid))
+    r = client.delete(f"/products/{pid}", headers=auth(org))
+    assert r.status_code == 409 and "End the survey first" in r.json()["detail"]
+    assert client.put(f"/products/{pid}", headers=auth(org), json={"is_active": False}).status_code == 409

@@ -21,6 +21,8 @@ from typing import List, Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.services.text_limits import CustomerName
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -185,10 +187,7 @@ def _replayed(db: Session, model, client_uuid: Optional[str], owner_column: str,
 
 
 class RespondentCreate(BaseModel):
-    name: str = Field(
-        min_length=2,
-        max_length=150,
-    )
+    name: CustomerName  # letters only (other characters are removed)
 
     mobile: Optional[str] = Field(
         default=None,
@@ -642,6 +641,14 @@ def create_survey_response(
         action_plan_id = plan_for_survey(db, survey_round.id if survey_round else None, me_user, respondent.city)
     except PlanError as e:
         raise HTTPException(status_code=e.status, detail=str(e))
+    # The survey plan decides the audience (Internal only / External only): the survey person can't change it.
+    audience = body.audience
+    if action_plan_id:
+        from app.database.models import ActionPlan
+
+        plan = db.get(ActionPlan, action_plan_id)
+        if plan is not None and plan.audience in ("internal", "external"):
+            audience = plan.audience
     response = SurveyResponse(
         product_id=product.id,
         round_id=survey_round.id if survey_round else None,
@@ -659,7 +666,7 @@ def create_survey_response(
         location_accuracy=round(body.location_accuracy, 1) if body.location_accuracy is not None else None,
         location_captured_at=body.location_captured_at,
         location_source=body.location_source,
-        audience=body.audience,
+        audience=audience,
         status="draft",
         client_uuid=body.client_uuid,
     )

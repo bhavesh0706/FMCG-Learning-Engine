@@ -52,6 +52,8 @@ export const saveRecipe = (productId, recipe) => change(api.put(`/products/${pro
 // Recipe standards: the ingredients this product's recipe may use (backend api/recipes.py).
 export const setApprovedIngredients = (productId, ingredients) => data(api.put(`/products/${productId}/approved-ingredients`, { ingredients }));
 // Recipes a new recipe can start from: other products' recipes and saved versions.
+// The recipe being edited against its standards, without saving (POST /products/{id}/recipe/check)
+export const checkRecipeStandards = (productId, body) => data(api.post(`/products/${productId}/recipe/check`, body));
 export const getRecipeSources = (productId) => data(api.get(`/products/${productId}/recipe/sources`));
 // Recipe economics (server-side calculations): a proposed version against the current one, the
 // product's commercial targets, and the latest report's recipe recommendations ready to apply

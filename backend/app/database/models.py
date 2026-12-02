@@ -816,6 +816,9 @@ class MasterValue(AuditMixin, Base):
     id = record_no()
     kind = Column(String(30), nullable=False, index=True)  # occupation | sec_class | respondent_type
     name = Column(String(80), nullable=False)
+    # Occupations only: the respondent types it applies to (names); NULL / empty = every type.
+    # The respondent form offers only the occupations of the chosen respondent type.
+    respondent_types = Column(JSON, nullable=True)
     position = Column(Integer, nullable=False, default=0)
     is_active = Column(Integer, nullable=False, default=1)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

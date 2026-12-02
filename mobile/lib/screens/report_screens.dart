@@ -556,7 +556,13 @@ class _ProductReportPageState extends State<ProductReportPage> {
           ? null
           : SafeArea(
               minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: ReportDownloads(productId: widget.productId, round: _round),
+              child: ReportDownloads(
+                productId: widget.productId,
+                round: _round,
+                // a PowerPoint needs at least one consumer response
+                responses: (_data!['rounds'] is List ? (_data!['rounds'] as List) : const [])
+                    .fold<int>(0, (n, r) => n + _i(_m(r)['done'])),
+              ),
             ),
     );
   }

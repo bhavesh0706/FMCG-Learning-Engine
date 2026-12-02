@@ -1,5 +1,6 @@
 // Must stay the first import: it adds the sign-in token to every API client.
 import { getSession, onSessionChange, refreshMe, signOut } from "./services/auth";
+import Breadcrumb from "./components/Breadcrumb";
 import { Component, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useDropzone } from "react-dropzone";
 import "./App.css";
@@ -35,7 +36,7 @@ import {
   getRecentSurveys,
   deleteSurvey,
 } from "./services/productFeedbackApi";
-import { getTeam, signOutMember, updateTeamMember } from "./services/teamApi";
+import { deleteTeamMember, getTeam, signOutMember, updateTeamMember } from "./services/teamApi";
 import ActivityLog from "./components/ActivityLog";
 import CatalogPage from "./components/CatalogPage";
 import AdminProjects from "./components/AdminProjects";
@@ -45,7 +46,7 @@ import NotificationBell from "./components/NotificationBell";
 import OtherMasters from "./components/OtherMasters";
 import { buildClientSections, clientHeadline, downloadConsolidatedPdf, normalizeNarrative } from "./services/consolidatedReportPdf";
 import axios from "axios";
-import { AddMemberDialog, AdminsPanel, CredentialsDialog, ResetPasswordDialog } from "./components/TeamDialogs";
+import { AddMemberDialog, AdminsPanel, CredentialsDialog, EditMemberDialog, ResetPasswordDialog } from "./components/TeamDialogs";
 import ProductChecks from "./components/ProductChecks";
 import ReportReviews from "./components/ReportReviews";
 import ReportStatus from "./components/ReportStatus";
@@ -1235,9 +1236,7 @@ export function FeedbackDetail({ record, onBack, onRecordUpdated, readOnly = fal
   return (
     <section className="feedback-detail">
       {onBack && (
-        <button type="button" className="back-link" onClick={onBack}>
-          <ChevronIcon dir="left" /> Survey history
-        </button>
+        <Breadcrumb items={[{ label: "Survey history", onClick: onBack }, { label: `Survey #${record.id ?? ""}`.trim() }]} />
       )}
 
       <div className="results-head">
@@ -2511,7 +2510,7 @@ const TEAM_FILTERS = {
 };
 
 function TeamPage() {
-  const [tab, setTab] = useState("members"); // "members" | "activity"
+  const [tab, setTab] = useState("members"); // "members" | "admins" | "passkey" | "activity"
   const [data, setData] = useState({ loading: true, error: "", users: [] });
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState("all");
@@ -2617,6 +2616,29 @@ function TeamPage() {
     }
   };
 
+  // Delete a member's account. Their surveys, reports and recordings stay, under their name.
+  const deleteMember = async (user) => {
+    const surveys = user.stats?.total || 0;
+    const ok = await confirmDialog({
+      title: `Delete ${user.name}?`,
+      message: `${user.name}'s account is deleted permanently: they can no longer sign in, and they are removed from any survey team (their share of responses becomes free to give to someone else).`
+        + (surveys ? ` Their ${surveys} survey${surveys === 1 ? "" : "s"}, reports and recordings stay, under their name.` : "")
+        + " This can't be undone.",
+      confirmLabel: "Delete", danger: true,
+    });
+    if (!ok) return;
+    setSaving((x) => ({ ...x, [user.id]: true }));
+    try {
+      await deleteTeamMember(user.id);
+      setNotice(`${user.name} was deleted.`);
+      load({ silent: true });
+    } catch (err) {
+      setNotice(err?.response?.data?.detail || `Couldn't delete ${user.name}. Try again.`);
+    } finally {
+      setSaving((x) => ({ ...x, [user.id]: false }));
+    }
+  };
+
   const query = q.trim().toLowerCase();
   // Team members only: admins manage the team and the organization has its own portal.
   const scoped = data.users.filter(
@@ -2624,37 +2646,39 @@ function TeamPage() {
   );
   const rows = scoped.filter(TEAM_FILTERS[filter].test);
 
+  const admins = data.users.filter((u) => u.role === "admin");
+  const people = data.users.filter((u) => u.role === "executive");
+  const TABS = [
+    ["members", "Survey persons", people.length],
+    ["admins", "Admins", admins.length],
+    ["passkey", "Recording passkey", null],
+    ["activity", "Activity log", null],
+  ];
+  const icon = (d) => <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d={d} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+
   return (
-    <section className="team" aria-labelledby="team-title">
+    <section className="team team-v2" aria-labelledby="team-title">
       <header className="home-head">
         <div className="page-heading">
           <h1 id="team-title">Team</h1>
-          <p className="home-sub">Survey executives using the mobile app. Add executives and choose who may see their survey history.</p>
+          <p className="home-sub">The people who survey consumers and the admins who manage them.</p>
         </div>
-        {tab === "members" && (
-          <div className="catalog-head-actions">
-            <button type="button" className="btn btn-secondary" onClick={() => load()} disabled={data.loading}>
-              {data.loading ? "Refreshing…" : "Refresh"}
-            </button>
-            <button type="button" className="btn btn-primary" onClick={() => setDialog({ type: "add" })}>
-              Add team member
-            </button>
-          </div>
-        )}
+        <div className="catalog-head-actions">
+          <button type="button" className="icon-action team-refresh" onClick={() => load()} disabled={data.loading}
+            title="Refresh" aria-label="Refresh the team">
+            {icon("M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6")}
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => setDialog({ type: "add" })}>Add team member</button>
+        </div>
       </header>
 
-      <div className="segmented team-tabs" role="tablist" aria-label="Team page">
-        <button type="button" role="tab" aria-selected={tab === "members"} className={tab === "members" ? "is-on" : ""}
-          onClick={() => setTab("members")}>
-          Members
-        </button>
-        <button type="button" role="tab" aria-selected={tab === "activity"} className={tab === "activity" ? "is-on" : ""}
-          onClick={() => setTab("activity")}>
-          Activity log
-        </button>
+      <div className="team-tabs-v2" role="tablist" aria-label="Team page">
+        {TABS.map(([key, label, count]) => (
+          <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? "is-on" : ""} onClick={() => setTab(key)}>
+            {label}{count != null && <span className="team-tab-count">{count}</span>}
+          </button>
+        ))}
       </div>
-
-      {tab === "activity" && <ActivityLog />}
 
       {notice && (
         <p className="team-notice" role="status" onAnimationEnd={() => setNotice("")} key={notice}>
@@ -2662,17 +2686,26 @@ function TeamPage() {
         </p>
       )}
 
-      <section className="panel home-products" hidden={tab !== "members"}>
-        <div className="table-toolbar">
-          <input type="search" className="search" placeholder="Search by name, mobile or email" value={q}
-            onChange={(e) => setQ(e.target.value)} aria-label="Search executives" />
-        </div>
-        <div className="segmented state-tabs" role="tablist" aria-label="Show">
-          {Object.entries(TEAM_FILTERS).map(([key, f]) => (
-            <button key={key} type="button" role="tab" aria-selected={filter === key} className={filter === key ? "is-on" : ""} onClick={() => setFilter(key)}>
-              {f.label} <span className="seg-count">{formatCount(scoped.filter(f.test).length)}</span>
-            </button>
-          ))}
+      {tab === "activity" && <ActivityLog />}
+      {tab === "passkey" && <AdminPasskeyPanel />}
+      {tab === "admins" && !data.loading && (
+        <AdminsPanel users={data.users} meId={getSession()?.user?.id} onChanged={load} onNotice={setNotice}
+          onCredentials={(member, password) => setDialog({ type: "credentials", member, password, reset: true })}
+          onEdit={(member) => setDialog({ type: "edit", member })} onDelete={deleteMember} />
+      )}
+
+      <section className="panel team-panel" hidden={tab !== "members"}>
+        <div className="team-toolbar">
+          <input type="search" className="input search team-search" placeholder="Search name, mobile or email" value={q}
+            onChange={(e) => setQ(e.target.value)} aria-label="Search survey persons" />
+          <div className="chip-filters" role="tablist" aria-label="Show">
+            {Object.entries(TEAM_FILTERS).map(([key, f]) => (
+              <button key={key} type="button" role="tab" aria-selected={filter === key} className={`chip-filter${filter === key ? " is-on" : ""}`}
+                onClick={() => setFilter(key)}>
+                {f.label}<span className="chip-count">{formatCount(scoped.filter(f.test).length)}</span>
+              </button>
+            ))}
+          </div>
         </div>
 
         {data.error ? (
@@ -2684,107 +2717,74 @@ function TeamPage() {
         ) : data.loading && !data.users.length ? (
           <p className="muted table-empty">Loading…</p>
         ) : rows.length === 0 ? (
-          <p className="muted table-empty">
-            {data.users.length ? "No executives match." : "No accounts yet. Executives appear here after they create an account in the mobile app."}
-          </p>
+          <div className="team-empty">
+            <strong>{people.length ? "No one matches" : "No survey persons yet"}</strong>
+            <span className="muted">{people.length ? "Try another filter or search." : "Add the people who survey consumers with Add team member."}</span>
+          </div>
         ) : (
           <div className="table-wrap">
-            <table className="data-table team-table">
-              <caption className="visually-hidden">Survey executives</caption>
+            <table className="data-table team-table-v2">
+              <caption className="visually-hidden">Survey persons</caption>
               <thead>
                 <tr>
-                  <th scope="col">Executive</th>
-                  <th scope="col">Today</th>
-                  <th scope="col">This week</th>
-                  <th scope="col">Total</th>
-                  <th scope="col" className="col-category">Last survey</th>
-                  <th scope="col" className="col-category">Last login</th>
+                  <th scope="col">Survey person</th>
+                  <th scope="col">Surveys</th>
+                  <th scope="col">Last activity</th>
                   <th scope="col">Can survey</th>
                   <th scope="col">Survey history</th>
                   <th scope="col">Status</th>
-                  <th scope="col"><span className="visually-hidden">Actions</span></th>
+                  <th scope="col" className="th-actions">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((u) => {
-                  const isAdmin = u.role === "admin";
+                  const mine = visibleTo(u);
+                  const total = liveIds.length;
+                  const names = mine.map((pid) => productNames[pid]).filter(Boolean);
                   return (
-                    <tr key={u.id} className={`${u.is_active ? "" : "is-pending"}${isAdmin ? " is-admin-row" : ""}`}>
+                    <tr key={u.id} className={u.is_active ? "" : "is-disabled"}>
                       <td>
                         <div className="cell-person">
                           <span className="avatar" aria-hidden="true">{(u.name || "?").trim()[0]?.toUpperCase()}</span>
                           <div className="cell-product">
-                            <strong>
-                              {u.name}
-                              {isAdmin && <span className="status-chip is-act team-role">Admin</span>}
-                            </strong>
-                            <span>{u.mobile || u.email || "—"}</span>
+                            <strong>{u.name}</strong>
+                            <span>{[u.mobile, u.email].filter(Boolean).join(" · ") || "—"}</span>
                           </div>
                         </div>
                       </td>
-
-                      {isAdmin ? (
-                        // Admins don't take surveys, so the survey columns don't apply to them.
-                        <td colSpan={7} className="team-admin-note">
-                          <span className="muted">Administrator account. Manages the team and has full access; no surveys are taken from it.</span>
-                        </td>
-                      ) : (
-                        <>
-                          <td className="num-cell"><strong>{formatCount(u.stats?.today || 0)}</strong></td>
-                          <td className="num-cell">{formatCount(u.stats?.this_week || 0)}</td>
-                          <td className="num-cell">
-                            {formatCount(u.stats?.total || 0)}
-                            <span className="muted team-analyzed">{formatCount(u.stats?.analyzed || 0)} analyzed</span>
-                          </td>
-                          <td className="col-category">{u.stats?.last_survey_at ? timeAgo(u.stats.last_survey_at) : "Never"}</td>
-                          <td className="col-category">{u.last_login_at ? timeAgo(u.last_login_at) : "—"}</td>
-                          <td className="cell-products">
-                            {(() => {
-                              const mine = visibleTo(u);
-                              const total = liveIds.length;
-                              const names = mine.map((pid) => productNames[pid]).filter(Boolean);
-                              return (
-                                <span className="assign-btn is-readonly"
-                                  title={`${names.length ? `Can survey: ${names.join(", ")}. ` : ""}Teams are allocated in Projects → the project → Survey plan.`}>
-                                  <strong className={mine.length ? "" : "assign-none"}>
-                                    {!total ? "Nothing open" : mine.length ? `${mine.length} of ${total} open` : "Not assigned"}
-                                  </strong>
-                                </span>
-                              );
-                            })()}
-                          </td>
-                          <td>
-                            <Switch
-                              checked={!!u.can_view_history}
-                              disabled={saving[u.id]}
-                              label={`Survey history for ${u.name}`}
-                              onChange={(v) =>
-                                change(u, { can_view_history: v }, v ? `${u.name} can now see their survey history in the app.` : `${u.name} now sees only their own numbers.`)
-                              }
-                            />
-                          </td>
-                        </>
-                      )}
-
                       <td>
-                        <div className="member-status">
-                          <span className={`status-chip ${u.is_active ? "is-ok" : "is-neg"}`}>{u.is_active ? "Active" : "Disabled"}</span>
-                          {u.id !== getSession()?.user?.id && (
-                            <button type="button" className="link-btn" disabled={saving[u.id]} onClick={() => toggleActive(u)}
-                              aria-label={`${u.is_active ? "Disable" : "Reactivate"} ${u.name}`}>
-                              {u.is_active ? "Disable" : "Reactivate"}
-                            </button>
-                          )}
-                        </div>
+                        <span className="team-num">{formatCount(u.stats?.total || 0)}</span>
+                        <span className="team-sub">{formatCount(u.stats?.today || 0)} today · {formatCount(u.stats?.this_week || 0)} this week</span>
                       </td>
+                      <td>
+                        <span className="team-line">{u.stats?.last_survey_at ? `Surveyed ${timeAgo(u.stats.last_survey_at)}` : "No surveys yet"}</span>
+                        <span className="team-sub">{u.last_login_at ? `Signed in ${timeAgo(u.last_login_at)}` : "Never signed in"}</span>
+                      </td>
+                      <td>
+                        <span className={`team-open${mine.length ? " is-on" : ""}`}
+                          title={`${names.length ? `Can survey: ${names.join(", ")}. ` : ""}Teams are allocated in Projects → the project → Survey plan.`}>
+                          {!total ? "Nothing open" : mine.length ? `${mine.length} of ${total} open` : "Not assigned"}
+                        </span>
+                      </td>
+                      <td>
+                        <Switch checked={!!u.can_view_history} disabled={saving[u.id]} label={`Survey history for ${u.name}`}
+                          onChange={(v) => change(u, { can_view_history: v }, v ? `${u.name} can now see their survey history in the app.` : `${u.name} now sees only their own numbers.`)} />
+                      </td>
+                      <td><span className={`status-chip ${u.is_active ? "is-ok" : "is-neg"}`}>{u.is_active ? "Active" : "Disabled"}</span></td>
                       <td className="cell-action">
-                        <div className="team-actions">
-                          <button type="button" className="link-btn" onClick={() => setDialog({ type: "reset", member: u })}>
-                            Reset password
+                        <div className="team-actions icon-actions">
+                          <button type="button" className="icon-action" title="Edit details" aria-label={`Edit ${u.name}`}
+                            onClick={() => setDialog({ type: "edit", member: u })}>{icon("M4 20h4l10.5-10.5a2.1 2.1 0 0 0-4-4L4 16v4zM13.5 6.5l4 4")}</button>
+                          <button type="button" className="icon-action" title="Reset password" aria-label={`Reset ${u.name}'s password`}
+                            onClick={() => setDialog({ type: "reset", member: u })}>{icon("M11 12l8-8M16 7l2 2M14 9l2 2M8 19a4 4 0 1 0 0-8 4 4 0 0 0 0 8z")}</button>
+                          <button type="button" className="icon-action" title="Sign out everywhere" aria-label={`Sign ${u.name} out everywhere`}
+                            disabled={saving[u.id]} onClick={() => signOutEverywhere(u)}>{icon("M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 16l4-4-4-4M19 12H9")}</button>
+                          <button type="button" className={`icon-action${u.is_active ? " is-warn" : " is-good"}`} title={u.is_active ? "Disable" : "Reactivate"}
+                            aria-label={`${u.is_active ? "Disable" : "Reactivate"} ${u.name}`} disabled={saving[u.id]} onClick={() => toggleActive(u)}>
+                            {icon("M12 3v8M7.5 6.2a7 7 0 1 0 9 0")}
                           </button>
-                          <button type="button" className="link-btn" disabled={saving[u.id]} onClick={() => signOutEverywhere(u)}>
-                            Sign out everywhere
-                          </button>
+                          <button type="button" className="icon-action is-danger" title="Delete" aria-label={`Delete ${u.name}`}
+                            disabled={saving[u.id]} onClick={() => deleteMember(u)}>{icon("M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3")}</button>
                         </div>
                       </td>
                     </tr>
@@ -2797,31 +2797,22 @@ function TeamPage() {
         <details className="team-help">
           <summary>How these settings work</summary>
           <p>
-            <strong>Survey history</strong> on: the executive's mobile app shows the History tab, with the ratings and
+            <strong>Survey history</strong> on: the person's mobile app shows the History tab, with the ratings and
             summaries of their own surveys. Off: the app shows only their numbers and whether each survey was analyzed.
-            On the web, executives always see the full analysis of the surveys they took (My surveys).
+            On the web, survey persons always see the full analysis of the surveys they took (My surveys).
           </p>
           <p>
-            <strong>Disable</strong> a member who leaves or should be paused: they're signed out everywhere, can't log in
-            and can't be assigned. Their account, surveys and activity are kept; <strong>Reactivate</strong> restores access.
-            <strong> Can survey</strong> shows the live surveys assigned to each person: the Super Admin starts every survey,
-            and you allocate its team in Projects → the project → Survey plan (the only place teams are allocated).
+            <strong>Can survey</strong> shows the live surveys a person is allocated to: the Super Admin starts every survey,
+            and you allocate its team in Projects → the project → Survey plan.
           </p>
           <p>
-            <strong>Sign out everywhere</strong> ends every sign-in of that person at once (a lost or shared phone) without
-            changing their password. Resetting a password, switching Active off or changing the role does this too.
-            Survey persons stay signed in for 7 days and admins for 24 hours while the app isn't used; using the app
-            keeps the sign-in fresh.
+            Actions: <strong>Edit</strong> their details · <strong>Reset password</strong> · <strong>Sign out everywhere</strong> (a
+            lost or shared phone) · <strong>Disable / Reactivate</strong> (paused: can't sign in, nothing is deleted) ·
+            <strong> Delete</strong> (the account goes; their surveys stay under their name). Survey persons stay signed in for
+            7 days and admins for 24 hours while the app isn't used.
           </p>
-          <p className="muted">Changes reach the app the next time it's opened or refreshed. Admins always have access.</p>
         </details>
       </section>
-
-      {tab === "members" && <AdminPasskeyPanel />}
-      {tab === "members" && !data.loading && (
-        <AdminsPanel users={data.users} meId={getSession()?.user?.id} onChanged={load} onNotice={setNotice}
-          onCredentials={(member, password) => setDialog({ type: "credentials", member, password, reset: true })} />
-      )}
 
       {dialog?.type === "add" && (
         <AddMemberDialog
@@ -2836,6 +2827,10 @@ function TeamPage() {
       {dialog?.type === "credentials" && (
         <CredentialsDialog member={dialog.member} password={dialog.password} linked={dialog.linked}
           reset={dialog.reset} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.type === "edit" && (
+        <EditMemberDialog member={dialog.member} onClose={() => setDialog(null)}
+          onSaved={(u) => { setDialog(null); setNotice(`${u.name}'s details were saved.`); load({ silent: true }); }} />
       )}
       {dialog?.type === "reset" && (
         <ResetPasswordDialog
@@ -3256,9 +3251,7 @@ function MySurveyDetail({ responseId, onBack }) {
   }, [responseId, attempt]);
 
   const back = (
-    <button type="button" className="back-link" onClick={onBack}>
-      <ChevronIcon dir="left" /> My surveys
-    </button>
+    <Breadcrumb items={[{ label: "My surveys", onClick: onBack }, { label: "Survey" }]} />
   );
 
   if (state.loading) {
@@ -4169,9 +4162,7 @@ function PlanSurveysView({ data, error, openPlan, onOpenPlan, onOpenFeedback }) 
     if (!isUnplanned && !plan) return null;
     return (
       <section className="ps-detail" aria-labelledby="ps-detail-title">
-        <button type="button" className="back-link" onClick={() => onOpenPlan(null)}>
-          <ChevronIcon dir="left" /> All action plans
-        </button>
+        <Breadcrumb home={false} items={[{ label: "All action plans", onClick: () => onOpenPlan(null) }, { label: isUnplanned ? "Without a plan" : plan.name }]} />
         <div className="panel ps-head">
           <h2 id="ps-detail-title" className="report-h">
             {isUnplanned ? "Not in an action plan" : `${plan.name} · Team and responses`}
@@ -4343,7 +4334,7 @@ function ProductFeedbackPage({ productId, initialRound = null, onBack, onOpenFee
   if (state.error) {
     return (
       <section className="feedback-detail">
-        <button type="button" className="back-link" onClick={onBack}><ChevronIcon dir="left" /> Survey history</button>
+        <Breadcrumb items={[{ label: "Survey history", onClick: onBack }, { label: "Product" }]} />
         <div className="catalog-empty" role="alert">
           <strong>{state.error}</strong>
           <button type="button" className="btn btn-secondary" onClick={load}>Try again</button>
@@ -4366,7 +4357,7 @@ function ProductFeedbackPage({ productId, initialRound = null, onBack, onOpenFee
 
   return (
     <section className="feedback-detail product-feedback" aria-labelledby="pf-title">
-      <button type="button" className="back-link" onClick={onBack}><ChevronIcon dir="left" /> Survey history</button>
+      <Breadcrumb items={[{ label: "Survey history", onClick: onBack }, { label: product.name }]} />
 
       <header className="home-head">
         <div>
@@ -4399,7 +4390,7 @@ function ProductFeedbackPage({ productId, initialRound = null, onBack, onOpenFee
             ))}
           </div>
         )}
-        {!comparing && <ReportDownloads productId={productId} round={round} />}
+        {!comparing && <ReportDownloads productId={productId} round={round} responses={rounds.reduce((n, r) => n + (r.done || 0), 0)} />}
       </header>
 
       {comparing ? (
@@ -5622,9 +5613,7 @@ function AppContent({ user }) {
             </ResultsBoundary>
           ) : historyMode === "unlinked" ? (
             <section>
-              <button type="button" className="back-link" onClick={() => setHistoryMode("products")}>
-                <ChevronIcon dir="left" /> Survey history
-              </button>
+              <Breadcrumb items={[{ label: "Survey history", onClick: () => setHistoryMode("products") }, { label: "Surveys without a product" }]} />
               <HistoryList
                 items={unlinked.items}
                 loading={unlinked.loading}

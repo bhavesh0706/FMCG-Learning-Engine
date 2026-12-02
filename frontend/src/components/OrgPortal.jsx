@@ -1,8 +1,11 @@
 import SectionIcon from "./SectionIcon";
+import MoreText from "./MoreText";
+import Breadcrumb from "./Breadcrumb";
+import { WordCounter, overWords } from "./WordLimit";
 import { nextPlanCode, PlanCard, PlanDialog, wholeNumberProblem } from "./ActionPlans";
-import { ProductDialog } from "./CatalogPage";
+import { ProductDialog, batchLabel } from "./CatalogPage";
 import { SaveTemplateDialog, UseTemplateDialog } from "./QuestionTemplates";
-import { listCategories } from "../services/catalogAdminApi";
+import { listCategories, listProducts } from "../services/catalogAdminApi";
 import DateField from "./DateField";
 import { OrgPasskeyButton } from "./PasskeyPanels";
 import SuperAdminsCard from "./SuperAdminsCard";
@@ -15,7 +18,7 @@ import RecipeMaster from "./RecipeMaster";
 import ReportDownloads from "./ReportDownloads";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { API_BASE_URL } from "../config";
-import { changePassword, changePasswordSimple, changePasswordWithCode, getSetupStatus, sendMyPasswordCode, signOut, signOutEverywhere } from "../services/auth";
+import { changePassword, changePasswordSimple, changePasswordWithCode, getSetupStatus, onDataChanged, sendMyPasswordCode, signOut, signOutEverywhere } from "../services/auth";
 import {
   compareRounds,
   createProject,
@@ -391,7 +394,10 @@ function PortalShell({ user, ReportView }) {
   } else if (page === "projects") body = <ProjectsPage />;
   // Products and categories: the same Catalog page as the admin dashboard, with the
   // organization's add / change / deactivate / delete (each change notifies the admins).
-  else if (page === "catalog") body = <CatalogPage mode="organization" />;
+  // #/catalog/product/{id}: the product's page in Categories (e.g. to reactivate an inactive product)
+  else if (page === "catalog" && parts[1] === "product" && parts[2]) {
+    body = <CatalogPage key={parts[2]} mode="organization" openRequest={{ productId: Number(parts[2]), tab: "details" }} />;
+  } else if (page === "catalog") body = <CatalogPage mode="organization" />;
   // Next update: Recipe Master (costing, standards) and every survey with its report review
   else if (page === "recipes") body = <RecipeMaster onOpenProduct={(id) => go(`products/${id}/standards`)} />;
   else if (page === "surveys") body = <OrgSurveys />;
@@ -399,6 +405,9 @@ function PortalShell({ user, ReportView }) {
   else if (page === "updates") body = <UpdatesPage onSeen={() => setUnread(0)} />;
   else if (page === "account") body = <AccountPage />;
   else body = <OverviewPage user={user} />;
+  // Breadcrumb on the main pages (inner pages draw their own: Home › Products › Masala Peanuts › Recipe)
+  const TOP_CRUMB = { products: "Products", projects: "Projects", recipes: "Recipes", surveys: "Surveys", analytics: "Analytics", updates: "Updates" };
+  if (parts.length <= 1 && TOP_CRUMB[page]) body = <>{<Breadcrumb items={[{ label: TOP_CRUMB[page] }]} />}{body}</>;
 
   useEffect(() => {
     document.querySelector(".org-topbar .topnav button.is-active")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -613,7 +622,7 @@ function RecipeCodeDialog({ product, onClose }) {
   return (
     <Modal size="wide" onClose={onClose}
       title={`${code || "Recipe"} · ${product.name}`}
-      subtitle={d ? `Recipe v${d.latest_version ?? product.recipe?.version ?? "—"}${recipe.batch_size ? ` · batch ${recipe.batch_size}` : ""}`
+      subtitle={d ? `Recipe v${d.latest_version ?? product.recipe?.version ?? "—"}${batchLabel(recipe) ? ` · batch ${batchLabel(recipe)}` : ""}`
         + `${product.recipe?.by_name ? ` · saved by ${product.recipe.by_name}` : ""}${product.recipe?.at ? ` · ${fmtDate(product.recipe.at)}` : ""}` : null}
       footer={
         <>
@@ -768,6 +777,8 @@ function SetupSection() {
 /* Product workspace: its setup steps, and Done -> Project creation (category and product preselected) */
 function ProductSetupBar({ product, refreshKey }) {
   const [item, setItem] = useState(null);
+  const [changes, setChanges] = useState(0); // bumped by any saved change: the steps reload at once
+  useEffect(() => onDataChanged(() => setChanges((n) => n + 1)), []);
   useEffect(() => {
     let alive = true;
     getSetup().then((d) => {
@@ -776,7 +787,7 @@ function ProductSetupBar({ product, refreshKey }) {
       setItem(mine.find((i) => !i.project) || mine[0] || null);
     }).catch(() => alive && setItem(null));
     return () => { alive = false; };
-  }, [product.id, refreshKey]);
+  }, [product.id, refreshKey, changes]);
   if (!item) return null;
   if (item.project) {
     return (
@@ -939,6 +950,59 @@ const FILTERS = [
   ["none", "Not started", (p) => !p.current_round],
 ];
 
+// Survey state of a product: completed / ended (green), collecting (yellow), not started (neutral)
+const productState = (r) => (!r ? "is-pending" : r.status === "live" ? "is-live" : "is-ended");
+
+const VIEWS = [
+  ["cards", "Cards", <svg key="c" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" /><rect x="13" y="3" width="8" height="8" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" /><rect x="3" y="13" width="8" height="8" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" /><rect x="13" y="13" width="8" height="8" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" /></svg>],
+  ["compact", "Compact", <svg key="s" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">{[3, 10, 17].flatMap((y) => [3, 10, 17].map((x) => <rect key={`${x}-${y}`} x={x} y={y} width="5" height="5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.6" />))}</svg>],
+  ["list", "List", <svg key="l" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /><circle cx="4.5" cy="6" r="1.4" fill="currentColor" /><circle cx="4.5" cy="12" r="1.4" fill="currentColor" /><circle cx="4.5" cy="18" r="1.4" fill="currentColor" /></svg>],
+];
+
+/* Cards / compact cards / list, like a file browser's view buttons. */
+function ViewSwitch({ value, onChange }) {
+  return (
+    <span className="view-switch" role="group" aria-label="View">
+      {VIEWS.map(([key, label, icon]) => (
+        <button key={key} type="button" className={value === key ? "is-on" : ""} aria-pressed={value === key} title={label} aria-label={`${label} view`}
+          onClick={() => onChange(key)}>{icon}</button>
+      ))}
+    </span>
+  );
+}
+
+/* List view: one row per product, so a hundred products fit on a few screens. */
+function ProductList({ products }) {
+  return (
+    <div className="panel table-wrap org-plist">
+      <table className="data-table">
+        <thead>
+          <tr><th scope="col">Product</th><th scope="col">Category</th><th scope="col">Survey</th><th scope="col">Progress</th>
+            <th scope="col">Recipe</th><th scope="col">Rating</th><th scope="col"><span className="visually-hidden">Open</span></th></tr>
+        </thead>
+        <tbody>
+          {products.map((p) => {
+            const r = p.current_round;
+            return (
+              <tr key={p.id} className={`org-plist-row ${productState(r)}`} onClick={() => go(`products/${p.id}`)}>
+                <td><strong>{p.name}</strong>{p.sku && <span className="cell-sub">{p.sku}</span>}</td>
+                <td className="muted">{p.category_name || "—"}</td>
+                <td><RoundChip round={r} /></td>
+                <td className="org-plist-progress">
+                  {r ? <><Progress done={r.done} target={r.target} /><span className="muted small">{r.done} of {r.target}</span></> : <span className="muted small">Not started</span>}
+                </td>
+                <td className="muted">{r?.recipe_version ? `v${r.recipe_version}` : p.recipe ? `v${p.recipe.version}` : "—"}</td>
+                <td>{r?.rating != null ? <><strong className="org-ink">{one(r.rating)}</strong> <Stars value={r.rating} /></> : <span className="muted">—</span>}</td>
+                <td className="cell-action"><button type="button" className="link-btn" onClick={(e) => { e.stopPropagation(); go(`products/${p.id}`); }}>Open</button></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function ProductsPage() {
   const [state, reload] = useData(getOrgProducts, []);
   // Add product: choose any active category in the dialog (null = closed, else the categories)
@@ -946,6 +1010,25 @@ function ProductsPage() {
   const openAdd = () => listCategories(false).then((d) => setAdding((d?.categories || d || []).filter((c) => c.is_active !== false))).catch(() => setAdding([]));
   const [filter, setFilter] = useState("all");
   const [q, setQ] = useState("");
+  // How the products are shown: cards, compact cards or a list (remembered in this browser)
+  const [view, setView] = useState(() => {
+    try { return localStorage.getItem("fmcg.productsView") || "cards"; } catch { return "cards"; }
+  });
+  const chooseView = (v) => {
+    setView(v);
+    try { localStorage.setItem("fmcg.productsView", v); } catch { /* storage off */ }
+  };
+  // Show inactive products: only the deactivated ones; each opens its page in Categories to reactivate it
+  const [inactiveOnly, setInactiveOnly] = useState(false);
+  const [inactive, setInactive] = useState(null);
+  useEffect(() => {
+    if (!inactiveOnly) return;
+    let alive = true;
+    listProducts(undefined, true)
+      .then((d) => alive && setInactive((d?.products || d || []).filter((p) => !p.is_active)))
+      .catch(() => alive && setInactive([]));
+    return () => { alive = false; };
+  }, [inactiveOnly]);
   const products = useMemo(() => state.data?.products || [], [state.data]);
   const visible = useMemo(() => {
     const test = FILTERS.find((f) => f[0] === filter)[2];
@@ -979,16 +1062,44 @@ function ProductsPage() {
             </button>
           ))}
         </div>
-        <input className="input org-search" type="search" placeholder="Search products" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search products" />
+        <span className="org-toolbar-right">
+          <label className="inactive-toggle">
+            <input type="checkbox" checked={inactiveOnly} onChange={(e) => { setInactiveOnly(e.target.checked); setInactive(null); }} />
+            Show inactive products
+          </label>
+          <ViewSwitch value={view} onChange={chooseView} />
+          <input className="input org-search" type="search" placeholder="Search products" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search products" />
+        </span>
       </div>
-      {visible.length === 0 ? (
+      {inactiveOnly ? (
+        inactive === null ? <Loading /> : inactive.filter((p) => !q.trim() || `${p.name} ${p.category_name || ""} ${p.sku || ""}`.toLowerCase().includes(q.trim().toLowerCase())).length === 0 ? (
+          <Empty title="No inactive products">Every product is active.</Empty>
+        ) : (
+          <div className={`org-cards${view === "compact" ? " is-compact" : ""}`}>
+            {inactive.filter((p) => !q.trim() || `${p.name} ${p.category_name || ""} ${p.sku || ""}`.toLowerCase().includes(q.trim().toLowerCase()))
+              .map((p) => (
+                <button key={p.id} type="button" className="panel org-card is-inactive" onClick={() => go(`catalog/product/${p.id}`)}
+                  title="Open the product to reactivate it">
+                  <span className="eyebrow">{p.category_name || "Product"}</span>
+                  <strong className="org-card-name">{p.name}</strong>
+                  <span className="round-chip">Inactive</span>
+                  <span className="muted small">{p.sku || "No product code"}</span>
+                  <span className="org-card-open">Open to reactivate <Icon name="chevron" /></span>
+                </button>
+              ))}
+          </div>
+        )
+      ) : visible.length === 0 ? (
         <Empty title="No products match">Choose another filter or clear the search.</Empty>
+      ) : view === "list" ? (
+        <ProductList products={visible} />
       ) : (
-        <div className="org-cards">
+        <div className={`org-cards${view === "compact" ? " is-compact" : ""}`}>
           {visible.map((p) => {
             const r = p.current_round;
+            const state = productState(r);
             return (
-              <button key={p.id} type="button" className="panel org-card" onClick={() => go(`products/${p.id}`)}>
+              <button key={p.id} type="button" className={`panel org-card ${state}`} onClick={() => go(`products/${p.id}`)}>
                 <span className="eyebrow">{p.category_name || "Product"}</span>
                 <strong className="org-card-name">{p.name}</strong>
                 <RoundChip round={r} />
@@ -1000,7 +1111,7 @@ function ProductsPage() {
                 ) : (
                   <span className="muted small">Waiting for the first survey</span>
                 )}
-                <span className="muted small">
+                <span className="muted small org-card-rating">
                   {r?.rating != null ? (
                     <>Rating <strong className="org-ink">{one(r.rating)}</strong> <Stars value={r.rating} /></>
                   ) : p.recipe ? (
@@ -1156,7 +1267,7 @@ function ProductPage({ productId, tab, round, ReportView, project = null, onProj
   if (state.error) {
     return (
       <section>
-        <button type="button" className="back-link" onClick={() => go(back[0])}><Icon name="back" /> {back[1]}</button>
+        <Breadcrumb items={[{ label: back[1], onClick: () => go(back[0]) }, { label: "Product" }]} />
         <ErrorPanel text={state.error} onRetry={reload} />
       </section>
     );
@@ -1174,7 +1285,12 @@ function ProductPage({ productId, tab, round, ReportView, project = null, onProj
 
   return (
     <section className="org-product" aria-labelledby="org-product-title">
-      <button type="button" className="back-link" onClick={() => go(back[0])}><Icon name="back" /> {back[1]}</button>
+      <Breadcrumb items={[
+        { label: back[1], onClick: () => go(back[0]) },
+        project && { label: project.project_code, onClick: () => go(`projects/${project.id}`) },
+        { label: product.name, onClick: () => go(`products/${product.id}`) },
+        { label: (TABS.find(([k]) => k === tab) || [null, tab === "project" ? "Project" : null])[1] },
+      ]} />
       <header className="home-head org-product-head">
         <div className="page-heading">
           <p className="eyebrow">{project ? `${project.project_code} · ${product.category_name} · ${project.version_label}` : product.category_name}</p>
@@ -1204,7 +1320,7 @@ function ProductPage({ productId, tab, round, ReportView, project = null, onProj
               ))}
             </Select>
           )}
-          {tab === "report" && shownRound && <ReportDownloads productId={productId} round={shownRound} />}
+          {tab === "report" && shownRound && <ReportDownloads productId={productId} round={shownRound} responses={rounds.reduce((n, r) => n + (r.done || 0), 0)} />}
           {/* Surveys start from the product version's project (Projects > Survey plan). */}
           <button type="button" className="btn btn-secondary" onClick={() => openProjectOf(product.id, detail.latest_version)}>
             Open project
@@ -1426,7 +1542,7 @@ function AddProjectPage({ prefill = null }) {
   const questionsOk = questionCount != null && questionCount >= 5 && questionCount <= 10;
   // In order: project details -> survey plans -> survey questions -> Create project
   const detailsOk = form.project_name.trim().length >= 2 && form.category_id && form.product_id && form.product_version
-    && form.total_target.trim() && !targetProblem;
+    && form.total_target.trim() && !targetProblem && !overWords(form.description);
   const planned = plans.reduce((n, pl) => n + (Number(pl.target) || 0), 0);
   const ready = detailsOk && plans.length > 0 && questionsOk;
   const submit = async () => {
@@ -1445,7 +1561,7 @@ function AddProjectPage({ prefill = null }) {
   };
   return (
     <section className="add-project" aria-labelledby="add-project-title">
-      <button type="button" className="back-link" onClick={() => go("projects")}><Icon name="back" /> Projects</button>
+      <Breadcrumb items={[{ label: "Projects", onClick: () => go("projects") }, { label: "Add project" }]} />
       <header className="home-head">
         <div className="page-heading">
           <h1 id="add-project-title">Add a project</h1>
@@ -1470,7 +1586,8 @@ function AddProjectPage({ prefill = null }) {
           </label>
           <label className="field">
             <span className="field-label">Description</span>
-            <textarea className="input" rows={3} maxLength={4000} value={form.description} onChange={set("description")} placeholder="e.g. Taste test in Delhi and Mumbai before the national launch" />
+            <textarea className="input" rows={3} maxLength={5000} value={form.description} onChange={set("description")} placeholder="e.g. Taste test in Delhi and Mumbai before the national launch" />
+            <WordCounter value={form.description} />
           </label>
           <div className="field-row is-three">
           <div className="field">
@@ -1661,14 +1778,14 @@ function ProductOverview({ summary, chosen }) {
         {product.name} · Recipe v{r.version}
         {made && <span className="po-made">Created {made}</span>}
       </h2>
-      {product.description && <p className="po-desc">{product.description}</p>}
+      <MoreText className="po-desc" text={product.description} />
       <dl className="po-list">
         <div>
           <dt>Recipe</dt>
           <dd>
             {r.has_recipe ? (
               <>
-                <span>{plural(r.ingredient_count, "ingredient")} · {plural(r.steps, "step")}{r.batch_size ? ` · batch ${r.batch_size}` : ""}</span>
+                <span>{plural(r.ingredient_count, "ingredient")} · {plural(r.steps, "step")}{batchLabel(r) ? ` · batch ${batchLabel(r)}` : ""}</span>
                 <MoreList items={r.ingredients} show={6} keyOf={(i) => i.name}
                   render={(i) => <>{i.name}{i.amount ? <span className="muted"> · {i.amount}</span> : null}</>} />
                 {r.saved_at && <span className="muted small">Saved {fmtDate(r.saved_at)}{r.saved_by ? ` by ${r.saved_by}` : ""}{r.changes.length ? ` · ${r.changes[0]}` : ""}</span>}
@@ -1750,7 +1867,8 @@ function EditProjectPage({ projectId }) {
   );
   return (
     <section className="add-project" aria-labelledby="edit-project-title">
-      <button type="button" className="back-link" onClick={() => go(`projects/${project.id}`)}><Icon name="back" /> {project.project_code}</button>
+      <Breadcrumb items={[{ label: "Projects", onClick: () => go("projects") },
+        { label: project.project_code, onClick: () => go(`projects/${project.id}`) }, { label: "Edit" }]} />
       <header className="home-head">
         <div className="page-heading">
           <h1 id="edit-project-title">Edit project</h1>
@@ -1769,7 +1887,8 @@ function EditProjectPage({ projectId }) {
           </label>
           <label className="field">
             <span className="field-label">Description</span>
-            <textarea className="input" rows={3} maxLength={4000} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+            <textarea className="input" rows={3} maxLength={5000} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+            <WordCounter value={form.description} />
           </label>
           <div className="field-row is-three">
             {fixed("Category", project.category.name)}
@@ -1795,11 +1914,14 @@ function EditProjectPage({ projectId }) {
       </div>
       <Notice notice={notice} onClose={() => setNotice(null)} />
       <ProjectQuestionsStep product={{ id: project.product.id, name: project.product.name }} onNotice={setNotice}
-        onChanged={() => loadSummary(project)} readOnly={project.closed} />
+        onChanged={() => loadSummary(project)} readOnly={project.closed || project.status === "ongoing"} />
+      {project.status === "ongoing" && !project.closed && (
+        <p className="recipe-lock-bar" role="note">🔒 The survey is collecting responses, so its questions are locked (like the recipe and standards). They unlock when the survey ends.</p>
+      )}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="add-project-actions add-project-footer">
         <button type="button" className="btn btn-secondary" onClick={() => go(`projects/${project.id}`)}>Cancel</button>
-        <button type="button" className="btn btn-primary" onClick={submit} disabled={busy}>{busy ? "Saving…" : "Save changes"}</button>
+        <button type="button" className="btn btn-primary" onClick={submit} disabled={busy || overWords(form.description)}>{busy ? "Saving…" : "Save changes"}</button>
       </div>
     </section>
   );
@@ -1816,7 +1938,7 @@ function ProjectPage({ projectId }) {
   if (state.error) {
     return (
       <section>
-        <button type="button" className="back-link" onClick={() => go("projects")}><Icon name="back" /> Projects</button>
+        <Breadcrumb items={[{ label: "Projects", onClick: () => go("projects") }, { label: "Project" }]} />
         <ErrorPanel text={state.error} onRetry={reload} />
       </section>
     );
@@ -1892,7 +2014,7 @@ function ProjectPage({ projectId }) {
 
   return (
     <section className="org-product project-page" aria-labelledby="project-title">
-      <button type="button" className="back-link" onClick={() => go("projects")}><Icon name="back" /> Projects</button>
+      <Breadcrumb items={[{ label: "Projects", onClick: () => go("projects") }, { label: project.project_code }]} />
       <header className="home-head org-product-head">
         <div className="page-heading">
           <p className="eyebrow">{project.project_code} · {project.category.name} · {project.version_label}</p>
@@ -1920,7 +2042,7 @@ function ProjectPage({ projectId }) {
       {error && <p className="form-error" role="alert">{error}</p>}
 
       <section className="panel project-summary">
-        {project.description && <p className="project-desc">{project.description}</p>}
+        <MoreText className="project-desc" text={project.description} />
         <dl className="ap-facts project-facts">
           <div><dt>Project code</dt><dd>{project.project_code}</dd></div>
           <div><dt>Category</dt><dd>{project.category.name}{project.category.code ? ` · ${project.category.code}` : ""}</dd></div>
@@ -2391,7 +2513,7 @@ function RoundsSection({ product, detail, onStart, onChanged, onNotice, base = `
               </div>
               <p className="muted small">
                 {fmtDate(r.started_at)} – {r.closed_at ? fmtDate(r.closed_at) : "now"}
-                {r.due_date ? ` · wanted by ${fmtDate(r.due_date)}` : ""} · started by {starter(r)}
+                {r.due_date ? ` · ends ${fmtDate(r.due_date)}` : ""} · started by {starter(r)}
               </p>
               <div className="run-stats">
                 <div><span>Submitted</span><strong>{r.done}</strong></div>
@@ -2477,6 +2599,9 @@ function StartSurveyDialog({ project, plan, onClose, onStarted }) {
   const [blocked, setBlocked] = useState({ failures: [], version: null });
   const [busy, setBusy] = useState(false);
   const today = new Date().toISOString().slice(0, 10);
+  // The survey can only end on or after the day its last survey plan ends.
+  const lastPlan = plan.plans.filter((p) => p.end_date).sort((a, b) => b.end_date.localeCompare(a.end_date))[0] || null;
+  const earliest = lastPlan && lastPlan.end_date > today ? lastPlan.end_date : today;
   const submit = async () => {
     setBusy(true);
     setError("");
@@ -2509,8 +2634,12 @@ function StartSurveyDialog({ project, plan, onClose, onStarted }) {
         ))}
       </ul>
       <label className="field">
-        <span className="field-label">Wanted by (optional)</span>
-        <DateField ariaLabel="Wanted by" value={form.due_date} min={today} onChange={(d) => setForm({ ...form, due_date: d })} placeholder="No date" />
+        <span className="field-label">Survey end date (optional)</span>
+        <DateField ariaLabel="Survey end date" value={form.due_date && form.due_date >= earliest ? form.due_date : ""} min={earliest}
+          onChange={(d) => setForm({ ...form, due_date: d })} placeholder="No date" />
+        {lastPlan && (
+          <span className="field-hint">On or after {fmtDate(lastPlan.end_date)}, when the last survey plan ({lastPlan.name}) ends.</span>
+        )}
       </label>
       <label className="field">
         <span className="field-label">Note for the research team (optional)</span>
@@ -2845,7 +2974,7 @@ function AccountPage() {
   const email = a.email || a.mobile || "";
   return (
     <section className="acct" aria-labelledby="org-account-title">
-      <button type="button" className="back-link" onClick={() => window.history.back()}><Icon name="back" /> Back</button>
+      <Breadcrumb items={[{ label: "Account" }]} />
 
       <header className="panel acct-hero">
         <span className="acct-avatar" aria-hidden="true">{(a.name || "?").trim()[0]?.toUpperCase()}</span>

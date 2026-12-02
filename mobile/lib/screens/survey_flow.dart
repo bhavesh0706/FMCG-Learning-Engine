@@ -18,6 +18,7 @@ import '../services/recording_vault.dart';
 import '../services/survey_queue.dart';
 import 'capture_screens.dart';
 import '../widgets/search_dropdown.dart';
+import '../services/name_input.dart';
 
 /*
   Field survey on the phone, one step per screen:
@@ -118,6 +119,25 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
   String? _respondentType, _occupation, _secClass;
   String _audience = 'external';
   Map<String, List<String>> _masters = const {};
+  /// Occupation -> the respondent types it applies to (Master lists; empty = every type).
+  Map<String, List<String>> _occupationTypes = const {};
+
+  /// The occupations of the chosen respondent type.
+  List<String> get _occupations => [
+        for (final o in _masters['occupation'] ?? const <String>[])
+          if (_fitsType(o, _respondentType)) o
+      ];
+
+  bool _fitsType(String occupation, String? type) {
+    final types = _occupationTypes[occupation] ?? const <String>[];
+    return type == null || types.isEmpty || types.contains(type);
+  }
+
+  /// The survey plan's audience (Internal only / External only), fixed for the survey person; null = either.
+  String? get _planAudience {
+    final a = '${_myPlan?['audience'] ?? ''}';
+    return a == 'internal' || a == 'external' ? a : null;
+  }
   bool _consent = false;
 
   // Answers and recording
@@ -195,6 +215,10 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
             for (final k in const ['respondent_type', 'occupation', 'sec_class'])
               k: [for (final v in (m[k] is List ? m[k] as List : const [])) if (v is Map) '${v['name']}'],
           });
+      _occupationTypes = {
+        for (final v in (m['occupation'] is List ? m['occupation'] as List : const []))
+          if (v is Map) '${v['name']}': [for (final t in (v['respondent_types'] is List ? v['respondent_types'] as List : const [])) '$t'],
+      };
     }).catchError((_) {});
     _autoLocationText = _surveyLocation.text;
     _usage = widget.keepUsage;
@@ -435,7 +459,9 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
     if (_city.text.trim().isEmpty) return "Enter the customer's current location (area or locality), or use the location button.";
     if (_executive.text.trim().isEmpty) return 'Enter your name as the survey executive.';
     if (_surveyLocation.text.trim().isEmpty) return 'Enter where this survey is taking place.';
-    if (_usage == null) return 'Choose how long the customer has been ${_usageVerb()} the product.';
+    if ((_masters['respondent_type'] ?? const []).isNotEmpty && _respondentType == null) return "Choose the customer's respondent type.";
+    if ((_masters['occupation'] ?? const []).isNotEmpty && _occupation == null) return "Choose the customer's occupation.";
+    if ((_masters['sec_class'] ?? const []).isNotEmpty && _secClass == null) return "Choose the customer's class (SEC).";
     if (!_consent) return "The respondent's consent is needed to continue.";
     return null;
   }
@@ -733,7 +759,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
           if (_version != null) 'recipe_version': _version!.version,
           'executive_name': _executive.text.trim(),
           'usage_period': _usage,
-          'audience': _audience,
+          'audience': _planAudience ?? _audience,
           'location': _surveyLocation.text.trim(),
           // GPS fix with its accuracy, original capture time and platform (kept in the offline queue).
           ...?_fix?.toJson(),
@@ -819,7 +845,6 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
     );
   }
 
-  String _usageVerb() => usageVerb(_product?.name, _product == null ? null : _categoryName(_product!));
 
   String _categoryName(CatalogProduct p) {
     if (p.categoryName.isNotEmpty) return p.categoryName;
@@ -1010,7 +1035,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
         _banner(),
-        const _SectionLabel('Customer'),
+        const _SectionLabel('Customer details'),
         _field(_name, 'Full name *', capitalization: TextCapitalization.words, autofill: const [AutofillHints.name]),
         _field(_mobile, 'Mobile (optional)', keyboard: TextInputType.phone, hint: '98765 43210'),
         Row(
@@ -1080,11 +1105,17 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
             child: SearchDropdownField<String>(
               initialValue: key == 'respondent_type' ? _respondentType : key == 'occupation' ? _occupation : _secClass,
               isExpanded: true,
-              decoration: _inputDecoration(label),
-              items: [for (final v in _masters[key] ?? const <String>[]) DropdownMenuItem(value: v, child: Text(v))],
+              // Required (red star) when the list has values in Master
+              decoration: _inputDecoration((_masters[key] ?? const <String>[]).isEmpty ? label : '$label *'),
+              items: [
+                for (final v in key == 'occupation' ? _occupations : _masters[key] ?? const <String>[])
+                  DropdownMenuItem(value: v, child: Text(v))
+              ],
               onChanged: (v) => setState(() {
                 if (key == 'respondent_type') {
                   _respondentType = v;
+                  // an occupation that doesn't belong to the new respondent type is cleared
+                  if (_occupation != null && !_fitsType(_occupation!, v)) _occupation = null;
                 } else if (key == 'occupation') {
                   _occupation = v;
                 } else {
@@ -1096,14 +1127,21 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
         const _SectionLabel('This survey'),
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
-          child: SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'external', label: Text('External')),
-              ButtonSegment(value: 'internal', label: Text('Internal')),
-            ],
-            selected: {_audience},
-            onSelectionChanged: (s) => setState(() => _audience = s.first),
-          ),
+          child: _planAudience != null
+              // Set by the survey plan: fixed (the server uses the plan's audience too)
+              ? Text.rich(TextSpan(children: [
+                  TextSpan(text: _planAudience == 'internal' ? 'Internal' : 'External',
+                      style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.ink)),
+                  TextSpan(text: ' · set by the survey plan “${_myPlan?['plan_name'] ?? ''}”', style: TextStyle(color: AppColors.muted)),
+                ]))
+              : SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'external', label: Text('External')),
+                    ButtonSegment(value: 'internal', label: Text('Internal')),
+                  ],
+                  selected: {_audience},
+                  onSelectionChanged: (s) => setState(() => _audience = s.first),
+                ),
         ),
         if (Session.user.value != null)
           Padding(
@@ -1126,29 +1164,6 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
         _field(_surveyLocation, 'Survey location *', capitalization: TextCapitalization.words, hint: 'e.g. D-Mart, Andheri West',
             action: TextInputAction.done),
         const SizedBox(height: 12),
-        Text('How long have you been ${_usageVerb()} ${_product?.name ?? 'the product'}? *',
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final u in _usagePeriods)
-              ChoiceChip(
-                label: Text(u.$2),
-                selected: _usage == u.$1,
-                onSelected: (_) => setState(() {
-                  _usage = u.$1;
-                  _error = null;
-                }),
-                selectedColor: AppColors.brandSoft,
-                labelStyle: TextStyle(
-                  fontWeight: _usage == u.$1 ? FontWeight.w700 : FontWeight.w500,
-                  color: _usage == u.$1 ? AppColors.brand : AppColors.ink2,
-                ),
-              ),
-          ],
-        ),
         const SizedBox(height: 16),
         Material(
           color: _consent ? AppColors.posSoft : AppColors.surface,
@@ -1427,8 +1442,8 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
         _placeMsg = 'Found: ${label.isEmpty ? 'your location' : label}.$missing$fromDistrict';
         _error = null;
         if (_fix == fix) _place = label.isEmpty ? null : label;
-        final current = _surveyLocation.text.trim();
-        if (label.isNotEmpty && (current.isEmpty || current == (_autoLocationText ?? '').trim())) {
+        // Detecting the customer's current location sets the survey location to the same place, always.
+        if (label.isNotEmpty) {
           _surveyLocation.text = label;
           _autoLocationText = label;
         }
@@ -1458,6 +1473,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
         controller: c,
         keyboardType: keyboard,
         textCapitalization: capitalization,
+        inputFormatters: c == _name ? nameInputFormatters : null, // the customer's name: letters only
         autofillHints: autofill,
         textInputAction: action,
         onSubmitted: action == TextInputAction.done ? (_) => _hideKeyboard() : null,

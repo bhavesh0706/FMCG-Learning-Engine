@@ -1,7 +1,7 @@
 """Recipe plans and action plans: planning per product, several plans per round,
 team members allocated to cities (enforced), and plans carried to new recipe versions."""
 
-from conftest import start_project, staff_project, recipe_change  # noqa: F401
+from conftest import attach_process_file, start_project, staff_project, recipe_change  # noqa: F401
 from conftest import _unique, auth, make_user
 
 from app.database.models import ActionPlan, ProductAssignment, SurveyResponse
@@ -23,6 +23,7 @@ def _product(client, org, cid, **extra):
 
 def _ready(client, org, pid):
     recipe_change(client, auth(org), pid, RECIPE)
+    attach_process_file(client, auth(org), pid)
     for text in ("How is the taste?", "How is the sweetness?", "How is the texture?", "How is the aroma?", "Would you buy it again?"):
         client.post(f"/products/{pid}/questions", headers=auth(org), json={"text": text, "question_type": "rating"})  # surveys need 5
 

@@ -211,6 +211,10 @@ def update_action_plan(plan_id: int, body: ActionPlanBody, request: Request, db:
         P.apply_fields(plan, body.model_dump())
         P.check_total(_plan_total(db, plan), db.get(Product, plan.product_id).name, P.sibling_target(db, plan), old_target,
                       plan.target, used=_used_before(db, plan))
+        # New dates / audience may now match another plan that surveys one of this plan's cities
+        clash = P.city_clash(db, plan)
+        if clash:
+            raise P.PlanError(clash, 409)
         if plan.target != old_target:
             members = P.members_of(db, [plan.id]).get(plan.id, [])
             done = P.member_done(db, [plan.id])

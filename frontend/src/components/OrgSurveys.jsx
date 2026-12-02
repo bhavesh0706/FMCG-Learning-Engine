@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Select from "./Select";
 import KpiIcon from "./KpiIcon";
 import { getFeedbackById } from "../services/feedbackApi";
 import { errorText, getOrgSurvey, listOrgSurveys, REPORT_LABELS, REPORT_TONES, reviewOrgSurvey } from "../services/nextApi";
@@ -105,7 +106,9 @@ const initials = (name) => (name || "?").split(/\s+/).filter(Boolean).slice(0, 2
 
 export default function OrgSurveys() {
   const [filter, setFilter] = useState("");
-  const [q, setQ] = useState("");
+  // Product filter: a category (or all), then a product of it (or all)
+  const [cat, setCat] = useState("");
+  const [prod, setProd] = useState("");
   const [page, setPage] = useState(null); // survey opened as a full page
   const [shown, setShown] = useState(PAGE); // the list grows by PAGE with "Show more"
   const [state, setState] = useState({ loading: true, error: "", surveys: [], counts: {} });
@@ -119,7 +122,19 @@ export default function OrgSurveys() {
     }
   }, [filter]);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { setShown(PAGE); }, [filter, q]);
+  useEffect(() => { setShown(PAGE); }, [filter, cat, prod]);
+  // Categories and their products, from the surveys listed (only products that have surveys)
+  const catalog = useMemo(() => {
+    const cats = new Map();
+    for (const s of state.surveys) {
+      const c = s.category_name || "Other";
+      if (!cats.has(c)) cats.set(c, new Map());
+      if (s.product_id != null) cats.get(c).set(String(s.product_id), s.product_name || `Product ${s.product_id}`);
+    }
+    return [...cats.entries()].sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, prods]) => ({ name, products: [...prods.entries()].sort((a, b) => a[1].localeCompare(b[1])) }));
+  }, [state.surveys]);
+  const productOptions = (cat ? catalog.filter((c) => c.name === cat) : catalog).flatMap((c) => c.products);
   const kpis = useMemo(() => {
     const rated = state.surveys.filter((s) => s.rating != null);
     return {
@@ -129,8 +144,7 @@ export default function OrgSurveys() {
     };
   }, [state.surveys]);
   if (page) return <SurveyPage id={page} onBack={() => setPage(null)} onChanged={load} />;
-  const needle = q.trim().toLowerCase();
-  const rows = state.surveys.filter((s) => !needle || [s.product_name, s.executive_name, s.customer, s.city, s.country].join(" ").toLowerCase().includes(needle));
+  const rows = state.surveys.filter((s) => (!cat || (s.category_name || "Other") === cat) && (!prod || String(s.product_id) === prod));
   return (
     <section className="pc" aria-labelledby="org-surveys-title">
       <div className="home-head">
@@ -180,12 +194,20 @@ export default function OrgSurveys() {
             </button>
           ))}
         </div>
-        <input className="input search sv-search" type="search" placeholder="Search product, survey person, customer, city" value={q}
-          onChange={(e) => setQ(e.target.value)} aria-label="Search surveys" />
+        <div className="sv-product-filter">
+          <Select className="input" value={cat} aria-label="Category" onChange={(e) => { setCat(e.target.value); setProd(""); }}>
+            <option value="">All categories</option>
+            {catalog.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.products.length})</option>)}
+          </Select>
+          <Select className="input" value={prod} aria-label="Product" onChange={(e) => setProd(e.target.value)}>
+            <option value="">{cat ? `All products in ${cat}` : "All products"}</option>
+            {productOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </Select>
+        </div>
       </div>
       {state.error && <p className="form-error" role="alert">{state.error}</p>}
       {state.loading ? <p className="muted">Loading…</p> : rows.length === 0 ? (
-        <div className="panel sv-empty"><KpiIcon name="responses" /><strong>No surveys here</strong><span className="muted">Try another filter or search.</span></div>
+        <div className="panel sv-empty"><KpiIcon name="responses" /><strong>No surveys here</strong><span className="muted">Try another filter, category or product.</span></div>
       ) : (
         <>
         <p className="muted small pc-count">

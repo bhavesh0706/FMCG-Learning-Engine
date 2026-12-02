@@ -97,7 +97,7 @@ def _unit_of(ing: dict) -> str:
 def batch_check(recipe: Optional[dict]) -> dict:
     """Do the weighed ingredients fit the batch: at least the batch size, at most its tolerance over?"""
     recipe = recipe or {}
-    batch = batch_weight_kg(recipe.get("batch_size"))
+    batch = recipe.get("batch_kg") or batch_weight_kg(recipe.get("batch_size"))
     grams = 0
     weighed = False
     for ing in recipe.get("ingredients") or []:

@@ -33,6 +33,8 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+
+from app.services.text_limits import OptionalPersonName, PersonName
 from sqlalchemy.orm import Session
 
 from app.api.ownership import account
@@ -217,7 +219,7 @@ GENDERS = {"Male", "Female", "Other", "Prefer not to say"}
 
 
 class NewMember(BaseModel):
-    name: str = Field(min_length=2, max_length=150)
+    name: PersonName
     mobile: str = Field(min_length=10, max_length=20)
     email: Optional[str] = Field(default=None, max_length=190)
     password: str = Field(min_length=8, max_length=128)
@@ -300,9 +302,12 @@ class UserUpdate(BaseModel):
     can_view_history: Optional[bool] = None
     is_active: Optional[bool] = None
     role: Optional[str] = None
-    name: Optional[str] = Field(default=None, max_length=150)
+    name: OptionalPersonName = None
     age: Optional[int] = Field(default=None, ge=16, le=100)
     gender: Optional[str] = None
+    # Edit member (Team page): sign-in mobile and email ("" clears the email)
+    mobile: Optional[str] = Field(default=None, max_length=20)
+    email: Optional[str] = Field(default=None, max_length=190)
 
 
 @router.put("/users/{user_id}")
@@ -318,7 +323,7 @@ def update_user(user_id: int, body: UserUpdate, request: Request, db: Session = 
         others = db.query(User).filter(User.role == "admin", User.is_active == 1, User.id != user.id).count()
         if others == 0:
             raise HTTPException(status_code=400, detail="This is the last active admin: add or reactivate another admin first.")
-    tracked = ("name", "role", "is_active", "can_view_history", "age", "gender")
+    tracked = ("name", "role", "is_active", "can_view_history", "age", "gender", "mobile", "email")
     before = {k: getattr(user, k) for k in tracked}
     if body.role is not None and body.role != user.role:
         if body.role not in ("executive", "admin"):
@@ -336,6 +341,22 @@ def update_user(user_id: int, body: UserUpdate, request: Request, db: Session = 
         if body.gender not in GENDERS:
             raise HTTPException(status_code=400, detail="Choose a gender from the list.")
         user.gender = body.gender
+    if body.mobile is not None:
+        kind, mobile = _parse_identifier(body.mobile)
+        if kind != "mobile":
+            raise HTTPException(status_code=400, detail="Enter a 10-digit mobile number.")
+        if db.query(User).filter(User.mobile == mobile, User.id != user.id).first():
+            raise HTTPException(status_code=409, detail="Someone in the team already uses this mobile number.")
+        user.mobile = mobile
+    if body.email is not None:
+        email = None
+        if body.email.strip():
+            kind, email = _parse_identifier(body.email)
+            if kind != "email":
+                raise HTTPException(status_code=400, detail="Enter a valid email address, or leave it empty.")
+            if db.query(User).filter(User.email == email, User.id != user.id).first():
+                raise HTTPException(status_code=409, detail="Someone in the team already uses this email.")
+        user.email = email
     after = {k: getattr(user, k) for k in tracked}
     changed = audit.changes(before, after)
     # Disabling an account or changing its role ends its current sign-ins at once.
@@ -402,3 +423,37 @@ def audit_log(
     total = query.count()
     rows = query.order_by(AuditLog.id.desc()).offset(offset).limit(limit).all()
     return {"total": total, "limit": limit, "offset": offset, "entries": [_audit_out(e) for e in rows]}
+
+
+@router.delete("/users/{user_id}")
+def delete_member(user_id: int, request: Request, db: Session = Depends(get_db)):
+    """Deletes a team member's account. Their surveys, reports and recordings stay: each survey keeps
+    a copy of the person's name (survey_responses.executive_name). Survey teams they were in lose
+    their place (their share is freed; responses they submitted stay counted in the plan)."""
+    from app.database.models import (
+        ActionPlan, ActionPlanMember, Notification, PasskeyShare, PasswordResetCode, PlaybackToken, ProductAssignment,
+        RecordingAccessGrant, RefreshToken, SurveyResponse,
+    )
+
+    user = _member_or_404(db, user_id)
+    if user.id == account(request).get("id"):
+        raise HTTPException(status_code=400, detail="You can't delete your own account. Ask another admin.")
+    if user.role == "admin" and user.is_active and not db.query(User).filter(
+            User.role == "admin", User.is_active == 1, User.id != user.id).count():
+        raise HTTPException(status_code=400, detail="This is the last active admin: add or reactivate another admin first.")
+    surveys = db.query(SurveyResponse).filter(SurveyResponse.user_id == user.id).count()
+    # Every survey keeps the person's name, also when it was saved before names were copied.
+    db.query(SurveyResponse).filter(SurveyResponse.user_id == user.id, SurveyResponse.executive_name.is_(None)).update(
+        {SurveyResponse.executive_name: user.name}, synchronize_session=False)
+    name = user.name
+    plan_ids = [p for (p,) in db.query(ActionPlanMember.action_plan_id).filter(ActionPlanMember.user_id == user.id)]
+    plans = [p.name for p in db.query(ActionPlan).filter(ActionPlan.id.in_(plan_ids))] if plan_ids else []
+    for model in (ActionPlanMember, ProductAssignment, Notification, RefreshToken, PasswordResetCode, PasskeyShare,
+                  PlaybackToken, RecordingAccessGrant):
+        db.query(model).filter(model.user_id == user.id).delete(synchronize_session=False)
+    db.delete(user)
+    db.commit()
+    audit.note(request, target_id=user_id, summary=f"Deleted the team member {name}"
+               + (f" ({surveys} survey(s) kept under their name)" if surveys else "")
+               + (f" (removed from {', '.join(plans)})" if plans else ""))
+    return {"deleted": user_id, "removed_from_plans": plans, "surveys_kept": surveys}

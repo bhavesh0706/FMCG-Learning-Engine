@@ -56,6 +56,10 @@ class Step(BaseModel):
 
 
 class RecipeIn(BaseModel):
+    # The batch weight in whole kg (1, 2, 3 …: no decimals, zero or negatives), and its description
+    # ("100 kg batch = 200 packets of 500 ml"). Recipes saved before batch_kg keep only the text,
+    # whose first weight still counts (services/recipe_tools.batch_weight_kg).
+    batch_kg: Optional[int] = Field(default=None, ge=1, le=1_000_000, strict=True)
     batch_size: Optional[str] = Field(default=None, max_length=120)  # "10 kg batch = 100 cups of 100 g"
     ingredients: List[Ingredient] = Field(default_factory=list, max_length=60)
     # Steps are no longer part of a recipe (the process is described with notes and
@@ -227,7 +231,7 @@ def save_recipe(product_id: int, body: RecipeIn, request: Request, db: Session =
     recipe["updated_at"] = datetime.utcnow().isoformat()
     old = product.recipe or None
     recipe["process"] = (recipe.get("process") or "").strip() or None
-    product.recipe = recipe if (recipe["ingredients"] or recipe.get("notes") or recipe.get("process") or recipe.get("batch_size")) else None
+    product.recipe = recipe if (recipe["ingredients"] or recipe.get("notes") or recipe.get("process") or recipe.get("batch_size") or recipe.get("batch_kg")) else None
     db.commit()
     who = account(request)
     version = save_version(db, product, old, product.recipe, who, new_version=body.new_version)
@@ -331,6 +335,30 @@ def save_targets(product_id: int, body: TargetsIn, request: Request, db: Session
         body.selling_price_per_kg, body.target_cost_per_kg, body.min_margin_pct)
     db.commit()
     return targets_of(product)
+
+
+class StandardsCheckIn(BaseModel):
+    ingredients: List[Ingredient] = Field(default_factory=list, max_length=60)
+    batch_kg: Optional[int] = None
+    batch_size: Optional[str] = Field(default=None, max_length=120)
+
+
+@router.post("/products/{product_id}/recipe/check")
+def check_recipe_standards(product_id: int, body: StandardsCheckIn, request: Request, db: Session = Depends(get_db)):
+    """Checks the ingredients being edited against the recipe standards, without saving anything
+    (the recipe editor's Done button). {ok, failed_standards, problem}."""
+    check_product_access(db, request, product_id)
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found.")
+    from app.services.recipe_tools import normalize_ingredients
+    from app.services.rounds import recipe_failures
+
+    recipe = body.model_dump()
+    recipe["ingredients"] = normalize_ingredients([i for i in recipe["ingredients"] if i["name"]])
+    problem = check_ingredients(product, recipe["ingredients"])
+    failures = recipe_failures(db, product, recipe) if recipe["ingredients"] and not problem else []
+    return {"ok": not problem and not failures, "problem": problem, "failed_standards": failures}
 
 
 @router.post("/products/{product_id}/recipe/compare")

@@ -4,7 +4,9 @@ import ReportPrompt from "./ReportPrompt";
 import { downloadReport, errorText } from "../services/nextApi";
 
 /* A product's report: Excel downloads directly; PowerPoint asks what the slides should contain. */
-export default function ReportDownloads({ productId, round }) {
+export default function ReportDownloads({ productId, round, responses = null }) {
+  // A PowerPoint needs at least one consumer response (the server refuses it otherwise too).
+  const noResponses = responses === 0;
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -26,7 +28,8 @@ export default function ReportDownloads({ productId, round }) {
   return (
     <span className="report-downloads">
       <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={excel}>{busy ? "Preparing…" : "Excel"}</button>
-      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setOpen(true)}>PowerPoint</button>
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setOpen(true)} disabled={noResponses}
+        title={noResponses ? "No consumer responses yet: a PowerPoint needs at least one" : undefined}>PowerPoint</button>
       {error && <span className="form-error" role="alert">{error}</span>}
       {open && (
         <Modal title="PowerPoint report" subtitle="Describe what the slides should contain. The numbers always come from the surveys."

@@ -186,9 +186,11 @@ def test_the_super_admins_survey_questions_are_final(client, db, admin):
     assert client.put(f"/admin/products/{pid}/executives", headers=auth(admin), json={"user_ids": [person.id]}).status_code == 200
     ids = lambda: {p["id"] for p in client.get("/products", headers=auth(person)).json()["products"]}  # noqa: E731
     assert pid in ids(), "usable as soon as the round is assigned"
-    client.post(f"/products/{pid}/questions", headers=auth(org), json={"text": "One more question?", "question_type": "text"})
-    assert pid in ids(), "a change by the Super Admin is final too"
-    assert len(client.get(f"/products/{pid}/questions", headers=auth(person)).json()["questions"]) == 6
+    # While the survey collects, the questions are locked (like the recipe and its standards)
+    more = client.post(f"/products/{pid}/questions", headers=auth(org), json={"text": "One more question?", "question_type": "text"})
+    assert more.status_code == 409 and more.json()["detail"]["code"] == "survey_ongoing"
+    assert pid in ids()
+    assert len(client.get(f"/products/{pid}/questions", headers=auth(person)).json()["questions"]) == 5
     for path in (f"/admin/products/{pid}/survey-form/approve", f"/admin/products/{pid}/survey-form/return"):
         assert client.post(path, headers=auth(admin), json={"note": "x"}).status_code == 404
     assert client.get("/admin/survey-forms", headers=auth(admin)).status_code == 404
@@ -233,3 +235,28 @@ def test_downloads_open_with_a_token_link_for_the_mobile_app(client, db, admin, 
     token = auth(admin)["Authorization"].removeprefix("Bearer ")
     assert client.get(f"/recipe-attachments/{up.json()['id']}/file?token={token}").status_code == 200
     assert client.get(f"/recipes?token={token}").status_code == 401, "other routes still need the header"
+
+
+def test_process_attachments_are_pdf_word_or_jpg_up_to_10_mb(client, db, product):
+    org = make_user(db, role="client")
+    url = f"/products/{product.id}/recipe/attachments"
+    assert client.post(url, headers=auth(org), files={"file": ("sheet.xlsx", b"x", "application/vnd.ms-excel")}).status_code == 400
+    big = client.post(url, headers=auth(org), files={"file": ("big.pdf", b"0" * (10 * 1024 * 1024 + 1), "application/pdf")})
+    assert big.status_code == 400 and "10 MB" in big.json()["detail"]
+    assert client.post(url, headers=auth(org), files={"file": ("photo.jpg", b"jpgdata", "image/jpeg")}).status_code == 201
+
+
+def test_the_recipe_is_checked_against_its_standards_without_saving(client, db, product):
+    org = make_user(db, role="client")
+    client.post("/recipe-standards", headers=auth(org), json={"name": "Needs sugar", "kind": "required_ingredient",
+                                                             "ingredient": "Sugar", "product_id": product.id})
+    before = client.get(f"/products/{product.id}/recipe", headers=auth(org)).json()["recipe"]
+    bad = client.post(f"/products/{product.id}/recipe/check", headers=auth(org),
+                      json={"ingredients": [{"name": "Milk", "quantity": "100", "unit": "kg"}]})
+    assert bad.status_code == 200, bad.text
+    bad = bad.json()
+    assert not bad["ok"] and bad["failed_standards"][0]["name"] == "Needs sugar"
+    good = client.post(f"/products/{product.id}/recipe/check", headers=auth(org),
+                       json={"ingredients": [{"name": "Sugar", "quantity": "100", "unit": "kg"}]}).json()
+    assert good["ok"]
+    assert client.get(f"/products/{product.id}/recipe", headers=auth(org)).json()["recipe"] == before, "nothing saved"

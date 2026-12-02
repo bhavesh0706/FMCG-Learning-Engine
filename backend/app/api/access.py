@@ -165,6 +165,7 @@ CLIENT_ALLOWED = [
     # report's recipe recommendations (applied to the new version)
     ({"PUT"}, r"^/products/\d+/commercials$"),
     ({"POST"}, r"^/products/\d+/recipe/compare$"),
+    ({"POST"}, r"^/products/\d+/recipe/check$"),  # standards check of the recipe being edited (nothing saved)
     ({"GET"}, r"^/products/\d+/recipe/recommendations$"),
     ({"GET"}, r"^/products(/\d+)?$"),
 ] + ORG_CATALOG

@@ -1,7 +1,7 @@
 """The connected setup workflow: readiness from saved data, enforced on the server, and the
 Dashboard's pending setup (GET /org/setup) with the next step to resume from."""
 
-from conftest import _unique, auth, make_user
+from conftest import _unique, attach_process_file, auth, make_user
 
 
 def _keys(item, done=False):
@@ -32,6 +32,11 @@ def test_pending_setup_follows_every_step_until_the_survey_starts(client, db, ad
     # 2. recipe saved: project not created (Create project, with category and product)
     client.put(f"/products/{pid}/recipe", headers=auth(org), json={"batch_size": "100 kg",
                "ingredients": [{"name": "Peanuts", "quantity": "100", "unit": "kg"}]})
+    # the recipe is complete only with its batch size and a process attachment
+    it = _item(client, org, pid)
+    recipe_step = next(st for st in it["steps"] if st["key"] == "recipe")
+    assert not recipe_step["done"] and "process attachment" in recipe_step["detail"]
+    attach_process_file(client, auth(org), pid)
     it = _item(client, org, pid)
     assert it["status"] == "Project not created" and it["next"]["action"]["kind"] == "add_project"
     assert it["next"]["action"]["category_id"] == cid and it["next"]["action"]["version"] == 1

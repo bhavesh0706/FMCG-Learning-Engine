@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { lettersOnly } from "../services/text";
 import Modal from "./Modal";
 import { addSuperAdmin, listSuperAdmins, orgError, resetSuperAdminPassword, setSuperAdminActive } from "../services/orgApi";
 
@@ -74,7 +75,7 @@ function AddDialog({ onClose, onAdded }) {
       </>}>
       <label className="field">
         <span className="field-label">Full name <span className="req" aria-hidden="true">*</span></span>
-        <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Priya Shah" />
+        <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: lettersOnly(e.target.value) })} placeholder="e.g. Priya Shah" />
       </label>
       <label className="field">
         <span className="field-label">Sign-in email <span className="req" aria-hidden="true">*</span></span>

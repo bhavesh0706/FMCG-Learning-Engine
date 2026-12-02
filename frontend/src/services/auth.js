@@ -103,6 +103,12 @@ export function signOut(reason = "") {
   signOutReason = reason;
   const token = getToken();
   save(null);
+  // Unsaved drafts (e.g. a recipe being edited) are kept until sign-out, in every browser.
+  try {
+    for (const store of [localStorage, sessionStorage]) {
+      Object.keys(store).filter((k) => k.startsWith("fmcg.draft.")).forEach((k) => store.removeItem(k));
+    }
+  } catch { /* storage unavailable */ }
   // End the token on the server too, so it stops working at once (not only when
   // it expires). Best effort: signing out works offline as well.
   if (token && !reason) {
@@ -111,6 +117,22 @@ export function signOut(reason = "") {
 }
 
 /* ---------- Token on every request, from every axios client ---------- */
+
+const DATA_CHANGED = "fmcg:data-changed";
+
+/** Runs fn after any successful change saved through the API (debounced). Returns an unsubscribe. */
+export function onDataChanged(fn, delay = 250) {
+  let timer = null;
+  const handler = (e) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(e.detail), delay);
+  };
+  window.addEventListener(DATA_CHANGED, handler);
+  return () => {
+    clearTimeout(timer);
+    window.removeEventListener(DATA_CHANGED, handler);
+  };
+}
 
 function equip(instance) {
   instance.interceptors.request.use((config) => {
@@ -122,7 +144,15 @@ function equip(instance) {
     return config;
   });
   instance.interceptors.response.use(
-    (res) => res,
+    (res) => {
+      // Every saved change (upload, save, delete …) is announced, so views that summarise other
+      // data (e.g. a product's setup steps) refresh at once: onDataChanged() below.
+      const method = String(res?.config?.method || "get").toLowerCase();
+      if (method !== "get" && method !== "head" && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(DATA_CHANGED, { detail: { url: String(res.config.url || ""), method } }));
+      }
+      return res;
+    },
     (err) => {
       const url = String(err?.config?.url || "");
       if (err?.response?.status === 401 && getToken() && !url.includes("/auth/login") && !url.includes("/auth/setup")) {

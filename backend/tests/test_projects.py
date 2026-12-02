@@ -4,7 +4,7 @@
 import pytest
 
 from conftest import open_round, start_project, staff_project  # noqa: F401
-from conftest import _unique, auth, make_user
+from conftest import _unique, attach_process_file, auth, make_user
 
 from app.database.models import Product, Project, RecipeVersion
 
@@ -20,6 +20,7 @@ def _setup(client, org, recipe=True, project=True):
     cid = client.post("/categories", headers=auth(org), json={"name": _unique("Beverages ")}).json()["id"]
     other = client.post("/categories", headers=auth(org), json={"name": _unique("Snacks ")}).json()["id"]
     pid = client.post("/products", headers=auth(org), json={"category_id": cid, "name": _unique("VitaBoost ")}).json()["id"]
+    attach_process_file(client, auth(org), pid)  # a complete recipe has a process file
     if recipe:
         client.put(f"/products/{pid}/recipe", headers=auth(org), json=RECIPE)
     for t in ("Taste?", "Sweetness?", "Mint?", "Pack?", "Buy again?"):
@@ -159,8 +160,10 @@ def test_projects_follow_their_product_and_go_with_a_deleted_product(client, db)
     client.put(f"/products/{pid}/recipe", headers=auth(org), json=SWEETER)
     _add(client, org, cid, pid, 2)
     ids = [p.id for p in _projects(db, pid)]
-    assert client.put(f"/products/{pid}", headers=auth(org), json={"category_id": other}).status_code == 200
-    assert {client.get(f"/org/projects/{i}", headers=auth(org)).json()["category"]["id"] for i in ids} == {other}
+    # A product keeps its category (and so do its projects)
+    moved = client.put(f"/products/{pid}", headers=auth(org), json={"category_id": other})
+    assert moved.status_code == 409 and "can't be changed" in moved.json()["detail"]
+    assert {client.get(f"/org/projects/{i}", headers=auth(org)).json()["category"]["id"] for i in ids} == {cid}
     client.delete(f"/products/{pid}", headers=auth(org))
     r = client.delete(f"/products/{pid}/permanent", headers=auth(org))
     assert r.status_code == 200 and r.json()["removed"]["projects"] == 2
@@ -534,3 +537,14 @@ def test_surveys_are_compared_as_separate_surveys_never_with_themselves(client, 
     assert client.get(f"/org/products/{pid}/compare?surveys=1,1", headers=auth(org)).status_code == 400
     many = client.get(f"/org/products/{pid}/compare?surveys=1,2,3", headers=auth(org)).json()
     assert [s["number"] for s in many["surveys"]] == [1, 2, 3]
+
+def test_the_survey_end_date_is_on_or_after_the_last_plans_end(client, db):
+    org = make_user(db, role="client")
+    cid, _, pid = _setup(client, org)
+    prj = next(p for p in _projects(db, pid))
+    assert client.put(f"/org/projects/{prj.id}/target", headers=auth(org), json={"total_target": 10}).status_code == 200
+    client.post(f"/org/projects/{prj.id}/plans", headers=auth(org), json={"target": 5, "start_date": "2026-12-01", "end_date": "2026-12-03"})
+    client.post(f"/org/projects/{prj.id}/plans", headers=auth(org), json={"target": 5, "start_date": "2026-12-01", "end_date": "2026-12-07"})
+    early = client.post(f"/org/projects/{prj.id}/start", headers=auth(org), json={"due_date": "2026-12-05"})
+    assert early.status_code == 409 and "7 Dec 2026" in early.json()["detail"]
+    assert client.post(f"/org/projects/{prj.id}/start", headers=auth(org), json={"due_date": "2026-12-07"}).status_code == 200

@@ -97,11 +97,16 @@ def test_ingredient_cost_per_kg_met_and_not_met(client, org, shop):
 def test_the_recipe_cost_rule_is_independent_of_ingredient_costs(client, org, shop):
     lassi = shop["lassi"]
     _rule(client, org, name="Cardamom at most 2500/kg", kind="ingredient_cost_per_kg", ingredient="cardamom", max_value=2500, product_id=lassi.id)
-    _rule(client, org, name="Recipe at most 90/kg", kind="max_cost_per_kg", max_value=90, product_id=lassi.id)
+    cost = _rule(client, org, name="Recipe at most 90/kg", kind="max_cost_per_kg", max_value=90, product_id=lassi.id)
     res = _results(client, org, lassi)
     assert res["Cardamom at most 2500/kg"]["status"] == "NOT MET", "one ingredient too expensive"
     assert res["Recipe at most 90/kg"]["status"] == "MET" and res["Recipe at most 90/kg"]["actual"] == "₹84.14/kg", "the whole recipe is fine"
-    _rule(client, org, name="Recipe at most 80/kg", kind="max_cost_per_kg", max_value=80, product_id=lassi.id)
+    # One recipe cost limit per product: a lower limit is an edit of that rule, not a second one
+    twice = client.post("/recipe-standards", headers=auth(org), json={"name": "Recipe at most 80/kg", "kind": "max_cost_per_kg",
+                                                                     "max_value": 80, "product_id": lassi.id})
+    assert twice.status_code == 409 and "same rule" in twice.json()["detail"]
+    assert client.put(f"/recipe-standards/{cost['id']}", headers=auth(org), json={"name": "Recipe at most 80/kg", "kind": "max_cost_per_kg",
+                                                                                  "max_value": 80, "product_id": lassi.id}).status_code == 200
     over = _results(client, org, lassi)["Recipe at most 80/kg"]
     assert over["status"] == "NOT MET" and "₹4.14 above the maximum ₹80.00/kg" in over["reason"]
 
@@ -147,3 +152,15 @@ def test_older_unscoped_rules_keep_applying_to_all_products(client, db, org, sho
     assert "Legacy rule" in _results(client, org, shop["lassi"]) and "Legacy rule" in _results(client, org, shop["flakes"])
     db.query(RecipeStandard).filter(RecipeStandard.name == "Legacy rule").delete()
     db.commit()
+
+
+
+def test_the_same_rule_cant_be_added_twice(client, db, org, shop):
+    p = shop["lassi"]
+    _rule(client, org, name="Contains sugar", kind="required_ingredient", ingredient="Sugar", product_id=p.id)
+    for body in ({"name": "Sugar is in it", "kind": "required_ingredient", "ingredient": "  sugar "},  # same check, other name
+                 {"name": "contains SUGAR", "kind": "ingredient_share", "ingredient": "Salt", "max_value": 5}):  # same name
+        r = client.post("/recipe-standards", headers=auth(org), json={**body, "product_id": p.id})
+        assert r.status_code == 409, body
+    # a different check on the same ingredient is fine
+    _rule(client, org, name="Sugar usage", kind="ingredient_share", ingredient="Sugar", max_value=10, product_id=p.id)

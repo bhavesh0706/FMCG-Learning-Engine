@@ -32,7 +32,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from app.database.models import Category, ConsolidatedReport, Product, Respondent, SurveyRound
+from app.database.models import Category, ConsolidatedReport, Product, Respondent, SurveyResponse, SurveyRound
 
 SECTIONS = {
     "summary": "Summary",
@@ -60,6 +60,38 @@ class PlanError(ValueError):
     pass
 
 
+# A consumer response counts once it is sent in (analysed or not); drafts and responses an admin
+# marked invalid don't. A PowerPoint needs at least one per product.
+VALID_RESPONSE = ("submitted", "analyzed", "failed", "needs_review")
+
+
+def response_counts(db: Session, product_ids) -> dict:
+    """{product_id: {"responses": valid responses, "analyzed": analysed ones}}."""
+    from sqlalchemy import func
+
+    ids = list(product_ids or [])
+    out = {i: {"responses": 0, "analyzed": 0} for i in ids}
+    if not ids:
+        return out
+    rows = (db.query(SurveyResponse.product_id, SurveyResponse.status, func.count())
+            .filter(SurveyResponse.product_id.in_(ids), SurveyResponse.status.in_(VALID_RESPONSE))
+            .group_by(SurveyResponse.product_id, SurveyResponse.status).all())
+    for pid, status, n in rows:
+        out[pid]["responses"] += n
+        if status == "analyzed":
+            out[pid]["analyzed"] += n
+    return out
+
+
+def no_response_problem(db: Session, product_ids) -> tuple:
+    """(products that may get a PowerPoint, names of those without a single consumer response)."""
+    counts = response_counts(db, product_ids)
+    names = {p.id: p.name for p in db.query(Product).filter(Product.id.in_(list(product_ids) or [-1]))}
+    ok = [i for i in product_ids if counts.get(i, {}).get("responses")]
+    empty = [names.get(i, f"#{i}") for i in product_ids if not counts.get(i, {}).get("responses")]
+    return ok, empty
+
+
 # ---------------------------------------------------------------- options
 
 def visible_products(db: Session, user) -> list:
@@ -82,12 +114,16 @@ def options(db: Session, user) -> dict:
     for r in db.query(SurveyRound).filter(SurveyRound.product_id.in_([p.id for p in products] or [-1])).order_by(SurveyRound.number):
         rounds.setdefault(r.product_id, []).append(r.number)
     people = db.query(Respondent).all()
+    counts = response_counts(db, [p.id for p in products])
 
     def values(attr):
         return sorted({(getattr(p, attr) or "").strip() for p in people if (getattr(p, attr) or "").strip()}, key=str.lower)
 
     return {
-        "products": [{"id": p.id, "name": p.name, "category": cats.get(p.category_id), "rounds": rounds.get(p.id, [])} for p in products],
+        # responses: valid consumer responses (a PowerPoint needs at least one); analyzed: with a report
+        "products": [{"id": p.id, "name": p.name, "category": cats.get(p.category_id), "rounds": rounds.get(p.id, []),
+                      "responses": counts[p.id]["responses"], "analyzed": counts[p.id]["analyzed"],
+                      "reportable": counts[p.id]["responses"] > 0} for p in products],
         "cities": values("location"), "countries": values("country"), "respondent_types": values("respondent_type"),
         "occupations": values("occupation"), "sec_classes": values("sec_class"), "genders": values("gender"),
         "sections": SECTIONS, "dimensions": DIMENSIONS,
@@ -111,9 +147,9 @@ def _llm_plan(prompt: str, fmt: str, opts: dict, context_ids: list) -> Optional[
     from app.services.ai_client import llm_generate
 
     catalogue = [{"id": p["id"], "name": p["name"], "category": p["category"], "rounds": p["rounds"]} for p in opts["products"]]
-    ask = f"""{DESIGN_BRIEF if fmt == 'pptx' else ''}
-Plan the story of the deck: lead with the headline results, then what customers like and dislike, then actions.
-You turn a request for a {'PowerPoint' if fmt == 'pptx' else 'Excel'} consumer-feedback report into a JSON plan.
+    ask = f"""You choose WHICH consumer-survey data a {'PowerPoint' if fmt == 'pptx' else 'Excel'} report request is about:
+products, survey rounds, respondent filters. (The slides themselves are written in a later step that follows the
+request exactly, so don't decide the story here.) Answer with a JSON plan.
 Products (only use these ids): {json.dumps(catalogue, ensure_ascii=False)}
 Products of the page the request comes from: {context_ids or "none (pick from the request)"}
 Known filter values: cities={opts['cities'][:80]} countries={opts['countries'][:40]} respondent_types={opts['respondent_types']}
@@ -210,6 +246,15 @@ def check_plan(raw: dict, opts: dict, fmt: str, context_ids: list, prompt: str =
         ids = [i for i in context_ids if i in known]
     if not ids:
         raise PlanError("Choose at least one product (or name one in the request).")
+    # A PowerPoint (or any report) needs at least one consumer response per product.
+    without = [i for i in ids if not known[i].get("responses")]
+    if without:
+        names = ", ".join(known[i]["name"] for i in without[:5]) + (f" and {len(without) - 5} more" if len(without) > 5 else "")
+        ids = [i for i in ids if i not in without]
+        if not ids:
+            raise PlanError(f"{names} {'has' if len(without) == 1 else 'have'} no consumer responses yet: a PowerPoint "
+                            "needs at least one response. It becomes available after the first survey is sent in.")
+        warnings.append(f"Left out {names}: no consumer responses yet.")
     rounds = raw.get("rounds") or "latest"
     if isinstance(rounds, list):
         rounds = sorted({int(r) for r in rounds if str(r).isdigit()}) or "latest"

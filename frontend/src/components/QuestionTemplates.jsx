@@ -1,4 +1,5 @@
 import { lovLabel } from "../services/lov";
+import { WordCounter, overWords } from "./WordLimit";
 import { useEffect, useState } from "react";
 import Modal from "./Modal";
 import { applyQuestionTemplate, createQuestionTemplate, listQuestionTemplates, questionSourceProducts } from "../services/catalogAdminApi";
@@ -124,7 +125,7 @@ export function SaveTemplateDialog({ product, onClose, onSaved }) {
       footer={(
         <>
           <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-          <button type="button" className="btn btn-primary" onClick={save} disabled={busy || name.trim().length < 2}>{busy ? "Saving…" : "Save template"}</button>
+          <button type="button" className="btn btn-primary" onClick={save} disabled={busy || name.trim().length < 2 || overWords(description)}>{busy ? "Saving…" : "Save template"}</button>
         </>
       )}>
       <label className="field">
@@ -133,7 +134,8 @@ export function SaveTemplateDialog({ product, onClose, onSaved }) {
       </label>
       <label className="field">
         <span className="field-label">Description</span>
-        <textarea className="input" rows={2} value={description} maxLength={2000} placeholder="Optional: when to use it" onChange={(e) => setDescription(e.target.value)} />
+        <textarea className="input" rows={2} value={description} maxLength={5000} placeholder="Optional: when to use it" onChange={(e) => setDescription(e.target.value)} />
+        <WordCounter value={description} />
       </label>
       {error && <p className="form-error" role="alert">{error}</p>}
     </Modal>

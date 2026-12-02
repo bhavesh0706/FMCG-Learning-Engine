@@ -25,6 +25,8 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
+
+from app.services.text_limits import Description, RequiredDescription
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -98,7 +100,7 @@ def list_tables(db: Session = Depends(get_db)):
 
 class TableIn(BaseModel):
     name: str = Field(min_length=2, max_length=150)
-    description: str = Field(min_length=1, max_length=2000)
+    description: RequiredDescription
     is_active: bool = True
     can_edit: bool = True
     allow_add: bool = True
@@ -106,7 +108,7 @@ class TableIn(BaseModel):
 
 class TablePatch(BaseModel):
     name: Optional[str] = Field(default=None, min_length=2, max_length=150)
-    description: Optional[str] = Field(default=None, min_length=1, max_length=2000)
+    description: Description = None
     is_active: Optional[bool] = None
     can_edit: Optional[bool] = None
     allow_add: Optional[bool] = None

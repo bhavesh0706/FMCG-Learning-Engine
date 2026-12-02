@@ -72,14 +72,17 @@ export default function ComboInput({
     setOpen(false);
     if (refocus) button.current?.focus();
   };
-  const choose = (item) => {
+  // multi: clicking a row (or Enter) selects it and closes the list, like every dropdown;
+  // ticking its checkbox selects it and keeps the list open to pick several.
+  const choose = (item, keepOpen = false) => {
     if (!item) return;
     if (multi) {
       const k = norm(item.value);
       const next = chosen.has(k) ? values.filter((v) => norm(v) !== k) : [...values, item.value];
       onChange?.(next);
       setQuery("");
-      search.current?.focus();
+      if (keepOpen) search.current?.focus();
+      else close();
       return;
     }
     close();
@@ -164,13 +167,23 @@ export default function ComboInput({
                   onMouseEnter={() => setActive(i)}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => choose(o)}>
-                  {multi && !o.custom && <span className="ss-check" aria-hidden="true">{on ? "✓" : ""}</span>}
+                  {multi && !o.custom && (
+                    <input type="checkbox" className="ss-checkbox" checked={on} tabIndex={-1} aria-label={`Select ${o.label}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => { e.stopPropagation(); choose(o, true); }} onChange={() => {}} />
+                  )}
                   {o.label}
                 </li>
               );
             })}
             {!items.length && <li className="ss-empty">{query ? `No match for “${query}”` : "Nothing to choose yet: type a name"}</li>}
           </ul>
+          {multi && (
+            <div className="ss-foot">
+              <span className="muted small">{values.length ? `${values.length} selected` : "Tick several, or click one"}</span>
+              <button type="button" className="btn btn-primary btn-sm" onMouseDown={(e) => e.preventDefault()} onClick={() => close()}>Done</button>
+            </div>
+          )}
         </div>,
         document.body,
       )}

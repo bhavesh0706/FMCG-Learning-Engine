@@ -237,28 +237,48 @@ export function AdminPasskeyPanel() {
       </div>
       <Note note={note} />
       {d.has_passkey && (
-        <>
-          <div className="passkey-row">
-            <input className="input passkey-input" value={passkey} autoComplete="off" spellCheck={false} aria-label="Recording passkey"
-              placeholder="The passkey from the Super Admin" onChange={(e) => setPasskey(e.target.value)} />
+        <div className="passkey-steps">
+          <div className="passkey-step">
+            <span className="passkey-step-num" aria-hidden="true">1</span>
+            <label className="field passkey-step-body">
+              <span className="field-label">Passkey</span>
+              <input className="input passkey-input" value={passkey} autoComplete="off" spellCheck={false} aria-label="Recording passkey"
+                placeholder="The passkey from the Super Admin" onChange={(e) => setPasskey(e.target.value)} />
+            </label>
           </div>
-          <ul className="rec-admins">
-            {d.people.map((p) => (
-              <li key={p.user_id}>
-                <label className="member-check">
-                  <input type="checkbox" checked={chosen.has(p.user_id)} onChange={() => toggle(p.user_id)} />
-                  <span>{p.name}{p.share_pending && <span className="status-chip is-warn">not opened yet</span>}</span>
-                </label>
-              </li>
-            ))}
-            {!d.people.length && <li className="muted">No active survey persons.</li>}
-          </ul>
-          <div>
-            <button type="button" className="btn btn-primary btn-sm" onClick={send} disabled={busy || !passkey.trim() || !chosen.size}>
+          <div className="passkey-step">
+            <span className="passkey-step-num" aria-hidden="true">2</span>
+            <div className="passkey-step-body">
+              <div className="passkey-to-head">
+                <span className="field-label">Send to</span>
+                {d.people.length > 0 && (
+                  <span className="passkey-select">
+                    <button type="button" className="link-btn" onClick={() => setChosen(new Set(d.people.map((p) => p.user_id)))}>Select all</button>
+                    <button type="button" className="link-btn" onClick={() => setChosen(new Set())}>Clear</button>
+                  </span>
+                )}
+              </div>
+              <ul className="passkey-people">
+                {d.people.map((p) => (
+                  <li key={p.user_id}>
+                    <label className={`passkey-person${chosen.has(p.user_id) ? " is-on" : ""}`}>
+                      <input type="checkbox" checked={chosen.has(p.user_id)} onChange={() => toggle(p.user_id)} />
+                      <span className="avatar" aria-hidden="true">{(p.name || "?").trim()[0]?.toUpperCase()}</span>
+                      <span className="passkey-person-name">{p.name}</span>
+                      {p.share_pending && <span className="status-chip is-warn">Not opened yet</span>}
+                    </label>
+                  </li>
+                ))}
+                {!d.people.length && <li className="muted">No active survey persons.</li>}
+              </ul>
+            </div>
+          </div>
+          <div className="passkey-send">
+            <button type="button" className="btn btn-primary" onClick={send} disabled={busy || !passkey.trim() || !chosen.size}>
               {busy ? "Sending…" : `Send to ${plural(chosen.size, "survey person")}`}
             </button>
           </div>
-        </>
+        </div>
       )}
     </section>
   );

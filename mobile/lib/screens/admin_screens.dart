@@ -15,6 +15,7 @@ import 'report_screens.dart' show ProductReportPage;
 import 'next_update_screens.dart' show ActionPlansView, MastersPage, RecipeExtrasView;
 import '../widgets/search_dropdown.dart';
 import 'project_screens.dart' show AdminPasskeyPanel, ProjectsPage;
+import '../services/name_input.dart';
 
 /* ============================================================
    Admin (role "admin") in the app
@@ -996,7 +997,7 @@ class _AddMemberSheetState extends State<_AddMemberSheet> {
             onSelectionChanged: (v) => setState(() => _role = v.first),
           ),
           const SizedBox(height: 14),
-          TextField(controller: _name, decoration: InputDecoration(label: requiredLabel('Full name'), hintText: 'e.g. Riya Kapoor')),
+          TextField(controller: _name, inputFormatters: nameInputFormatters, decoration: InputDecoration(label: requiredLabel('Full name'), hintText: 'e.g. Riya Kapoor')),
           const SizedBox(height: 10),
           TextField(controller: _mobile, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile number')),
           const SizedBox(height: 10),

@@ -247,3 +247,14 @@ def test_built_in_values_can_be_deleted_but_base_units_and_values_in_use_cannot(
     # A value other values belong to (a state with cities) can't be deleted either.
     states = _values(client, admin, tables["STATE"]["id"])
     assert any(v["delete_problem"] and "belong" in v["delete_problem"] for v in states.values())
+
+
+def test_text_is_trimmed_and_descriptions_are_limited_to_500_words(client, admin):
+    r = client.post(URL, headers=auth(admin), json={"name": "   " + _unique("Pack size ") + "  ", "description": "  Sizes we sell   "})
+    assert r.status_code == 201, r.text
+    assert r.json()["description"] == "Sizes we sell" and not r.json()["name"].endswith(" ")
+    assert client.post(URL, headers=auth(admin), json={"name": _unique("Blank "), "description": "    "}).status_code == 422, \
+        "only spaces counts as empty"
+    long = client.post(URL, headers=auth(admin), json={"name": _unique("Long "), "description": "word " * 501})
+    assert long.status_code == 422 and "500 words" in long.text
+    assert client.post(URL, headers=auth(admin), json={"name": _unique("Ok "), "description": "word " * 500}).status_code == 201

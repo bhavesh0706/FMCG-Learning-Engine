@@ -18,6 +18,16 @@ DEFAULTS = {
 }
 
 
+# Which respondent types each starting occupation applies to (Admins can change it on the
+# Master lists screen). A retailer, distributor or wholesaler runs a business: not a student.
+TRADE = ["Retailer", "Distributor", "Wholesaler"]
+OCCUPATION_TYPES = {
+    "Student": ["End consumer", "Other"], "Homemaker": ["End consumer", "Other"], "Salaried": ["End consumer", "Other"],
+    "Farmer": ["End consumer", "Other"], "Retired": ["End consumer", "Other"],
+    "Self-employed": ["End consumer", *TRADE, "Other"], "Business owner": ["End consumer", *TRADE, "Other"],
+}
+
+
 def seed_defaults() -> None:
     """Fill an empty list with its defaults (once; admins can change them afterwards)."""
     db = SessionLocal()
@@ -27,6 +37,11 @@ def seed_defaults() -> None:
                 continue
             for i, name in enumerate(names):
                 db.add(MasterValue(kind=kind, name=name, position=i))
+        db.commit()
+        # Starting occupations without a mapping yet get the default one (once; never overwritten)
+        for v in db.query(MasterValue).filter(MasterValue.kind == "occupation", MasterValue.respondent_types.is_(None)):
+            if v.name in OCCUPATION_TYPES:
+                v.respondent_types = OCCUPATION_TYPES[v.name]
         db.commit()
     finally:
         db.close()

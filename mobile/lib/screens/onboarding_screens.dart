@@ -8,6 +8,7 @@ import '../services/survey_queue.dart';
 import 'admin_screens.dart';
 import 'change_password_screen.dart';
 import 'org_screens.dart';
+import '../services/name_input.dart';
 
 /*
   First launch:  Splash -> Welcome -> Log in -> Permissions -> Home
@@ -443,6 +444,7 @@ class _AuthScreenState extends State<AuthScreen> {
         autofillHints: autofill,
         textInputAction: action,
         textCapitalization: c == _name ? TextCapitalization.words : TextCapitalization.none,
+        inputFormatters: c == _name ? nameInputFormatters : null,
         onSubmitted: action == TextInputAction.done ? (_) => _submit() : null,
         onChanged: (_) {
           if (_error != null) setState(() => _error = null);

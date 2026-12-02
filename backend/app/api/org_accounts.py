@@ -18,6 +18,8 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
+
+from app.services.text_limits import PersonName
 from sqlalchemy.orm import Session
 
 from app.api.auth import EMAIL_RE, hash_password, sign_out_everywhere, verify_password
@@ -72,7 +74,7 @@ def list_super_admins(request: Request, db: Session = Depends(get_db)):
 
 
 class NewSuperAdmin(BaseModel):
-    name: str = Field(min_length=2, max_length=150)
+    name: PersonName
     email: str = Field(min_length=5, max_length=190)
     current_password: str = Field(min_length=1, max_length=200)
 

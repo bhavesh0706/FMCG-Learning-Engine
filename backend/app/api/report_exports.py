@@ -185,6 +185,10 @@ def export_pptx(product_id: int, request: Request, round: Optional[int] = None, 
     from pptx.enum.chart import XL_CHART_TYPE
     from pptx.util import Inches, Pt
 
+    from app.services.custom_reports import no_response_problem
+
+    if not no_response_problem(db, [product_id])[0]:
+        raise HTTPException(status_code=409, detail="This product has no consumer responses yet: a PowerPoint needs at least one.")
     product, rnd, rep = _report(db, request, product_id, round)
     stats, narrative = rep.stats or {}, rep.narrative or {}
     navy, muted = RGBColor(0x0A, 0x41, 0x74), RGBColor(0x56, 0x6A, 0x7E)

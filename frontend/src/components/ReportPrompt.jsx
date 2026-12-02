@@ -22,10 +22,11 @@ async function blobError(err, fallback) {
 // the person adds what they need after it. The brief alone gives the standard deck.
 export const DESIGN_BRIEF = "Act as a senior UI/UX designer and create a clear, visually engaging PowerPoint presentation: ";
 
-export default function ReportPrompt({ format, productIds = [], round = null, onDone, autoFocus = true, disabled = false }) {
+export default function ReportPrompt({ format, productIds = [], round = null, onDone, autoFocus = true, disabled = false, dataVersion = null }) {
   const brief = format === "pptx" ? DESIGN_BRIEF : "";
   const [prompt, setPrompt] = useState(brief);
   const [plan, setPlan] = useState(null);
+  const [preparedAt, setPreparedAt] = useState(null); // dataVersion when the plan was prepared
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const kind = format === "pptx" ? "PowerPoint" : "Excel";
@@ -37,6 +38,7 @@ export default function ReportPrompt({ format, productIds = [], round = null, on
     setPlan(null);
     try {
       setPlan(await planReport({ prompt: prompt.trim(), format, product_ids: productIds, round }));
+      setPreparedAt(dataVersion);
     } catch (err) {
       setError(errorText(err, "The report couldn't be prepared."));
     } finally {
@@ -75,6 +77,14 @@ export default function ReportPrompt({ format, productIds = [], round = null, on
         <div className="prompt-plan" role="status">
           <strong>{plan.surveys} {plan.surveys === 1 ? "survey" : "surveys"} · {plan.summary}</strong>
           {plan.planned_by === "keywords" && <span className="muted">The AI was unavailable, so the request was read from its keywords.</span>}
+          {plan.slides?.length > 0 && (
+            <ol className="prompt-slides" aria-label="Slides">
+              {plan.slides.map((t, i) => <li key={`${i}-${t}`}>{t}</li>)}
+            </ol>
+          )}
+          {dataVersion != null && preparedAt != null && dataVersion !== preparedAt && (
+            <span className="prompt-warn">New responses or analyses arrived after this was prepared: choose Change request, then prepare it again to include them.</span>
+          )}
           {plan.warnings?.map((w) => <span key={w} className="prompt-warn">{w}</span>)}
         </div>
       )}

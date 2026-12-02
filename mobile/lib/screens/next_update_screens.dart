@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 
 import '../widgets/design.dart';
@@ -13,6 +16,7 @@ import '../services/org_api.dart';
 import '../services/session.dart';
 import 'org_screens.dart';
 import '../widgets/search_dropdown.dart';
+import '../services/name_input.dart';
 
 /*
   Next update (requirements PDF), the app side of the web's new screens:
@@ -180,7 +184,7 @@ class _RecipeExtrasViewState extends State<RecipeExtrasView> {
     final List<PlatformFile> picked;
     try {
       picked = await FilePicker.pickFiles(
-          type: FileType.custom, allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'csv', 'txt']);
+          type: FileType.custom, allowedExtensions: ['pdf', 'doc', 'docx', 'jpg', 'jpeg']); // PDF, Word or JPG, up to 10 MB
     } catch (e) {
       if (mounted) showMessage(context, "The phone's files couldn't be opened: $e", error: true);
       return;
@@ -189,6 +193,11 @@ class _RecipeExtrasViewState extends State<RecipeExtrasView> {
     final f = picked.first;
     if (f.path == null) {
       showMessage(context, "This file can't be read. Copy it to the phone's storage and choose it again.", error: true);
+      return;
+    }
+    final bytes = File(f.path!).lengthSync();
+    if (bytes > 10 * 1024 * 1024) {
+      showMessage(context, '${f.name} is ${(bytes / 1048576).toStringAsFixed(1)} MB: the limit is 10 MB.', error: true);
       return;
     }
     setState(() => _busy = true);
@@ -1016,10 +1025,12 @@ class _MastersPageState extends State<MastersPage> {
 
 /// A product's report: Excel downloads directly; PowerPoint asks what the slides should contain.
 class ReportDownloads extends StatelessWidget {
-  const ReportDownloads({super.key, required this.productId, this.round});
+  const ReportDownloads({super.key, required this.productId, this.round, this.responses});
 
   final int productId;
   final int? round;
+  /// Valid consumer responses of the product: a PowerPoint needs at least one (the server checks too).
+  final int? responses;
 
   void _ask(BuildContext context, String format) {
     showModalBottomSheet<void>(
@@ -1055,7 +1066,13 @@ class ReportDownloads extends StatelessWidget {
       ),
       const SizedBox(width: 8),
       Expanded(
-        child: OutlinedButton.icon(onPressed: () => _ask(context, 'pptx'), icon: const Icon(Icons.slideshow_outlined), label: const Text('PowerPoint')),
+        child: Tooltip(
+          message: responses == 0 ? 'No consumer responses yet: a PowerPoint needs at least one' : 'PowerPoint',
+          child: OutlinedButton.icon(
+              onPressed: responses == 0 ? null : () => _ask(context, 'pptx'),
+              icon: const Icon(Icons.slideshow_outlined),
+              label: const Text('PowerPoint')),
+        ),
       ),
     ]);
   }
@@ -1155,6 +1172,15 @@ class _ReportPromptPanelState extends State<ReportPromptPanel> {
           decoration: BoxDecoration(color: AppColors.brandSoft, borderRadius: BorderRadius.circular(12)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('$surveys ${surveys == 1 ? 'survey' : 'surveys'} · ${str(plan['summary'])}', style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.ink, height: 1.4)),
+            // The slides the request produced (in its order)
+            if (plan['slides'] is List && (plan['slides'] as List).isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  for (final (i, t) in (plan['slides'] as List).indexed)
+                    Text('${i + 1}. $t', style: TextStyle(color: AppColors.ink, fontSize: 13.5, height: 1.4)),
+                ]),
+              ),
             if (plan['planned_by'] == 'keywords')
               Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -1204,15 +1230,38 @@ class _AnalyticsViewState extends State<AnalyticsView> {
   List<Json>? _products;
   final Set<int> _picked = {};
   String? _error;
+  DateTime? _updated;
+  Timer? _timer;
 
   @override
   void initState() {
     super.initState();
-    NextApi.reportOptions().then((o) {
-      if (mounted) setState(() => _products = (o['products'] is List ? o['products'] as List : const []).map(asJson).toList());
-    }).catchError((e) {
+    _load();
+    // Live: new responses and analyses appear without leaving the screen.
+    _timer = Timer.periodic(const Duration(seconds: 20), (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final o = await NextApi.reportOptions();
+      if (!mounted) return;
+      final list = (o['products'] is List ? o['products'] as List : const []).map(asJson).toList();
+      setState(() {
+        _products = list;
+        _error = null;
+        _updated = DateTime.now();
+        // A product without consumer responses can't be in a PowerPoint.
+        _picked.removeWhere((id) => !list.any((p) => intOf(p['id']) == id && p['reportable'] == true));
+      });
+    } catch (e) {
       if (mounted) setState(() => _error = '$e');
-    });
+    }
   }
 
   @override
@@ -1222,17 +1271,30 @@ class _AnalyticsViewState extends State<AnalyticsView> {
     for (final p in products ?? const <Json>[]) {
       groups.putIfAbsent(str(p['category'], 'Other'), () => []).add(p);
     }
-    return ListView(
+    return RefreshIndicator(
+      color: AppColors.brand,
+      onRefresh: _load,
+      child: ListView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [
         Text('PowerPoint reports from a prompt, for one, several or all products. Every number comes from the surveys.',
             style: TextStyle(color: AppColors.muted, height: 1.4)),
+        if (_updated != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text('Live · updated ${TimeOfDay.fromDateTime(_updated!).format(context)} (refreshes by itself)',
+                style: TextStyle(color: AppColors.muted, fontSize: 12)),
+          ),
         const SizedBox(height: 12),
         if (_error != null) Text(_error!, style: TextStyle(color: AppColors.neg)),
         Row(children: [
           Expanded(child: Text('Products ${_picked.length}/${products?.length ?? 0}', style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.ink))),
-          TextButton(onPressed: () => setState(() => _picked.addAll((products ?? const []).map((p) => intOf(p['id'])))), child: const Text('Select all')),
+          TextButton(
+              onPressed: () => setState(() =>
+                  _picked.addAll((products ?? const []).where((p) => p['reportable'] == true).map((p) => intOf(p['id'])))),
+              child: const Text('Select all')),
           TextButton(onPressed: () => setState(_picked.clear), child: const Text('Clear')),
         ]),
         if (products == null && _error == null) const Center(child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator())),
@@ -1246,14 +1308,20 @@ class _AnalyticsViewState extends State<AnalyticsView> {
               contentPadding: EdgeInsets.zero,
               dense: true,
               value: _picked.contains(intOf(p['id'])),
-              onChanged: (v) => setState(() => v == true ? _picked.add(intOf(p['id'])) : _picked.remove(intOf(p['id']))),
+              // No consumer response yet: no PowerPoint for this product
+              onChanged: p['reportable'] == true
+                  ? (v) => setState(() => v == true ? _picked.add(intOf(p['id'])) : _picked.remove(intOf(p['id'])))
+                  : null,
               title: Text(str(p['name'])),
-              subtitle: Text(p['rounds'] is List && (p['rounds'] as List).isNotEmpty ? 'Surveys ${(p['rounds'] as List).join(', ')}' : 'No surveys yet'),
+              subtitle: Text(p['reportable'] == true
+                  ? '${intOf(p['responses'])} ${intOf(p['responses']) == 1 ? 'response' : 'responses'} · ${intOf(p['analyzed'])} analyzed'
+                  : 'No responses yet: not available'),
             ),
         ],
         const SizedBox(height: 16),
         ReportPromptPanel(format: 'pptx', productIds: _picked.toList()),
       ],
+      ),
     );
   }
 }
@@ -1350,7 +1418,7 @@ class _SuperAdminsPageState extends State<SuperAdminsPage> {
           title: const Text('Add Super Admin'),
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              TextField(controller: name, decoration: InputDecoration(label: requiredLabel('Full name'))),
+              TextField(controller: name, inputFormatters: nameInputFormatters, decoration: InputDecoration(label: requiredLabel('Full name'))),
               TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Sign-in email')),
               TextField(controller: pw, obscureText: true, decoration: const InputDecoration(labelText: 'Your password (to confirm)')),
               if (error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(error!, style: TextStyle(color: AppColors.neg))),

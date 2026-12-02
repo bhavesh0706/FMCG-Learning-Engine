@@ -245,6 +245,55 @@ def sibling_target(db: Session, plan: ActionPlan) -> int:
     return int(q.scalar() or 0)
 
 
+def sibling_plans(db: Session, plan: ActionPlan) -> list:
+    """The other plans of the same survey (or of the same project, before it starts)."""
+    q = db.query(ActionPlan).filter(ActionPlan.id != (plan.id or -1))
+    if plan.round_id is not None:
+        q = q.filter(ActionPlan.round_id == plan.round_id)
+    else:
+        q = q.filter(ActionPlan.project_id == plan.project_id, ActionPlan.round_id.is_(None))
+    return q.all()
+
+
+def _same_slot(a: ActionPlan, b: ActionPlan) -> bool:
+    """Same start date, end date and audience (internal / external / both)."""
+    return a.start_date == b.start_date and a.end_date == b.end_date and (a.audience or None) == (b.audience or None)
+
+
+def _plan_cities(db: Session, plan: ActionPlan) -> dict:
+    """{lower-case city: city} of a plan: its own cities and every team member's."""
+    out = {c.lower(): c for c in plan.cities or []}
+    for m in db.query(ActionPlanMember).filter(ActionPlanMember.action_plan_id == plan.id):
+        out.update({c.lower(): c for c in m.cities or []})
+    return out
+
+
+def _slot_text(plan: ActionPlan) -> str:
+    fmt = lambda d: f"{d.day} {d:%b %Y}" if d else "…"  # noqa: E731
+    dates = f"{fmt(plan.start_date)} – {fmt(plan.end_date)}" if (plan.start_date or plan.end_date) else "no dates"
+    audience = {"internal": "Internal only", "external": "External only"}.get(plan.audience or "", "Internal and external")
+    return f"{dates}, {audience}"
+
+
+def city_clash(db: Session, plan: ActionPlan, cities: Optional[dict] = None) -> Optional[str]:
+    """Two plans with the same dates and audience can't survey the same city. cities: this plan's
+    {lower: city} to check (default: what it has now). Returns the problem, or None."""
+    mine = cities if cities is not None else _plan_cities(db, plan)
+    if not mine:
+        return None
+    for other in sibling_plans(db, plan):
+        if not _same_slot(plan, other):
+            continue
+        theirs = _plan_cities(db, other)
+        shared = sorted(theirs[k] for k in set(mine) & set(theirs))  # named as the other plan has them
+        if shared:
+            names = ", ".join(shared)
+            return (f"{names} {'is' if len(shared) == 1 else 'are'} already in “{other.name}”, which has the same dates and "
+                    f"audience ({_slot_text(plan)}). Two such plans can't survey the same city: choose another city, "
+                    "or change one plan's dates or audience.")
+    return None
+
+
 def draft_plans(db: Session, project_id: int) -> list:
     """A project's plans made before its survey started (not in a round yet)."""
     return (db.query(ActionPlan).filter(ActionPlan.project_id == project_id, ActionPlan.round_id.is_(None))
@@ -304,6 +353,9 @@ def set_members(db: Session, plan: ActionPlan, members: list, who: Optional[dict
         # The Admin decides where each survey person surveys: any city (a plan city is written as the plan has it)
         cities = [plan_cities.get(c.lower(), c) for c in _cities(item.get("cities"))]
         wanted[uid] = cities
+    clash = city_clash(db, plan, {c.lower(): c for cs in wanted.values() for c in cs} | {c.lower(): c for c in plan.cities or []})
+    if clash:
+        raise PlanError(clash, 409)
     total = sum(targets.values())
     if total > (plan.target or 0):
         raise PlanError(f"The team's responses add up to {total}, more than the {plan.target} of “{plan.name}”. "
@@ -406,9 +458,13 @@ def cities_for(db: Session, round_id: int, user_id: int) -> Optional[dict]:
     targets = {m.action_plan_id: m.target for m in db.query(ActionPlanMember).filter(
         ActionPlanMember.action_plan_id.in_([p.id for p, _ in mine]), ActionPlanMember.user_id == user_id)}
     my_target = sum(t or 0 for t in targets.values())
+    # The audience every plan of this person asks for (Internal only / External only); None = either
+    audiences = {p.audience if p.audience in ("internal", "external") else None for p, _ in mine}
+    audience = audiences.pop() if len(audiences) == 1 else None
     return {"action_plan_id": mine[0][0].id, "plan_name": " + ".join(p.name for p, _ in mine), "cities": cities,
             "my_target": my_target or None, "my_done": sum(counts.get((p.id, user_id), 0) for p, _ in mine),
-            "plans": [{"id": p.id, "name": p.name, "code": p.plan_code, "cities": allowed, "my_target": targets.get(p.id),
+            "audience": audience,
+            "plans": [{"id": p.id, "name": p.name, "code": p.plan_code, "cities": allowed, "audience": p.audience, "my_target": targets.get(p.id),
                        "my_done": counts.get((p.id, user_id), 0)} for p, allowed in mine],
             "start_date": min(starts).isoformat() if starts else None,
             "end_date": max(ends).isoformat() if ends else None}

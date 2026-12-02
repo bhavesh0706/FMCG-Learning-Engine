@@ -106,6 +106,11 @@ async def errors_as_json(request, call_next):
         return JSONResponse(status_code=500, content={"detail": detail})
 
 
+# Leading / trailing spaces are removed from every text value sent (not from passwords).
+from app.services.trim_input import TrimJsonMiddleware  # noqa: E402
+
+app.add_middleware(TrimJsonMiddleware)
+
 app.add_middleware(
     CORSMiddleware,
 

@@ -57,3 +57,34 @@ def test_saving_a_recipe_that_doesnt_match_the_batch_is_refused(client, db):
     assert ok.status_code == 200
     check = ok.json()["costing"]["batch_check"]
     assert check["ok"] and check["total_kg"] == 100
+
+
+def test_the_whole_kg_batch_weight_wins_over_the_description():
+    """batch_kg (whole kg) is the batch weight; the description is only text."""
+    r = {"batch_kg": 200, "batch_size": "100 kg batch = 200 packets of 500 ml",
+         "ingredients": [{"name": "Water", "quantity": "200", "unit": "kg"}]}
+    assert batch_check(r)["ok"] and batch_check(r)["batch_kg"] == 200
+
+
+@pytest.mark.parametrize("bad", [100.5, -100, 0, "100", "1/2", 1e9])
+def test_the_batch_weight_must_be_a_whole_number_of_kg(client, db, bad):
+    org = make_user(db, role="client")
+    cid = client.post("/categories", headers=auth(org), json={"name": _unique("Drinks ")}).json()["id"]
+    pid = client.post("/products", headers=auth(org), json={"category_id": cid, "name": _unique("Lemonade ")}).json()["id"]
+    r = client.put(f"/products/{pid}/recipe", headers=auth(org), json={"batch_kg": bad, "batch_size": "x",
+                   "ingredients": [{"name": "Water", "quantity": "100", "unit": "kg"}]})
+    assert r.status_code == 422, (bad, r.status_code)
+
+
+def test_a_recipe_saves_its_whole_kg_batch_weight(client, db):
+    org = make_user(db, role="client")
+    cid = client.post("/categories", headers=auth(org), json={"name": _unique("Drinks ")}).json()["id"]
+    pid = client.post("/products", headers=auth(org), json={"category_id": cid, "name": _unique("Lemonade ")}).json()["id"]
+    body = {"batch_kg": 100, "batch_size": "100 kg batch = 200 packets of 500 ml",
+            "ingredients": [{"name": "Water", "quantity": "70", "unit": "kg"}, {"name": "Lemon", "quantity": "30", "unit": "kg"}]}
+    r = client.put(f"/products/{pid}/recipe", headers=auth(org), json=body)
+    assert r.status_code == 200, r.text
+    saved = client.get(f"/products/{pid}/recipe", headers=auth(org)).json()["recipe"]
+    assert saved["batch_kg"] == 100 and saved["batch_size"].startswith("100 kg batch")
+    short = client.put(f"/products/{pid}/recipe", headers=auth(org), json={**body, "batch_kg": 120})
+    assert short.status_code == 400 and "less than the 120 kg batch" in short.json()["detail"]

@@ -1,4 +1,8 @@
 import SectionIcon from "./SectionIcon";
+import MoreText from "./MoreText";
+import { getSession } from "../services/auth";
+import Breadcrumb from "./Breadcrumb";
+import { WordCounter, overWords } from "./WordLimit";
 import { CostComparison, RecommendationsPanel } from "./RecipeEconomics";
 import { ActionPlansSection } from "./ActionPlans";
 import MastersDialog from "./MastersDialog";
@@ -36,6 +40,7 @@ import {
   updateCategory,
   updateProduct,
   updateQuestion,
+  checkRecipeStandards,
 } from "../services/catalogAdminApi";
 import Select from "./Select";
 
@@ -127,7 +132,7 @@ function CategoryDialog({ category, onClose, onSaved }) {
   }, [category]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const valid = name.trim().length >= 2;
+  const valid = name.trim().length >= 2 && !overWords(description);
 
   const save = async () => {
     if (!valid) return;
@@ -171,6 +176,7 @@ function CategoryDialog({ category, onClose, onSaved }) {
         <span className="field-label">Description</span>
         <textarea className="input" rows={2} value={description} placeholder="Optional"
           onChange={(e) => setDescription(e.target.value)} />
+        <WordCounter value={description} />
       </label>
       {error && <p className="form-error" role="alert">{error}</p>}
     </Modal>
@@ -223,7 +229,7 @@ export function ProductDialog({ categories, defaultCategoryId, lockCategory = fa
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
-  const valid = form.name.trim().length >= 2 && form.category_id;
+  const valid = form.name.trim().length >= 2 && form.category_id && !overWords(form.description);
 
   // Survey questions and the recipe are added by the organization in its portal,
   // so a new product starts without them (the server refuses starting questions).
@@ -291,6 +297,7 @@ export function ProductDialog({ categories, defaultCategoryId, lockCategory = fa
       <label className="field">
         <span className="field-label">Description</span>
         <textarea className="input" rows={2} value={form.description} placeholder="Pack size, variant… (optional)" onChange={set("description")} />
+        <WordCounter value={form.description} />
       </label>
       <p className="muted small">The recipe version is automatic: the first recipe saved is v1, each change continues from it.</p>
       {error && <p className="form-error" role="alert">{error}</p>}
@@ -555,15 +562,11 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
     const status = productStatus(product);
     return (
       <section className="catalog" aria-labelledby="product-title">
-        <nav className="breadcrumb" aria-label="Breadcrumb">
-          <button type="button" className="link-btn" onClick={() => setProductId(null)}>Categories</button>
-          <span aria-hidden="true">›</span>
-          <button type="button" className="link-btn" onClick={() => { setCategoryId(product.category_id); setProductId(null); }}>
-            {product.category_name || "Category"}
-          </button>
-          <span aria-hidden="true">›</span>
-          <span aria-current="page">{product.name}</span>
-        </nav>
+        <Breadcrumb items={[
+          { label: "Categories", onClick: () => setProductId(null) },
+          { label: product.category_name || "Category", onClick: () => { setCategoryId(product.category_id); setProductId(null); } },
+          { label: product.name },
+        ]} />
         <header className="home-head product-head">
           <div className="page-heading">
             <h1 id="product-title">{product.name}</h1>
@@ -602,6 +605,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
   /* ---------------- Overview ---------------- */
   return (
     <section className="catalog" aria-labelledby="catalog-title">
+      <Breadcrumb items={[{ label: "Categories" }]} />
       <header className="home-head">
         <div className="page-heading">
           <h1 id="catalog-title">Categories</h1>
@@ -685,10 +689,13 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
           {canManage && (
             <button type="button" className="sidebar-add" onClick={() => setDialog({ type: "category" })}>+ Add category</button>
           )}
-          <label className="sidebar-toggle">
-            <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
-            Show inactive products
-          </label>
+          {/* Super Admin: inactive products are on the Products page (Show inactive products) */}
+          {!canManage && (
+            <label className="sidebar-toggle">
+              <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
+              Show inactive products
+            </label>
+          )}
         </aside>
 
         <section className="panel catalog-main" aria-labelledby="products-title">
@@ -696,10 +703,11 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
             <div>
               <h2 className="panel-title" id="products-title">{category ? category.name : "All products"}</h2>
               {category?.project_id && <p className="muted">Category code: {category.project_id}</p>}
-              <p className="muted">
-                {category?.description ||
-                  (category ? `${countIn(category.id)} active products` : `${activeProducts.length} active products in ${categories.filter((c) => c.is_active).length} categories`)}
-              </p>
+              {category?.description ? <MoreText className="muted" text={category.description} /> : (
+                <p className="muted">
+                  {category ? `${countIn(category.id)} active products` : `${activeProducts.length} active products in ${categories.filter((c) => c.is_active).length} categories`}
+                </p>
+              )}
             </div>
             {category && canManage && (
               <div className="catalog-main-actions">
@@ -958,11 +966,9 @@ function DetailsTab({ product, categories, onChanged, notify, onDeleted, readOnl
         </label>
         <label className="field">
           <span className="field-label">Category</span>
-          <Select className="input" value={form.category_id} onChange={set("category_id")}>
-            {categories.filter((c) => c.is_active || c.id === product.category_id).map((c) => (
-              <option key={c.id} value={c.id}>{c.name}</option>
-            ))}
-          </Select>
+          {/* Fixed: a product stays in the category it was created in (the server refuses a move). */}
+          <input className="input" value={categories.find((c) => c.id === product.category_id)?.name || product.category_name || ""}
+            disabled readOnly title="A product's category can't be changed" />
         </label>
       </div>
       <label className="field">
@@ -972,6 +978,7 @@ function DetailsTab({ product, categories, onChanged, notify, onDeleted, readOnl
       <label className="field">
         <span className="field-label">Description</span>
         <textarea className="input" rows={3} value={form.description} onChange={set("description")} placeholder="Pack size, variant, target customers…" />
+        <WordCounter value={form.description} />
       </label>
       </fieldset>
       {!readOnly && (
@@ -986,7 +993,7 @@ function DetailsTab({ product, categories, onChanged, notify, onDeleted, readOnl
             </button>
           )}
         </span>
-        <button type="button" className="btn btn-primary" disabled={busy || form.name.trim().length < 2} onClick={save}>
+        <button type="button" className="btn btn-primary" disabled={busy || form.name.trim().length < 2 || overWords(form.description)} onClick={save}>
           {busy ? "Saving…" : "Save changes"}
         </button>
       </div>
@@ -1257,14 +1264,32 @@ const TOLERANCE_ABOVE = 0.8;
 
 const kgText = (v) => String(Math.round(v * 1000) / 1000);
 
-export function batchCheck(recipe) {
-  const text = String(recipe?.batch_size || "").toLowerCase().replace(/,/g, "");
-  let batch = null;
-  const units = unitTable();
-  for (const m of text.matchAll(/(\d+(?:\.\d+)?)\s*(\p{L}+)/gu)) {
+// Batch weight: a whole number of kg (1, 2, 3 …). Recipes saved before it have only the
+// description, whose first weight counts ("100 kg batch = …"), as on the server.
+export const batchKgOf = (r) => {
+  const n = Number(r?.batch_kg);
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
+function batchFromText(text, units = unitTable()) {
+  for (const m of String(text || "").toLowerCase().replace(/,/g, "").matchAll(/(\d+(?:\.\d+)?)\s*(\p{L}+)/gu)) {
     const f = toKg(m[2], units);
-    if (f !== undefined) { batch = Number(m[1]) * f; break; }
+    if (f !== undefined) return Number(m[1]) * f;
   }
+  return null;
+}
+/** "100 kg · 100 kg batch = 200 packets of 500 ml" (either part may be missing). */
+export const batchLabel = (r) => [batchKgOf(r) ? `${batchKgOf(r)} kg` : "", String(r?.batch_size || "").trim()].filter(Boolean).join(" · ");
+// The unsaved recipe of a product, kept until it is saved, discarded or the person signs out.
+// localStorage (per signed-in person), so it works the same in every browser and every tab: a tab's
+// sessionStorage is copied into new tabs by Chrome only, not by Safari or Firefox.
+const DRAFT_PREFIX = "fmcg.draft.recipe.";
+const draftKey = (id) => `${DRAFT_PREFIX}${getSession()?.user?.id || "anon"}.${id}`;
+const readDraft = (id) => { try { return JSON.parse(localStorage.getItem(draftKey(id)) || "null"); } catch { return null; } };
+const writeDraft = (id, draft) => { try { if (draft) localStorage.setItem(draftKey(id), JSON.stringify(draft)); else localStorage.removeItem(draftKey(id)); } catch { /* storage off: no draft */ } };
+
+export function batchCheck(recipe) {
+  const units = unitTable();
+  const batch = batchKgOf(recipe) || batchFromText(recipe?.batch_size, units);
   let total = 0, weighed = false;
   for (const ing of recipe?.ingredients || []) {
     const qty = Number(String(ing.quantity ?? "").replace(/,/g, "").match(/-?\d+(?:\.\d+)?/)?.[0]);
@@ -1339,6 +1364,28 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
   const readOnly = readOnlyBase || (locked && !newVersion);
   // A save refused because the recipe doesn't meet its recipe standards: { message, failures }
   const [stdError, setStdError] = useState(null);
+  // Done in the ingredients editor: checked against the recipe standards first (nothing is saved)
+  const [doneCheck, setDoneCheck] = useState({ busy: false, failures: [], problem: "" });
+  const finishIngredients = async () => {
+    setDoneCheck({ busy: true, failures: [], problem: "" });
+    try {
+      const res = await checkRecipeStandards(product.id, {
+        ingredients: recipe.ingredients.filter((i) => String(i.name || "").trim()).map((i) => ({
+          ...i, cost_per_kg: i.cost_per_kg === "" || i.cost_per_kg == null ? null : Number(String(i.cost_per_kg).replace(/,/g, "")),
+        })),
+        batch_kg: batchKgOf(recipe), batch_size: recipe.batch_size || null,
+      });
+      if (res.ok) {
+        setDoneCheck({ busy: false, failures: [], problem: "" });
+        setStdError(null);
+        edit("ingredients", false);
+      } else {
+        setDoneCheck({ busy: false, failures: res.failed_standards || [], problem: res.problem || "" });
+      }
+    } catch (err) {
+      setDoneCheck({ busy: false, failures: [], problem: catalogError(err, "The recipe couldn't be checked. Try again.") });
+    }
+  };
   const reloadExtras = () => getRecipe(product.id).then((d) => setExtras(d)).catch(() => {});
 
   useEffect(() => {
@@ -1348,15 +1395,31 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
         if (!alive) return;
         setExtras(d);
         const r = d?.recipe || {};
+        // Older recipes have only the text: its weight fills the kg box when it is a whole number.
+        const legacy = batchFromText(r.batch_size);
         const loaded = {
+          batch_kg: String(r.batch_kg ?? (Number.isInteger(legacy) && legacy > 0 ? legacy : "")),
           batch_size: r.batch_size || "",
           ingredients: (r.ingredients || []).map((i) => ({ ...blankIngredient(), ...i })),
           steps: (r.steps || []).map((x) => ({ ...blankStep(), ...x })),
           notes: r.notes || "",
           process: r.process || "",
         };
-        setRecipe(loaded);
-        setSaved(JSON.stringify(loaded));
+        const base = JSON.stringify(loaded);
+        setSaved(base);
+        // Unsaved changes from earlier in this session (another tab of the page, a reload):
+        // restored only if the saved recipe hasn't changed since.
+        const draft = snapshot ? null : readDraft(product.id);
+        if (draft && draft.base === base && (!d?.version_locked || draft.newVersion)) {
+          setRecipe(draft.recipe);
+          setEditing(draft.editing || { batch: false, ingredients: false, steps: false });
+          setNewVersion(Boolean(draft.newVersion));
+          setDecisions(draft.decisions || []);
+          onNotice({ tone: "ok", text: "Your unsaved recipe changes were restored. Save them, or Discard to undo." });
+        } else {
+          if (draft) writeDraft(product.id, null);
+          setRecipe(loaded);
+        }
       })
       .catch((err) => onNotice({ tone: "error", text: catalogError(err, "The recipe couldn't be loaded.") }));
     return () => {
@@ -1365,6 +1428,11 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
   }, [product.id, onNotice, reloadKey, snapshot]);
 
   const dirty = useMemo(() => recipe && JSON.stringify(recipe) !== saved, [recipe, saved]);
+  // Keep unsaved changes in this tab's session (until saved, discarded or sign-out).
+  useEffect(() => {
+    if (snapshot || !recipe || !saved) return;
+    writeDraft(product.id, dirty || newVersion ? { base: saved, recipe, editing, newVersion, decisions } : null);
+  }, [product.id, snapshot, recipe, saved, dirty, editing, newVersion, decisions]);
   if (!recipe) return <p className="muted">Loading recipe…</p>;
 
   // Recipe standards: the approved ingredients (empty = free typing) and those already in the recipe.
@@ -1384,6 +1452,7 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
     const r = src.recipe || {};
     setRecipe((cur) => ({
       ...cur,
+      batch_kg: String(batchKgOf(r) || batchFromText(r.batch_size) || cur.batch_kg || ""),
       batch_size: r.batch_size || cur.batch_size,
       ingredients: (r.ingredients || []).map((x) => ({ ...blankIngredient(), ...x })),
       process: r.process || cur.process,
@@ -1393,8 +1462,10 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
     setSources(null);
     onNotice({ tone: "ok", text: `Loaded the recipe of ${src.label}. Check it, then save.` });
   };
-  const setList = (key, i, field, value) =>
-    setRecipe((r) => ({ ...r, [key]: r[key].map((row, k) => (k === i ? { ...row, [field]: value } : row)) }));
+  const setList = (key, i, field, value) => {
+    if (key === "ingredients") setDoneCheck((d) => (d.failures.length || d.problem ? { busy: false, failures: [], problem: "" } : d));
+    return setRecipe((r) => ({ ...r, [key]: r[key].map((row, k) => (k === i ? { ...row, [field]: value } : row)) }));
+  };
   const addRow = (key) => setRecipe((r) => ({ ...r, [key]: [...r[key], key === "steps" ? blankStep() : blankIngredient()] }));
   const removeRow = (key, i) => setRecipe((r) => ({ ...r, [key]: r[key].filter((_, k) => k !== i) }));
   const edit = (part, on = true) => {
@@ -1404,10 +1475,11 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
   };
 
   const save = async () => {
-    if (!batchCheck(recipe).ok) return; // the bar below says why
+    if (!batchCheck(recipe).ok || missing.length) return; // the bar below says why
     setBusy(true);
     try {
       const clean = {
+        batch_kg: batchKgOf(recipe),
         batch_size: recipe.batch_size.trim() || null,
         ingredients: recipe.ingredients.filter((i) => i.name.trim()).map((i) => ({
           ...i,
@@ -1451,6 +1523,13 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
       setBusy(false);
     }
   };
+  // Required for a complete recipe (the survey can't start without them; checked on the server too).
+  const fileCount = ((snapshot ? snapshot.attachments : extras?.attachments) || []).length;
+  const missing = [
+    !batchKgOf(recipe) && "the batch weight (kg)",
+    !String(recipe.batch_size || "").trim() && "the batch description",
+    !fileCount && "a process attachment",
+  ].filter(Boolean);
   const discard = () => {
     setNewVersion(false);
     setDecisions([]);
@@ -1500,7 +1579,7 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
             <ul className="src-list">
               {sources.map((src) => (
                 <li key={`${src.product_id}-${src.version ?? "current"}`}>
-                  <span><strong>{src.label}</strong><span className="muted small"> · {src.recipe.ingredients.length} ingredients{src.recipe.batch_size ? ` · ${src.recipe.batch_size}` : ""}</span></span>
+                  <span><strong>{src.label}</strong><span className="muted small"> · {src.recipe.ingredients.length} ingredients{batchLabel(src.recipe) ? ` · ${batchLabel(src.recipe)}` : ""}</span></span>
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => startFrom(src)}>Use</button>
                 </li>
               ))}
@@ -1550,19 +1629,37 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
       <section className="recipe-card rc-tone rc-batch">
         <header className="recipe-card-head">
           <div>
-            <h3><SectionIcon name="batch" />Batch size</h3>
+            <h3><SectionIcon name="batch" />Batch size <span className="req" title="Required">*</span></h3>
             <p className="muted">How much one production batch makes. The ingredient quantities below are for this batch.</p>
           </div>
-          {!readOnly && !editing.batch && <button type="button" className="btn btn-secondary btn-sm" onClick={() => edit("batch")}>Edit</button>}
+          {!readOnly && !editing.batch && (
+            // "Add" until a batch size is saved, then "Edit"
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => edit("batch")}>
+              {batchLabel(JSON.parse(saved || "{}")) ? "Edit" : "Add batch size"}
+            </button>
+          )}
         </header>
         {editing.batch ? (
-          <label className="field recipe-field">
-            <span className="field-label">Batch size</span>
-            <input className="input" value={recipe.batch_size} autoFocus placeholder="e.g. 100 kg batch = 200 packs of 500 g"
-              onChange={(e) => setRecipe({ ...recipe, batch_size: e.target.value })} />
-          </label>
+          <div className="batch-fields">
+            <label className="field recipe-field">
+              <span className="field-label">Batch weight (kg) <span className="req" aria-hidden="true">*</span></span>
+              <span className="batch-kg">
+                <input className="input" value={recipe.batch_kg} autoFocus inputMode="numeric" pattern="[0-9]*" maxLength={7}
+                  placeholder="e.g. 100" aria-describedby="batch-kg-hint"
+                  // Whole kg only: digits, no leading zero (no decimals, signs or fractions)
+                  onChange={(e) => setRecipe({ ...recipe, batch_kg: e.target.value.replace(/\D/g, "").replace(/^0+/, "") })} />
+                <span className="batch-kg-unit">kg</span>
+              </span>
+              <span className="field-hint" id="batch-kg-hint">Whole kilograms: 100, 200 …</span>
+            </label>
+            <label className="field recipe-field">
+              <span className="field-label">Batch description <span className="req" aria-hidden="true">*</span></span>
+              <input className="input" value={recipe.batch_size} maxLength={120} placeholder="e.g. 100 kg batch = 200 packets of 500 ml"
+                onChange={(e) => setRecipe({ ...recipe, batch_size: e.target.value })} />
+            </label>
+          </div>
         ) : (
-          <p className={recipe.batch_size ? "recipe-value" : "muted"}>{recipe.batch_size || "Not set yet."}</p>
+          <p className={batchLabel(recipe) ? "recipe-value" : "muted"}>{batchLabel(recipe) || "Not set yet."}</p>
         )}
       </section>
 
@@ -1642,8 +1739,18 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
               {!recipe.ingredients.some((x) => String(x.name || "").trim()) && (
                 <button type="button" className="link-btn" onClick={openSources}>Start from an existing recipe</button>
               )}
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => edit("ingredients", false)}>Done</button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={finishIngredients} disabled={doneCheck.busy}>
+                {doneCheck.busy ? "Checking…" : "Done"}
+              </button>
             </div>
+            {(doneCheck.problem || doneCheck.failures.length > 0) && (
+              <div className="std-failures done-check" role="alert">
+                <strong>{doneCheck.problem || `The ingredients don't meet ${doneCheck.failures.length} recipe standard${doneCheck.failures.length === 1 ? "" : "s"}: change them, then click Done again.`}</strong>
+                {doneCheck.failures.length > 0 && (
+                  <ul>{doneCheck.failures.map((f) => <li key={f.rule_id || f.name}><strong>{f.name}</strong>: {f.reason || f.detail}</li>)}</ul>
+                )}
+              </div>
+            )}
           </div>
         ) : recipe.ingredients.length ? (
           <div className="table-wrap">
@@ -1735,7 +1842,7 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
         )}
       </section>
       {/* An earlier survey shows the process files of the recipe it tested (view / download only). */}
-      <AttachmentsCard productId={product.id} attachments={(snapshot ? snapshot.attachments : extras?.attachments) || []} readOnly={readOnly} onChanged={reloadExtras} />
+      <AttachmentsCard required productId={product.id} attachments={(snapshot ? snapshot.attachments : extras?.attachments) || []} readOnly={readOnly} onChanged={reloadExtras} />
       <LegacyStepsCard legacy={extras?.legacy_steps} />
 
       {/* ---- notes ---- */}
@@ -1773,12 +1880,13 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
 
       {dirty && !readOnly && (
         <div className="recipe-savebar" role="status">
-          <span>{!batchCheck(recipe).ok ? "Fix the batch weight to save: the ingredients must weigh at least the batch, and no more than its tolerance."
+          <span>{missing.length ? `Add ${missing.join(", ").replace(/, ([^,]*)$/, " and $1")} to save the recipe.`
+            : !batchCheck(recipe).ok ? "Fix the batch weight to save: the ingredients must weigh at least the batch, and no more than its tolerance."
             : stdError ? "Not saved: change the recipe so it meets the standards listed above, then save again."
             : "You have unsaved changes to the recipe."}</span>
           <span className="recipe-savebar-actions">
             <button type="button" className="btn btn-secondary btn-sm" onClick={discard} disabled={busy}>Discard</button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={save} disabled={busy || !batchCheck(recipe).ok}>
+            <button type="button" className="btn btn-primary btn-sm" onClick={save} disabled={busy || !batchCheck(recipe).ok || missing.length > 0}>
               {busy ? "Saving…" : "Save recipe"}
             </button>
           </span>
@@ -1826,7 +1934,7 @@ function compareRecipes(a, b) {
     const y = rb.steps?.[k];
     return { n: k + 1, a: x ? stepText(x) : null, b: y ? stepText(y) : null, changed: (x ? stepText(x) : null) !== (y ? stepText(y) : null) };
   });
-  return { ingredients, steps, batch: { a: ra.batch_size || "—", b: rb.batch_size || "—" } };
+  return { ingredients, steps, batch: { a: batchLabel(ra) || "—", b: batchLabel(rb) || "—" } };
 }
 
 function RecipeHistory({ productId, canDelete = false, onDeleted, onError }) {

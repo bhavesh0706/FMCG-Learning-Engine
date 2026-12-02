@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import MoreText from "./MoreText";
+import { WordCounter, overWords } from "./WordLimit";
 import Modal from "./Modal";
 import Select from "./Select";
 import KpiIcon from "./KpiIcon";
@@ -63,7 +65,7 @@ function TableDialog({ table, onClose, onSaved }) {
       onClose={onClose}
       footer={<>
         <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
+        <button type="button" className="btn btn-primary" disabled={busy || overWords(form.description)} onClick={save}>{busy ? "Saving…" : "Save"}</button>
       </>}>
       <div className="om-dialog">
         <div className="om-context">
@@ -81,8 +83,9 @@ function TableDialog({ table, onClose, onSaved }) {
           </label>
           <label className="field">
             <span className="field-label">Description <span className="req" aria-hidden="true">*</span></span>
-            <textarea className="input" rows={2} maxLength={2000} value={form.description} placeholder="What this list holds and where it's used"
+            <textarea className="input" rows={2} maxLength={5000} value={form.description} placeholder="What this list holds and where it's used"
               onChange={(e) => setForm({ ...form, description: e.target.value })} />
+            <WordCounter value={form.description} />
           </label>
         </section>
 
@@ -461,7 +464,7 @@ export default function OtherMasters() {
                     {!t.is_active && <span className="status-chip is-neutral om-chip">Inactive</span>}
                   </h2>
                   <p className="muted">Table ID {t.id} · {t.code}{t.parent ? ` · values belong to ${t.parent.name}` : ""}</p>
-                  {t.description && <p className="muted">{t.description}</p>}
+                  <MoreText className="muted" text={t.description} />
                   <p className="om-flags">
                     <span className={`status-chip ${t.is_active ? "is-ok" : "is-neutral"}`}>Active: {t.is_active ? "Yes" : "No"}</span>
                     <span className={`status-chip ${t.can_edit ? "is-ok" : "is-neutral"}`}>Can edit: {t.can_edit ? "Yes" : "No"}</span>

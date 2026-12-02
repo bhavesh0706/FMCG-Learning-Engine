@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import MoreText from "./MoreText";
 import { AllocateDialog, PlanCard } from "./ActionPlans";
 import KpiIcon from "./KpiIcon";
 import { adminProject, adminProjectPlans, adminProjects, orgError } from "../services/orgApi";
@@ -177,7 +178,7 @@ function AdminProjectPage({ projectId, onBack }) {
       </header>
       {notice && <p className="alert alert-ok" role="status">{notice}</p>}
       <section className="panel project-summary">
-        {project.description && <p className="project-desc">{project.description}</p>}
+        <MoreText className="project-desc" text={project.description} />
         <dl className="ap-facts project-facts">
           <div><dt>Project code</dt><dd>{project.project_code}</dd></div>
           <div><dt>Category</dt><dd>{project.category.name}</dd></div>

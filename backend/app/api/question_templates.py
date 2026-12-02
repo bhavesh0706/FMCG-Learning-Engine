@@ -19,6 +19,8 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.services.text_limits import Description
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -33,7 +35,7 @@ router = APIRouter(prefix="/question-templates", tags=["Question templates"])
 
 class TemplateIn(BaseModel):
     name: str = Field(min_length=2, max_length=150)
-    description: Optional[str] = Field(default=None, max_length=2000)
+    description: Description = None
     category_id: Optional[int] = None
     questions: Optional[List[QuestionIn]] = None
     from_product_id: Optional[int] = None  # use this product's current questions
@@ -49,7 +51,7 @@ class TemplateIn(BaseModel):
 
 class TemplateUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=2, max_length=150)
-    description: Optional[str] = Field(default=None, max_length=2000)
+    description: Description = None
     category_id: Optional[int] = None
     questions: Optional[List[QuestionIn]] = None
 
@@ -175,6 +177,9 @@ def apply_template(body: ApplyIn, request: Request, db: Session = Depends(get_db
     from app.database.models import SurveyQuestion
     from app.services.rounds import live_survey_lock
     check_product_access(db, request, body.product_id)
+    from app.api.catalog import questions_lock
+
+    questions_lock(db, body.product_id)  # no new questions while a survey of the product collects
     product = db.get(Product, body.product_id)
     if not product:
         raise HTTPException(status_code=404, detail="Product not found.")

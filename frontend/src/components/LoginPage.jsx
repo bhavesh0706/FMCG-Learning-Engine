@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { lettersOnly } from "../services/text";
 import {
   createFirstAdmin,
   forgetAccount,
@@ -414,7 +415,7 @@ export default function LoginPage({ apiBase, onSignedIn }) {
                 <label className="login-field">
                   <span>Full name</span>
                   <input ref={firstField} className="login-input" value={name} autoComplete="name"
-                    onChange={(e) => setName(e.target.value)} placeholder="e.g. Priya Nair" />
+                    onChange={(e) => setName(lettersOnly(e.target.value))} placeholder="e.g. Priya Nair" />
                 </label>
               )}
 

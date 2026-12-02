@@ -1,13 +1,14 @@
 """Survey locations are the Admin's: the Super Admin's plan has no cities; the Admin assigns each survey
 person a city in the team, and the survey person may survey only there."""
 
-from conftest import _unique, auth, make_user
+from conftest import _unique, attach_process_file, auth, make_user
 
 
 def _project(client, org):
     cid = client.post("/categories", headers=auth(org), json={"name": _unique("Snacks ")}).json()["id"]
     pid = client.post("/products", headers=auth(org), json={"category_id": cid, "name": _unique("Masala Peanuts ")}).json()["id"]
     client.put(f"/products/{pid}/recipe", headers=auth(org), json={"batch_size": "100 kg", "ingredients": [{"name": "Peanuts", "quantity": "100", "unit": "kg"}]})
+    attach_process_file(client, auth(org), pid)
     for t in ("Taste?", "Spice?", "Crunch?", "Price?", "Buy again?"):
         client.post(f"/products/{pid}/questions", headers=auth(org), json={"text": t, "question_type": "rating"})
     return pid, client.post("/org/projects", headers=auth(org), json={"project_name": "Study", "category_id": cid, "product_id": pid,
@@ -39,3 +40,28 @@ def test_the_admin_assigns_cities_and_the_super_admins_edits_keep_them(client, d
     if resp.status_code in (200, 201):
         made = client.post("/surveys/responses", headers=auth(a), json={"product_id": pid, "respondent_id": resp.json()["id"]})
         assert made.status_code == 403 and "Greater Noida" in made.json()["detail"], made.text
+
+def test_plans_with_the_same_dates_and_audience_cant_share_a_city(client, db, admin):
+    org = make_user(db, role="client")
+    pid, prj = _project(client, org)
+    slot = {"start_date": "2026-12-10", "end_date": "2026-12-20", "audience": "external"}
+    one = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={"target": 5, **slot}).json()["plans"][0]
+    two = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={"target": 5, **slot}).json()["plans"][-1]
+    assert one["id"] != two["id"]
+    a, b = make_user(db, name=_unique("Aryan ")), make_user(db, name=_unique("Suresh "))
+    ok = client.put(f"/admin/action-plans/{one['id']}/members", headers=auth(admin),
+                    json={"members": [{"user_id": a.id, "cities": ["Agra"], "target": 5}]})
+    assert ok.status_code == 200, ok.text
+    clash = client.put(f"/admin/action-plans/{two['id']}/members", headers=auth(admin),
+                       json={"members": [{"user_id": b.id, "cities": ["agra", "Pune"], "target": 5}]})
+    assert clash.status_code == 409 and "Agra" in clash.json()["detail"] and "same dates and audience" in clash.json()["detail"]
+    # another city is fine
+    assert client.put(f"/admin/action-plans/{two['id']}/members", headers=auth(admin),
+                      json={"members": [{"user_id": b.id, "cities": ["Pune"], "target": 5}]}).status_code == 200
+    # a different audience may survey the same city ...
+    client.put(f"/action-plans/{two['id']}", headers=auth(org), json={"target": 5, **slot, "audience": "internal"})
+    assert client.put(f"/admin/action-plans/{two['id']}/members", headers=auth(admin),
+                      json={"members": [{"user_id": b.id, "cities": ["Agra"], "target": 5}]}).status_code == 200
+    # ... but changing it back to the same dates and audience is refused
+    back = client.put(f"/action-plans/{two['id']}", headers=auth(org), json={"target": 5, **slot})
+    assert back.status_code == 409 and "Agra" in back.json()["detail"]

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { lettersOnly } from "../services/text";
 import Modal from "./Modal";
 import { addTeamMember, getMemberProducts, resetMemberPassword, saveMemberProducts, signOutMember, updateTeamMember } from "../services/teamApi";
 import { confirmDialog } from "./ConfirmDialog";
@@ -137,7 +138,7 @@ export function AddMemberDialog({ onClose, onAdded }) {
       </div>
       <label className="field">
         <span className="field-label">Full name <span className="req" aria-hidden="true">*</span></span>
-        <input className="input" value={form.name} onChange={set("name")} placeholder="e.g. Riya Kapoor" autoComplete="off" />
+        <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: lettersOnly(e.target.value) })} placeholder="e.g. Riya Kapoor" autoComplete="off" />
       </label>
       <div className="catalog-row">
         <label className="field">
@@ -171,6 +172,78 @@ export function AddMemberDialog({ onClose, onAdded }) {
           <span className="muted"> Ratings and summaries of their own surveys in the app.</span>
         </span>
       </label>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </Modal>
+  );
+}
+
+/* Edit a team member's details (name, sign-in mobile, email, age, gender). */
+export function EditMemberDialog({ member, onClose, onSaved }) {
+  const [form, setForm] = useState({
+    name: member.name || "", mobile: member.mobile || "", email: member.email || "",
+    age: member.age != null ? String(member.age) : "", gender: member.gender || "",
+  });
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const digits = form.mobile.replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
+  const problem =
+    form.name.trim().length < 2 ? "Enter the full name."
+      : digits.length !== 10 ? "Enter a 10-digit mobile number."
+      : form.age && (Number(form.age) < 16 || Number(form.age) > 100) ? "Age must be between 16 and 100."
+      : "";
+  const save = async () => {
+    if (problem) return setError(problem);
+    setBusy(true);
+    setError("");
+    try {
+      const res = await updateTeamMember(member.id, {
+        name: form.name.trim(), mobile: digits, email: form.email.trim(),
+        age: form.age ? Number(form.age) : null, gender: form.gender || null,
+      });
+      onSaved(res.user || { ...member, ...form });
+    } catch (err) {
+      setError(errorText(err, "The changes couldn't be saved."));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title={`Edit ${member.name}`}
+      subtitle="Their details and sign-in mobile number. The password stays the same (use Reset password to change it)."
+      onClose={onClose}
+      footer={<>
+        <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save changes"}</button>
+      </>}
+    >
+      <label className="field">
+        <span className="field-label">Full name <span className="req" aria-hidden="true">*</span></span>
+        <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: lettersOnly(e.target.value) })} autoComplete="off" />
+      </label>
+      <div className="catalog-row">
+        <label className="field">
+          <span className="field-label">Mobile number <span className="req" aria-hidden="true">*</span></span>
+          <input className="input" type="tel" inputMode="tel" value={form.mobile} onChange={set("mobile")} />
+        </label>
+        <label className="field">
+          <span className="field-label">Email</span>
+          <input className="input" type="email" value={form.email} onChange={set("email")} placeholder="Optional" />
+        </label>
+      </div>
+      <div className="catalog-row">
+        <label className="field">
+          <span className="field-label">Age</span>
+          <input className="input" type="number" min="16" max="100" value={form.age} onChange={set("age")} placeholder="Optional" />
+        </label>
+        <label className="field">
+          <span className="field-label">Gender</span>
+          <Select className="input" value={form.gender} onChange={set("gender")}>
+            <option value="">Choose</option>
+            {GENDERS.map((g) => <option key={g} value={g}>{g}</option>)}
+          </Select>
+        </label>
+      </div>
       {error && <p className="form-error" role="alert">{error}</p>}
     </Modal>
   );
@@ -388,7 +461,7 @@ export function AssignProductsDialog({ member, team = [], onClose, onSaved }) {
 /* Admins (role "admin") on the Team page: the main list shows survey persons only.
    Add an admin with "Add team member" (Role: Admin). Nobody can disable or demote
    their own account, and the last active admin stays (checked by the server too). */
-export function AdminsPanel({ users = [], meId, onChanged, onNotice, onCredentials }) {
+export function AdminsPanel({ users = [], meId, onChanged, onNotice, onCredentials, onEdit, onDelete }) {
   const admins = users.filter((u) => u.role === "admin").sort((a, b) => a.name.localeCompare(b.name));
   const [busy, setBusy] = useState(null);
   const run = async (id, work, done) => {
@@ -431,34 +504,69 @@ export function AdminsPanel({ users = [], meId, onChanged, onNotice, onCredentia
     const ok = await confirmDialog({ title: `Sign ${u.name} out everywhere?`, message: "Every sign-in of this account ends now. Their password stays the same.", confirmLabel: "Sign out everywhere" });
     if (ok) run(u.id, () => signOutMember(u.id), `${u.name} is signed out everywhere.`);
   };
+  const icon = (d) => <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d={d} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+  const when = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : null);
   return (
-    <section className="panel admins-panel" aria-labelledby="admins-title">
-      <div className="admins-head">
-        <h2 id="admins-title" className="report-h">Admins <span className="count-badge">{admins.length}</span></h2>
-        <p className="muted">The research team: they manage the team, assign surveys and review reports. Add one with <strong>Add team member</strong> → Role: Admin.</p>
+    <section className="panel team-panel" aria-labelledby="admins-title">
+      <div className="team-toolbar">
+        <p className="muted team-panel-note" id="admins-title">
+          The research team: they manage survey persons, allocate surveys and review reports. Add one with <strong>Add team member</strong> → Role: Admin.
+        </p>
       </div>
-      <ul className="admins-list">
-        {admins.map((u) => (
-          <li key={u.id} className={u.is_active ? "" : "is-off"}>
-            <span className="admins-who">
-              <strong>{u.name}</strong>{u.id === meId && <span className="status-chip is-neutral">You</span>}
-              <span className="muted">{[u.mobile, u.email].filter(Boolean).join(" · ")}</span>
-              <span className="muted small">{u.last_login_at ? `Last sign-in ${new Date(u.last_login_at).toLocaleString()}` : "Never signed in"}</span>
-            </span>
-            <span className={`status-chip ${u.is_active ? "is-ok" : "is-neg"}`}>{u.is_active ? "Active" : "Disabled"}</span>
-            <span className="admins-actions">
-              <button type="button" className="link-btn" disabled={busy === u.id} onClick={() => reset(u)}>Reset password</button>
-              <button type="button" className="link-btn" disabled={busy === u.id} onClick={() => signOut(u)}>Sign out everywhere</button>
-              {u.id !== meId && (
-                <button type="button" className={`link-btn${u.is_active ? " danger-link" : ""}`} disabled={busy === u.id} onClick={() => toggle(u)}>
-                  {u.is_active ? "Disable" : "Reactivate"}
-                </button>
-              )}
-            </span>
-          </li>
-        ))}
-        {!admins.length && <li className="muted">No admins listed.</li>}
-      </ul>
+      {!admins.length ? (
+        <div className="team-empty"><strong>No admins listed</strong></div>
+      ) : (
+        <div className="table-wrap">
+          <table className="data-table team-table-v2">
+            <caption className="visually-hidden">Admins</caption>
+            <thead>
+              <tr><th scope="col">Admin</th><th scope="col">Last sign-in</th><th scope="col">Status</th><th scope="col" className="th-actions">Actions</th></tr>
+            </thead>
+            <tbody>
+              {admins.map((u) => {
+                const me = u.id === meId;
+                return (
+                  <tr key={u.id} className={u.is_active ? "" : "is-disabled"}>
+                    <td>
+                      <div className="cell-person">
+                        <span className="avatar" aria-hidden="true">{(u.name || "?").trim()[0]?.toUpperCase()}</span>
+                        <div className="cell-product">
+                          <strong>{u.name}{me && <span className="status-chip is-neutral team-you">You</span>}</strong>
+                          <span>{[u.mobile, u.email].filter(Boolean).join(" · ") || "—"}</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td><span className="team-line">{when(u.last_login_at) || "Never signed in"}</span></td>
+                    <td><span className={`status-chip ${u.is_active ? "is-ok" : "is-neg"}`}>{u.is_active ? "Active" : "Disabled"}</span></td>
+                    <td className="cell-action">
+                      <div className="team-actions icon-actions">
+                        {onEdit && (
+                          <button type="button" className="icon-action" title="Edit details" aria-label={`Edit ${u.name}`}
+                            onClick={() => onEdit(u)}>{icon("M4 20h4l10.5-10.5a2.1 2.1 0 0 0-4-4L4 16v4zM13.5 6.5l4 4")}</button>
+                        )}
+                        <button type="button" className="icon-action" title="Reset password" aria-label={`Reset ${u.name}'s password`}
+                          disabled={busy === u.id} onClick={() => reset(u)}>{icon("M11 12l8-8M16 7l2 2M14 9l2 2M8 19a4 4 0 1 0 0-8 4 4 0 0 0 0 8z")}</button>
+                        <button type="button" className="icon-action" title="Sign out everywhere" aria-label={`Sign ${u.name} out everywhere`}
+                          disabled={busy === u.id} onClick={() => signOut(u)}>{icon("M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 16l4-4-4-4M19 12H9")}</button>
+                        <button type="button" className={`icon-action${u.is_active ? " is-warn" : " is-good"}`} title={me ? "You can't disable your own account" : u.is_active ? "Disable" : "Reactivate"}
+                          aria-label={`${u.is_active ? "Disable" : "Reactivate"} ${u.name}`} disabled={me || busy === u.id} onClick={() => toggle(u)}>
+                          {icon("M12 3v8M7.5 6.2a7 7 0 1 0 9 0")}
+                        </button>
+                        {onDelete && (
+                          <button type="button" className="icon-action is-danger" title={me ? "You can't delete your own account" : "Delete"}
+                            aria-label={`Delete ${u.name}`} disabled={me || busy === u.id} onClick={() => onDelete(u)}>
+                            {icon("M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3")}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </section>
   );
 }

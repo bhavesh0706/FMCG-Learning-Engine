@@ -339,6 +339,7 @@ def run_migrations():
                                   "WHERE product_id IS NULL AND category_id IS NULL")).rowcount
         print(f"Database updated: {n} existing recipe standard(s) kept as 'all products'")
 
+    _add_column("master_values", "respondent_types", "JSON NULL")
     from app.services.masters import seed_defaults
 
     seed_defaults()

@@ -1281,7 +1281,7 @@ class _AllocateSheetState extends State<_AllocateSheet> {
           },
           children: [
             if (_history == null) const Padding(padding: EdgeInsets.all(8), child: Text('Loading…')),
-            if (_history != null && _history!.isEmpty) const Padding(padding: EdgeInsets.all(8), child: Text('No changes yet.')),
+            if (_history != null && _history!.isEmpty) const Padding(padding: EdgeInsets.all(8), child: Text('No history found.')),
             for (final h in _history ?? const <Json>[])
               Align(
                 alignment: Alignment.centerLeft,

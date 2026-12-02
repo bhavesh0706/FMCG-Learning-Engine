@@ -34,8 +34,9 @@ router = APIRouter(tags=["Recipe Master"])
 from app.services.storage import get_storage  # noqa: E402
 
 ATTACH_DIR = get_storage().area_dir("recipe_files")  # FMCG_STORAGE_ROOT / FMCG_ATTACHMENTS_DIR
-ALLOWED = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".txt"}
-MAX_BYTES = 20 * 1024 * 1024
+# Process attachments: PDF, Word and JPG files, up to 10 MB each.
+ALLOWED = {".pdf", ".doc", ".docx", ".jpg", ".jpeg"}
+MAX_BYTES = 10 * 1024 * 1024
 
 
 def _role(request: Request) -> str:
@@ -220,6 +221,53 @@ def _check_standard(body: StandardIn, db: Session) -> None:
         raise HTTPException(status_code=400, detail="The minimum is above the maximum.")
 
 
+_KIND_TEXT = {
+    "required_ingredient": "must contain", "ingredient_share": "usage %", "ingredient_cost_per_kg": "cost limit",
+    "custom": "quantity", "max_cost_per_kg": "recipe cost limit", "costs_complete": "every ingredient costed",
+}
+_INGREDIENT_KINDS = ("required_ingredient", "ingredient_share", "ingredient_cost_per_kg", "custom")
+
+
+def _norm(text) -> str:
+    return " ".join(str(text or "").lower().split())
+
+
+def _duplicate_problem(body: StandardIn, db: Session, exclude_id: Optional[int] = None) -> Optional[str]:
+    """The same rule twice (same check on the same product), or two rules with one name, is refused:
+    edit the existing rule instead. Rules of the product's category / all products count too."""
+    if not body.product_id:
+        return None
+    from sqlalchemy import or_
+
+    product = db.get(Product, body.product_id)
+    q = db.query(RecipeStandard).filter(RecipeStandard.is_active == 1, or_(
+        RecipeStandard.product_id == body.product_id,
+        RecipeStandard.category_id == (product.category_id if product else -1),
+        RecipeStandard.applies_to_all == 1))
+    if exclude_id:
+        q = q.filter(RecipeStandard.id != exclude_id)
+    name = _norm(body.name)
+    for r in q.all():
+        if _norm(r.name) == name:
+            return f"A rule named “{r.name}” already exists for this product: give this one another name, or edit that rule."
+        if r.kind != body.kind:
+            continue
+        if body.kind in _INGREDIENT_KINDS:
+            same = _norm(r.ingredient) == _norm(body.ingredient)
+            what = f"{_KIND_TEXT.get(body.kind, body.kind)} · {r.ingredient}"
+        elif body.kind == "manual":
+            same = (r.type_code or None) == (body.type_code or None) and _norm(r.name) == name
+            what = r.name
+        else:
+            same = True  # one recipe cost limit / one "every ingredient costed" rule per product
+            what = _KIND_TEXT.get(body.kind, body.kind)
+        if same:
+            where = "" if r.product_id else (" (a rule for its whole category)" if r.category_id else " (a rule for all products)")
+            return (f"This product already has the same rule: “{r.name}” ({what}){where}. "
+                    "Edit that rule instead of adding it twice.")
+    return None
+
+
 @router.get("/recipe-standards")
 def list_standards(request: Request, product_id: Optional[int] = None, db: Session = Depends(get_db)):
     """Every rule, or with ?product_id= the rules made for that one product."""
@@ -257,6 +305,9 @@ def _standards_lock(db: Session, *scopes) -> None:
 @router.post("/recipe-standards", status_code=201)
 def add_standard(body: StandardIn, request: Request, db: Session = Depends(get_db)):
     _check_standard(body, db)
+    duplicate = _duplicate_problem(body, db)
+    if duplicate:
+        raise HTTPException(status_code=409, detail=duplicate)
     _standards_lock(db, body)
     r = RecipeStandard(**_fields(body), is_active=1 if body.is_active else 0, created_by_name=account(request).get("name"))
     db.add(r)
@@ -271,6 +322,9 @@ def change_standard(standard_id: int, body: StandardIn, request: Request, db: Se
     if r is None:
         raise HTTPException(status_code=404, detail="Rule not found.")
     _check_standard(body, db)
+    duplicate = _duplicate_problem(body, db, exclude_id=r.id)
+    if duplicate:
+        raise HTTPException(status_code=409, detail=duplicate)
     _standards_lock(db, r, body)  # neither the rule's current products nor its new ones may be collecting
     for k, v in _fields(body).items():
         setattr(r, k, v)
@@ -316,10 +370,10 @@ async def upload_attachment(product_id: int, request: Request, file: UploadFile 
     name = Path(file.filename or "file").name[:200]
     ext = Path(name).suffix.lower()
     if ext not in ALLOWED:
-        raise HTTPException(status_code=400, detail="Attach a PDF, image, Word, Excel, PowerPoint, CSV or text file.")
+        raise HTTPException(status_code=400, detail="Attach a PDF, Word (DOC / DOCX) or JPG file.")
     data = await file.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
-        raise HTTPException(status_code=400, detail="The file is larger than 20 MB.")
+        raise HTTPException(status_code=400, detail="The file is larger than 10 MB.")
     if not data:
         raise HTTPException(status_code=400, detail="The file is empty.")
     folder = get_storage().area_dir("recipe_files")

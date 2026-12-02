@@ -55,7 +55,6 @@ export const planProblem = (form, needTarget = false) => {
 };
 
 const fmtDate = (d) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
-const span = (p) => (p.start_date || p.end_date ? `${fmtDate(p.start_date) || "…"} – ${fmtDate(p.end_date) || "…"}` : "No dates set");
 const AUDIENCE = { internal: "Internal", external: "External" };
 
 /* Cities as chips; suggestions from the database list CITY (Catalog > Master lists). */
@@ -210,7 +209,7 @@ export function PlanCard({ p, canAllocate, canEdit, onTeam, onEdit, onDelete }) 
         </div>
         <div className="plan-card-count">
           <strong>{collecting ? p.done : p.target}</strong>
-          <span>{collecting ? `of ${p.target} responses` : `consumer response${p.target === 1 ? "" : "s"}`}</span>
+          <span>{collecting ? `of ${p.target} response${p.target === 1 ? "" : "s"}` : `consumer response${p.target === 1 ? "" : "s"}`}</span>
         </div>
       </header>
       {collecting && (
@@ -227,7 +226,12 @@ export function PlanCard({ p, canAllocate, canEdit, onTeam, onEdit, onDelete }) 
             <svg viewBox="0 0 24 24" width="15" height="15"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.9" /><path d="M3.5 9.5h17M8 3v4M16 3v4" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" /></svg>
           </span>
           <span className="plan-meta-label">Dates</span>
-          <span className="plan-meta-value">{span(p)}</span>
+          <span className="plan-meta-value">
+            {/* each date stays on one line: "10 Dec 2026 – 25 Dec 2026" wraps only at the dash */}
+            {p.start_date || p.end_date ? (
+              <><span className="nowrap">{fmtDate(p.start_date) || "…"}</span> – <span className="nowrap">{fmtDate(p.end_date) || "…"}</span></>
+            ) : "No dates set"}
+          </span>
         </li>
         <li>
           <span className="plan-meta-icon tone-aud" aria-hidden="true">
@@ -292,8 +296,19 @@ export function AllocateDialog({ plan, plans, onClose, onSaved }) {
   const planCities = plan.cities || [];
   // The Admin decides where each survey person surveys: any city (suggestions: the city list, the plan's)
   const cityKey = planCities.join("|");
-  const citySuggestions = useMemo(() => [...new Set([...cityKey.split("|").filter(Boolean), ...lovValues("CITY").map((v) => v.label)])].sort(),
-    [cityKey]);
+  // Two plans with the same dates and audience can't survey the same city (the server checks too):
+  // the cities such plans already use are taken, by plan name.
+  const taken = useMemo(() => {
+    const out = new Map(); // lower-case city -> { city, plan }
+    plans.filter((p) => p.id !== plan.id && (p.start_date || null) === (plan.start_date || null)
+      && (p.end_date || null) === (plan.end_date || null) && (p.audience || null) === (plan.audience || null))
+      .forEach((p) => [...(p.cities || []), ...p.members.flatMap((m) => m.cities || [])]
+        .forEach((c) => out.set(c.toLowerCase(), { city: c, plan: p.name })));
+    return out;
+  }, [plans, plan.id, plan.start_date, plan.end_date, plan.audience]);
+  const takenByPlan = [...taken.values()].reduce((acc, t) => ({ ...acc, [t.plan]: [...(acc[t.plan] || []), t.city] }), {});
+  const citySuggestions = useMemo(() => [...new Set([...cityKey.split("|").filter(Boolean), ...lovValues("CITY").map((v) => v.label)])]
+    .filter((c) => !taken.has(c.toLowerCase())).sort(), [cityKey, taken]);
   // One row per survey person: who (dropdown), which of the plan's cities (dropdown) and how many
   // consumer responses (dropdown). The rows' responses add up to at most the plan's target.
   const [rows, setRows] = useState(() => plan.members.map((m) => ({ uid: String(m.user_id), cities: m.cities || [], share: m.target ? String(m.target) : "" })));
@@ -303,7 +318,9 @@ export function AllocateDialog({ plan, plans, onClose, onSaved }) {
   const allocated = chosenRows.reduce((sum, r) => sum + (WHOLE_NUMBER.test(r.share) ? Number(r.share) : 0), 0);
   const remaining = (plan.target || 0) - allocated;
   const nameOf = (uid) => (people || []).find((u) => String(u.id) === uid)?.name || "Each person";
-  const shareProblem = chosenRows.map((r) => {
+  const takenProblem = chosenRows.flatMap((r) => r.cities).map((c) => taken.get(c.toLowerCase())).filter(Boolean)
+    .map((t) => `${t.city} is already in “${t.plan}”, which has the same dates and audience: choose another city.`)[0] || "";
+  const shareProblem = takenProblem || chosenRows.map((r) => {
     if (!r.share) return `${nameOf(r.uid)}: choose their responses.`;
     if (Number(r.share) < (done[r.uid] || 0)) return `${nameOf(r.uid)} already submitted ${done[r.uid]}: give them at least ${done[r.uid]}.`;
     return "";
@@ -348,8 +365,14 @@ export function AllocateDialog({ plan, plans, onClose, onSaved }) {
       footer={<>
         <span className="muted small ap-count">{chosenRows.length} chosen</span>
         <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-primary" disabled={busy || !people} onClick={save}>{busy ? "Saving…" : "Save team"}</button>
+        <button type="button" className="btn btn-primary" disabled={busy || !people || Boolean(takenProblem)} onClick={save}>{busy ? "Saving…" : "Save team"}</button>
       </>}>
+      {taken.size > 0 && (
+        <p className="muted small alloc-taken">
+          Not offered: cities used by a plan with the same dates and audience
+          {Object.entries(takenByPlan).map(([name, cities]) => <span key={name}> · <strong>{name}</strong>: {cities.join(", ")}</span>)}
+        </p>
+      )}
       <div className={`alloc-sum${remaining === 0 && chosenRows.length ? " is-ok" : remaining < 0 ? " is-over" : ""}`} role="status">
         <span>Required <strong>{plan.target}</strong></span>
         <span>Allocated <strong>{allocated}</strong></span>
@@ -402,14 +425,18 @@ export function AllocateDialog({ plan, plans, onClose, onSaved }) {
           {!people.length && <p className="muted">No active survey persons. Add them on the Team page.</p>}
         </div>
       )}
-      {(error || (shareProblem && chosenRows.length > 0)) && <p className="form-error" role="alert">{error || shareProblem}</p>}
+      {/* A step still to do (e.g. "choose their responses") is a friendly hint, not an error. */}
+      {error ? <p className="form-error" role="alert">{error}</p>
+        : shareProblem && chosenRows.length > 0 ? (
+          <p className={!takenProblem && chosenRows.some((r) => !r.share) && remaining >= 0 ? "form-hint-ok" : "form-error"} role="status">{shareProblem}</p>
+        ) : null}
       <details className="alloc-history" onToggle={(e) => {
         if (e.currentTarget.open && history === null) {
           allocationHistory(plan.id).then((r) => setHistory(r.history || [])).catch(() => setHistory([]));
         }
       }}>
         <summary>Allocation history</summary>
-        {history === null ? <p className="muted small">Loading…</p> : !history.length ? <p className="muted small">No changes yet.</p> : (
+        {history === null ? <p className="muted small">Loading…</p> : !history.length ? <p className="muted small">No history found.</p> : (
           <ul>
             {history.map((h, i) => (
               <li key={i} className="small">

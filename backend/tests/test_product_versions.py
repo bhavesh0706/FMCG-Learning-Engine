@@ -13,7 +13,7 @@ Product versions (= recipe versions) and who manages recipes and survey question
 from datetime import datetime
 
 import pytest
-from conftest import _unique, answers_payload, assign, auth, make_user, open_round
+from conftest import end_live_surveys, _unique, answers_payload, assign, auth, make_user, open_round
 
 from app.database.models import Category, FeedbackRecord, Product, SurveyQuestion, SurveyResponse
 
@@ -195,6 +195,9 @@ def test_the_organization_manages_questions(client, db, org, alice, product):
     assign(db, product, alice)
     seen = client.get(f"/products/{product.id}/questions", headers=auth(alice)).json()["questions"]
     assert seen[0]["text"] == "How crunchy is it?"
+    # locked while that survey collects; editable again once it ends
+    assert client.delete(f"/questions/{qid}", headers=auth(org)).status_code == 409
+    end_live_surveys(db)
     assert client.delete(f"/questions/{qid}", headers=auth(org)).status_code == 200
     assert [q["id"] for q in client.get(f"/products/{product.id}/questions", headers=auth(org)).json()["questions"]] \
         == [q["id"] for q in before]
@@ -217,9 +220,9 @@ def test_who_can_survey_never_hides_products_from_the_organization(client, db, o
     bob = make_user(db, role="executive")
     assert client.put(f"/admin/products/{product.id}/executives", headers=auth(admin),
                       json={"user_ids": [bob.id]}).status_code == 200
-    # The organization still reads and changes its questions and recipe.
+    # The organization still reads its questions; changing them waits until the survey ends.
     assert client.get(f"/products/{product.id}/questions", headers=auth(org)).status_code == 200
-    assert client.post(f"/products/{product.id}/questions", headers=auth(org), json=QUESTION).status_code == 201
+    assert client.post(f"/products/{product.id}/questions", headers=auth(org), json=QUESTION).status_code == 409
     # ... but not its recipe while that survey is collecting feedback.
     assert client.put(f"/products/{product.id}/recipe", headers=auth(org), json=RECIPE).status_code == 409
     # Survey persons who aren't assigned are still kept out.

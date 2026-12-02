@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { lettersOnly } from "../services/text";
 import { getCategories, getProducts, getProductQuestions, reverseGeocode } from "../services/feedbackApi";
 import { CATALOG_CHANGED, DATA_CHANGED } from "../services/appEvents";
 import { getSession } from "../services/auth";
@@ -393,7 +394,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
     myActionPlans().then((r) => setMyPlans(r.plans || [])).catch(() => setMyPlans([]));
   }, []);
   const [executiveName, setExecutiveName] = useState(() => signedInName || readExecutive());
-  const [usagePeriod, setUsagePeriod] = useState(initialContext?.usagePeriod ?? "");
+  const usagePeriod = initialContext?.usagePeriod ?? ""; // no longer asked (kept for the next-respondent context)
   // Internal (staff, family) or External (real customers) survey
   const [audience, setAudience] = useState(initialContext?.audience ?? "external");
   // Master lists: occupation, class (SEC), respondent type
@@ -422,7 +423,16 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
   const product = useMemo(() => products.find((p) => String(p.id) === String(productId)) || null, [products, productId]);
   const myPlan = myPlans.find((p) => String(p.product_id) === String(productId)) || null;
   const myCities = myPlan?.cities || [];
-  const verb = usageVerb(product?.name, categories.find((c) => String(c.id) === String(product?.category_id ?? categoryId))?.name);
+  // Occupations of the chosen respondent type (Master lists: an occupation lists its respondent types; none = all)
+  const fitsType = (occupation, type) => {
+    const o = (masters.occupation || []).find((m) => m.name === occupation);
+    return !o || !type || !(o.respondent_types || []).length || o.respondent_types.includes(type);
+  };
+  const optionsFor = (key) => (key === "occupation"
+    ? (masters.occupation || []).filter((m) => fitsType(m.name, respondent.respondent_type))
+    : masters[key] || []);
+  const planAudience = myPlan?.audience === "internal" || myPlan?.audience === "external" ? myPlan.audience : null;
+  useEffect(() => { if (planAudience) setAudience(planAudience); }, [planAudience]);
   // Versions of the chosen product in fieldwork. One: used automatically. Several: the
   // survey person picks (the one collecting now is suggested). None yet: the server
   // files the survey under the product's first round.
@@ -586,8 +596,11 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
     }
     if (!respondent.location.trim()) return "Enter the customer's current location (area or locality), or use the location button.";
     if (!executiveName.trim()) return "Enter your name as the survey executive.";
-    if (!usagePeriod) return `Choose how long the customer has been ${verb} the product.`;
     if (!surveyLocation.trim()) return "Enter where this survey is taking place.";
+    // Respondent type, occupation and class (SEC) are required (when their list has values in Master)
+    for (const [key, label] of [["respondent_type", "respondent type"], ["occupation", "occupation"], ["sec_class", "class (SEC)"]]) {
+      if ((masters[key] || []).length && !respondent[key]) return `Choose the customer's ${label}.`;
+    }
     if (!respondent.consent) return "The respondent's consent is required before continuing.";
     return "";
   };
@@ -642,7 +655,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
         // Saved with the survey; omitted when the product has no version in fieldwork yet.
         ...(chosenVersion ? { recipe_version: chosenVersion.version } : {}),
         executive_name: (signedInName || executiveName).trim(),
-        usage_period: usagePeriod,
+        usage_period: null, // no longer asked
         audience,
         location: surveyLocation.trim(),
         // Same fields as the mobile apps: position, accuracy, original capture time, platform.
@@ -897,12 +910,12 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
 
             <div className="respondent-layout">
               <fieldset className="form-section" disabled={locked}>
-                <legend>Customer</legend>
+                <legend>Customer details</legend>
                 <div className="form-grid cols-2">
                   <Field label="Full name" required>
                     {(id) => (
                       <input id={id} className="input" autoComplete="off" value={respondent.name}
-                        onChange={(e) => setRespondent({ ...respondent, name: e.target.value })} />
+                        onChange={(e) => setRespondent({ ...respondent, name: lettersOnly(e.target.value) })} />
                     )}
                   </Field>
                   <Field label="Mobile (optional)">
@@ -944,9 +957,13 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                       // The survey usually happens where the customer is: fill the survey's GPS too, if empty.
                       if (!coords) setCoords(found);
                       // Offline (no address): the position stands in for the survey location.
+                      // Detecting the current location sets the survey location to the same place, always:
+                      // the survey person is where the customer is.
                       const text = place?.label || (place ? "" : placeholderFor(found));
-                      if (text && (!surveyLocation.trim() || autoFilled || isPlaceholder(surveyLocation))) {
+                      if (text) {
                         setSurveyLocation(text);
+                        setSurveyPlace(place || null);
+                        setCoords(found);
                         setAutoFilled(true);
                       }
                     }} />
@@ -957,11 +974,17 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                     )}
                   </Field>
                   {[["respondent_type", "Respondent type"], ["occupation", "Occupation"], ["sec_class", "Class (SEC)"]].map(([key, label]) => (
-                    <Field key={key} label={label}>
+                    <Field key={key} label={label} required={(masters[key] || []).length > 0}>
                       {(id) => (
-                        <Select id={id} className="input" value={respondent[key]} onChange={(e) => setRespondent({ ...respondent, [key]: e.target.value })}>
+                        <Select id={id} className="input" value={respondent[key]} disabled={key === "occupation" && !respondent.respondent_type}
+                          placeholder={key === "occupation" && !respondent.respondent_type ? "Choose the respondent type first" : undefined}
+                          onChange={(e) => setRespondent((r) => ({
+                            ...r, [key]: e.target.value,
+                            // a new respondent type clears an occupation that doesn't belong to it
+                            ...(key === "respondent_type" && r.occupation && !fitsType(r.occupation, e.target.value) ? { occupation: "" } : {}),
+                          }))}>
                           <option value="">Choose</option>
-                          {(masters[key] || []).map((m) => <option key={m.id} value={m.name}>{m.name}</option>)}
+                          {optionsFor(key).map((m) => <option key={m.id} value={m.name}>{m.name}</option>)}
                         </Select>
                       )}
                     </Field>
@@ -973,8 +996,15 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                 <legend>This survey</legend>
                 <div className="field">
                   <span className="field-label" id="audience-label">Internal / External</span>
-                  <ChoiceGroup label="Internal / External" options={["External", "Internal"]} compact
-                    value={audience === "internal" ? "Internal" : "External"} onChange={(v) => setAudience(v.toLowerCase())} />
+                  {planAudience ? (
+                    // Set by the survey plan: the survey person can't change it (the server uses the plan's too).
+                    <p className="ap-note audience-fixed" role="note">
+                      <strong>{planAudience === "internal" ? "Internal" : "External"}</strong> · set by the survey plan “{myPlan.plan_name}”
+                    </p>
+                  ) : (
+                    <ChoiceGroup label="Internal / External" options={["External", "Internal"]} compact
+                      value={audience === "internal" ? "Internal" : "External"} onChange={(v) => setAudience(v.toLowerCase())} />
+                  )}
                 </div>
                 <div className="form-grid cols-2">
                   {signedInName ? (
@@ -988,7 +1018,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                     <Field label="Your name (executive)" required>
                       {(id) => (
                         <input id={id} className="input" value={executiveName} title="Remembered on this device"
-                          onChange={(e) => setExecutiveName(e.target.value)} />
+                          onChange={(e) => setExecutiveName(lettersOnly(e.target.value))} />
                       )}
                     </Field>
                   )}
@@ -1001,12 +1031,6 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                         }} />
                     )}
                   </Field>
-                  <div className="field is-wide">
-                    <span className="field-label">
-                      How long have you been {verb} {product?.name || "the product"}?<span className="req" aria-hidden="true"> *</span>
-                    </span>
-                    <ChoiceGroup label={`How long ${verb}`} options={USAGE_PERIODS} value={usagePeriod} onChange={setUsagePeriod} compact />
-                  </div>
                 </div>
               </fieldset>
             </div>

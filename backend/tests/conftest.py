@@ -324,3 +324,11 @@ def legacy_recipe_versions(monkeypatch):
             rv.version_locked = real_locked
 
     monkeypatch.setattr(TestClient, "put", put)
+
+
+def attach_process_file(client, headers, product_id):
+    """A recipe is complete (survey can start) only with at least one process attachment."""
+    r = client.post(f"/products/{product_id}/recipe/attachments", headers=headers,
+                    files={"file": ("process.pdf", b"%PDF-1.4 process sheet", "application/pdf")})
+    assert r.status_code == 201, r.text
+    return r.json()

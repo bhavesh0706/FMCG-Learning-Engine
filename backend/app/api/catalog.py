@@ -12,6 +12,8 @@ from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+
+from app.services.text_limits import Description
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -50,7 +52,7 @@ PROJECT_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_\-/.]*$"
 
 class CategoryIn(BaseModel):
     name: str = Field(min_length=2, max_length=150)
-    description: Optional[str] = Field(default=None, max_length=2000)
+    description: Description = None
     # Empty: the next PRJ-#### is generated (models.next_project_id).
     project_id: Optional[str] = Field(default=None, max_length=50, pattern=PROJECT_ID_PATTERN)
 
@@ -62,7 +64,7 @@ class CategoryIn(BaseModel):
 
 class CategoryUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=2, max_length=150)
-    description: Optional[str] = Field(default=None, max_length=2000)
+    description: Description = None
     project_id: Optional[str] = Field(default=None, min_length=1, max_length=50, pattern=PROJECT_ID_PATTERN)
     is_active: Optional[bool] = None
 
@@ -73,7 +75,7 @@ class ProductIn(BaseModel):
     category_id: int
     name: str = Field(min_length=2, max_length=200)
     sku: Optional[str] = Field(default=None, max_length=80)
-    description: Optional[str] = Field(default=None, max_length=2000)
+    description: Description = None
     launch_date: Optional[date] = None
     min_responses: int = Field(default=10, ge=1, le=1000)
     # The first recipe version number (default 1; higher when versions existed before the app)
@@ -105,7 +107,7 @@ class ProductUpdate(BaseModel):
     category_id: Optional[int] = None
     name: Optional[str] = Field(default=None, min_length=2, max_length=200)
     sku: Optional[str] = Field(default=None, max_length=80)
-    description: Optional[str] = Field(default=None, max_length=2000)
+    description: Description = None
     launch_date: Optional[date] = None
     min_responses: Optional[int] = Field(default=None, ge=1, le=1000)
     is_active: Optional[bool] = None
@@ -718,12 +720,17 @@ def update_product(product_id: int, body: ProductUpdate, request: Request, db: S
     before = {f: getattr(product, f) for f in labels}
     before_category = db.get(Category, product.category_id)
     was_active = bool(product.is_active)
-    if data.get("category_id"):
-        _get_or_404(db, Category, data["category_id"], "Category")
+    # A product stays in the category it was created in (its codes, recipes, projects and reports
+    # belong there); sending its own category again is fine.
+    if data.get("category_id") and data["category_id"] != product.category_id:
+        raise HTTPException(status_code=409, detail="A product's category can't be changed. To have it in another category, "
+                                                    "add it there as a new product.")
     for field in ("category_id", "name", "sku", "description", "launch_date", "min_responses"):
         if field in data and (data[field] is not None or field in ("sku", "description", "launch_date")):
             setattr(product, field, data[field])
     if data.get("is_active") is not None:
+        if not data["is_active"] and product.is_active:
+            _no_live_survey(db, product)
         product.is_active = 1 if data["is_active"] else 0
     # Its project (one per product) follows the product into its new category
     from app.database.models import Project
@@ -752,10 +759,21 @@ def update_product(product_id: int, body: ProductUpdate, request: Request, db: S
 @router.delete("/products/{product_id}")
 def deactivate_product(product_id: int, request: Request, db: Session = Depends(get_db)):
     product = _get_or_404(db, Product, product_id, "Product")
+    _no_live_survey(db, product)
     product.is_active = 0
     db.commit()
     _tell_admins(db, request, "product", "deactivated", product.name, product_id=product.id, category_id=product.category_id)
     return {"id": product_id, "is_active": False, "message": "Product deactivated. Collected feedback is kept."}
+
+
+def _no_live_survey(db: Session, product: Product) -> None:
+    """A product can't be deactivated while one of its surveys is collecting responses."""
+    from app.database.models import SurveyRound
+
+    live = db.query(SurveyRound).filter(SurveyRound.product_id == product.id, SurveyRound.status == "live").first()
+    if live:
+        raise HTTPException(status_code=409, detail=f"Survey {live.number} of {product.name} is collecting responses, so the "
+                                                    "product can't be deactivated. End the survey first.")
 
 
 def _all_surveys(db: Session, product_id: int) -> int:
@@ -872,11 +890,23 @@ def list_questions(product_id: int, request: Request, user=Depends(optional_user
     return {"questions": [_question_out(q) for q in _active_questions(db, product_id)]}
 
 
+def questions_lock(db: Session, product_id: int) -> None:
+    """Survey questions can't be added, changed, reordered or removed while a survey of the product is
+    collecting: every consumer of that survey answers the same questions (like the recipe and standards)."""
+    from app.services.rounds import live_survey_lock
+
+    locked = live_survey_lock(db, [product_id])
+    if locked:
+        raise HTTPException(status_code=409, detail={"code": "survey_ongoing", "message": locked.replace(
+            "its recipe and recipe standards", "its recipe, recipe standards and survey questions")})
+
+
 @router.post("/products/{product_id}/questions", status_code=201)
 def add_question(product_id: int, body: QuestionIn, request: Request, db: Session = Depends(get_db)):
     # Only the organization reaches this (access.py ORG_CONTENT), for its active products.
     check_product_access(db, request, product_id)
     _get_or_404(db, Product, product_id, "Product")
+    questions_lock(db, product_id)
     existing = _active_questions(db, product_id)
     if len(existing) >= MAX_QUESTIONS:
         raise HTTPException(status_code=400, detail=f"A product can have at most {MAX_QUESTIONS} questions.")
@@ -902,6 +932,7 @@ def add_question(product_id: int, body: QuestionIn, request: Request, db: Sessio
 def update_question(question_id: int, body: QuestionUpdate, request: Request, db: Session = Depends(get_db)):
     question = _get_or_404(db, SurveyQuestion, question_id, "Question")
     check_product_access(db, request, question.product_id)
+    questions_lock(db, question.product_id)
     data = body.model_dump(exclude_unset=True)
 
     if data.get("is_active") is True and not question.is_active:
@@ -941,6 +972,7 @@ def update_question(question_id: int, body: QuestionUpdate, request: Request, db
 def deactivate_question(question_id: int, request: Request, db: Session = Depends(get_db)):
     question = _get_or_404(db, SurveyQuestion, question_id, "Question")
     check_product_access(db, request, question.product_id)
+    questions_lock(db, question.product_id)
     question.is_active = 0
     db.flush()
     _renumber(db, question.product_id)
@@ -954,6 +986,7 @@ def deactivate_question(question_id: int, request: Request, db: Session = Depend
 def reorder_questions(product_id: int, body: QuestionOrder, request: Request, db: Session = Depends(get_db)):
     check_product_access(db, request, product_id)
     _get_or_404(db, Product, product_id, "Product")
+    questions_lock(db, product_id)
     questions = {q.id: q for q in _active_questions(db, product_id)}
     if sorted(body.question_ids) != sorted(questions):
         raise HTTPException(status_code=400, detail="Send every active question of this product exactly once.")

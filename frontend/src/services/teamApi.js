@@ -18,6 +18,12 @@ export async function updateTeamMember(id, changes) {
   return res.data;
 }
 
+// DELETE /admin/users/{id}: only a member without surveys (otherwise disable them)
+export async function deleteTeamMember(id) {
+  const res = await api.delete(`/admin/users/${id}`);
+  return res.data;
+}
+
 // POST /admin/users -> { user, linked_surveys } the admin creates a member's login
 export async function addTeamMember(member) {
   const res = await api.post("/admin/users", member);

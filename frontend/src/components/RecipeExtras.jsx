@@ -174,6 +174,8 @@ export function StandardsCard({ standards, productId, readOnly = true, onChanged
           <p className="muted">Rules the recipe must meet before it can be saved and surveyed.</p>
         </div>
       </header>
+      {/* Check Results: only once a recipe is saved (before that there is nothing to check). */}
+      {(readOnly || recipeIngredients.length > 0) && (
       <StdBlock tone="check" icon="standards" title="Check Results" count={results.length || null}
         hint="How the current recipe does against each rule: met or not met, and why."
         aside={results.length > 0 && (
@@ -206,6 +208,7 @@ export function StandardsCard({ standards, productId, readOnly = true, onChanged
         </>
       )}
       </StdBlock>
+      )}
       {!readOnly && productId && approved && (
         <ApprovedIngredients productId={productId} approved={approved} recipeIngredients={recipeIngredients} onChanged={onChanged} />
       )}
@@ -240,13 +243,17 @@ export function StandardsCard({ standards, productId, readOnly = true, onChanged
   );
 }
 
-export function AttachmentsCard({ productId, attachments = [], readOnly, onChanged }) {
+export function AttachmentsCard({ productId, attachments = [], readOnly, onChanged, required = false }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pick = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    // Process attachments: PDF, Word or JPG, up to 10 MB (the server checks the same)
+    if (!/\.(pdf|docx?|jpe?g)$/i.test(file.name)) return setError("Attach a PDF, Word (DOC / DOCX) or JPG file.");
+    if (file.size > 10 * 1024 * 1024) return setError(`${file.name} is ${(file.size / 1048576).toFixed(1)} MB: the limit is 10 MB.`);
+    if (!file.size) return setError("The file is empty.");
     setBusy(true);
     setError("");
     try {
@@ -271,14 +278,14 @@ export function AttachmentsCard({ productId, attachments = [], readOnly, onChang
     <section className="recipe-card rc-tone rc-attach" aria-labelledby="attach-title">
       <header className="recipe-card-head">
         <div>
-          <h3 id="attach-title"><SectionIcon name="attach" />Process attachments <span className="count-badge">{attachments.length}</span></h3>
-          <p className="muted">Supporting files for the recipe process: specifications, photos, process sheets (PDF, images, Office files, up to 20 MB).</p>
+          <h3 id="attach-title"><SectionIcon name="attach" />Process attachments{required && <span className="req" title="Required: at least one file">*</span>} <span className="count-badge">{attachments.length}</span></h3>
+          <p className="muted">Supporting files for the recipe process: specifications, photos, process sheets (PDF, Word or JPG, up to 10 MB each).</p>
         </div>
         {!readOnly && (
           <label className={`btn btn-secondary btn-sm${busy ? " is-busy" : ""}`}>
             {busy ? "Uploading…" : "Attach a file"}
             <input type="file" hidden disabled={busy} onChange={pick}
-              accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt" />
+              accept=".pdf,.doc,.docx,.jpg,.jpeg" />
           </label>
         )}
       </header>

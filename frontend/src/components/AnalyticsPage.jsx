@@ -1,6 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReportPrompt from "./ReportPrompt";
 import { errorText, getReportOptions } from "../services/nextApi";
+import { onDataChanged } from "../services/auth";
+
+// Live data: reloaded every REFRESH_MS while the page is visible, when the tab comes back into view,
+// and after any change saved in this browser, so new responses and analyses show without a reload.
+const REFRESH_MS = 20000;
 
 /* Analytics: a PowerPoint from a prompt across one, several or all products.
    Laid out as three steps: choose products, describe the deck, download it. */
@@ -15,10 +20,42 @@ export default function AnalyticsPage() {
   const [error, setError] = useState("");
   const [picked, setPicked] = useState([]);
   const [q, setQ] = useState("");
-  useEffect(() => {
-    getReportOptions().then(setOpts).catch((err) => setError(errorText(err, "Products couldn't be loaded.")));
+  const [updatedAt, setUpdatedAt] = useState(null);
+  const busy = useRef(false);
+  const load = useCallback(async () => {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      const next = await getReportOptions();
+      setOpts(next);
+      setError("");
+      setUpdatedAt(new Date());
+      // A product that can no longer be reported on (no valid response) is unselected.
+      const ok = new Set((next.products || []).filter((p) => p.reportable).map((p) => p.id));
+      setPicked((x) => x.filter((id) => ok.has(id)));
+    } catch (err) {
+      setError(errorText(err, "Products couldn't be loaded."));
+    } finally {
+      busy.current = false;
+    }
   }, []);
+  useEffect(() => {
+    load();
+    const tick = () => { if (document.visibilityState === "visible") load(); };
+    const timer = setInterval(tick, REFRESH_MS);
+    document.addEventListener("visibilitychange", tick);
+    window.addEventListener("focus", tick);
+    const stop = onDataChanged(tick, 400);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+      window.removeEventListener("focus", tick);
+      stop();
+    };
+  }, [load]);
   const products = useMemo(() => opts?.products || [], [opts]);
+  // Changes whenever responses or analyses change: a prepared PowerPoint then says it's out of date.
+  const dataVersion = products.map((p) => `${p.id}:${p.responses}:${p.analyzed}`).join("|");
   const groups = useMemo(() => {
     const out = {};
     const needle = q.trim().toLowerCase();
@@ -26,10 +63,12 @@ export default function AnalyticsPage() {
       .forEach((p) => (out[p.category || "Other"] ||= []).push(p));
     return out;
   }, [products, q]);
-  const all = products.map((p) => p.id);
-  const surveys = products.reduce((n, p) => n + (p.rounds?.length || 0), 0);
+  // Only products with at least one consumer response can get a PowerPoint.
+  const all = products.filter((p) => p.reportable).map((p) => p.id);
+  const responses = products.reduce((n, p) => n + (p.responses || 0), 0);
+  const analyzed = products.reduce((n, p) => n + (p.analyzed || 0), 0);
   const toggle = (id) => setPicked((x) => (x.includes(id) ? x.filter((i) => i !== id) : [...x, id]));
-  const toggleGroup = (ids) => setPicked((x) => (ids.every((id) => x.includes(id)) ? x.filter((i) => !ids.includes(i)) : [...new Set([...x, ...ids])]));
+  const toggleGroup = (ids) => setPicked((x) => (ids.length && ids.every((id) => x.includes(id)) ? x.filter((i) => !ids.includes(i)) : [...new Set([...x, ...ids])]));
   const chosen = products.filter((p) => picked.includes(p.id));
   const step = picked.length ? 2 : 1;
 
@@ -46,7 +85,8 @@ export default function AnalyticsPage() {
         <div className="an-hero-text">
           <span className="an-hero-eyebrow">Report builder</span>
           <strong>Turn your consumer surveys into a ready-to-present deck</strong>
-          <span>{products.length} products · {surveys} {surveys === 1 ? "survey" : "surveys"} with reports available</span>
+          <span>{products.length} products · {responses} consumer {responses === 1 ? "response" : "responses"} ({analyzed} analyzed)</span>
+          {updatedAt && <span className="an-live" title="Refreshes by itself every 20 seconds"><span className="an-live-dot" aria-hidden="true" />Live · updated {updatedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>}
         </div>
         <ol className="an-steps" aria-label="How it works">
           {STEPS.map(([title, note], i) => (
@@ -75,26 +115,28 @@ export default function AnalyticsPage() {
           <input className="input search" type="search" placeholder="Search products" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search products" />
           <div className="an-list">
             {!opts ? <p className="muted">Loading…</p> : Object.entries(groups).map(([cat, items]) => {
-              const ids = items.map((p) => p.id);
+              const ids = items.filter((p) => p.reportable).map((p) => p.id);
               const allOn = ids.every((id) => picked.includes(id));
               return (
                 <fieldset key={cat} className="an-group">
                   <legend>
                     <span>{cat}</span>
-                    <button type="button" className="link-btn" onClick={() => toggleGroup(ids)}>{allOn ? "Unselect" : "Select"} {items.length > 1 ? "all" : ""}</button>
+                    {ids.length > 0 && <button type="button" className="link-btn" onClick={() => toggleGroup(ids)}>{allOn ? "Unselect" : "Select"} {ids.length > 1 ? "all" : ""}</button>}
                   </legend>
                   {items.map((p) => {
                     const on = picked.includes(p.id);
+                    const off = !p.reportable; // no consumer response yet: no PowerPoint
                     return (
-                      <label key={p.id} className={`an-item${on ? " is-on" : ""}`}>
-                        <input type="checkbox" checked={on} onChange={() => toggle(p.id)} />
+                      <label key={p.id} className={`an-item${on ? " is-on" : ""}${off ? " is-disabled" : ""}`}
+                        title={off ? "No consumer responses yet: a PowerPoint needs at least one" : undefined}>
+                        <input type="checkbox" checked={on} disabled={off} onChange={() => toggle(p.id)} />
                         <span className="an-avatar" aria-hidden="true">{on ? "✓" : (p.name || "?")[0]}</span>
                         <span className="an-item-text">
                           <strong>{p.name}</strong>
-                          <span className="muted">{p.rounds.length ? `Survey ${p.rounds.join(", ")}` : "No surveys yet"}</span>
+                          <span className="muted">{off ? "No responses yet: not available" : `${p.analyzed} of ${p.responses} analyzed${p.rounds.length ? ` · Survey ${p.rounds.join(", ")}` : ""}`}</span>
                         </span>
-                        <span className={`an-pill${p.rounds.length ? "" : " is-empty"}`}>
-                          {p.rounds.length} {p.rounds.length === 1 ? "survey" : "surveys"}
+                        <span className={`an-pill${off ? " is-empty" : ""}`}>
+                          {p.responses} {p.responses === 1 ? "response" : "responses"}
                         </span>
                       </label>
                     );
@@ -123,7 +165,7 @@ export default function AnalyticsPage() {
               </button>
             )) : <span className="muted small">No products chosen yet: pick them on the left, or name them in your request.</span>}
           </div>
-          <ReportPrompt format="pptx" productIds={picked} autoFocus={false} />
+          <ReportPrompt format="pptx" productIds={picked} autoFocus={false} dataVersion={dataVersion} />
         </section>
       </div>
     </section>

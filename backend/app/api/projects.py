@@ -36,6 +36,8 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
+
+from app.services.text_limits import Description
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -78,7 +80,7 @@ def _clean(value: Optional[str]) -> Optional[str]:
 
 class ProjectIn(BaseModel):
     project_name: str = Field(min_length=2, max_length=200)
-    description: Optional[str] = Field(default=None, max_length=4000)
+    description: Description = None
     category_id: int
     product_id: int
     # The product version (recipe version) to study; default: the product's latest.
@@ -96,7 +98,7 @@ class TargetIn(BaseModel):
 
 class ProjectUpdate(BaseModel):
     project_name: Optional[str] = Field(default=None, min_length=2, max_length=200)
-    description: Optional[str] = Field(default=None, max_length=4000)
+    description: Description = None
 
     _c = field_validator("project_name", "description", mode="before")(_clean)
 
@@ -285,7 +287,7 @@ def product_summary(product_id: int, request: Request, version: Optional[int] = 
             # When this version came into being (the product itself for a first recipe never re-saved).
             "created_at": _iso(saved.created_at) if saved else _iso(getattr(product, "created_at", None)),
             "saved_by": saved.changed_by_name if saved else None, "changes": (saved.changes or [])[:3] if saved else [],
-            "batch_size": recipe.get("batch_size"), "ingredient_count": len(ingredients),
+            "batch_kg": recipe.get("batch_kg"), "batch_size": recipe.get("batch_size"), "ingredient_count": len(ingredients),
             "ingredients": [{"name": i["name"].strip(), "amount": amount(i)} for i in ingredients],
             "steps": len(recipe.get("steps") or []), "has_recipe": bool(ingredients),
         },
@@ -529,6 +531,18 @@ def recipe_steps(db: Session, product: Product, version: Optional[int]) -> list:
                   f"{applicable} recipe standard{'s' if applicable != 1 else ''}, all met." if ingredients and not failed else
                   f"{applicable} recipe standard{'s' if applicable != 1 else ''} set: the recipe is checked against them." if not ingredients else
                   f"{len(failed)} of {applicable} not met: " + ", ".join(f["name"] for f in failed[:3]) + ("…" if len(failed) > 3 else ""))
+    # A complete recipe also has its batch size (whole kg + description) and at least one process file.
+    from app.database.models import RecipeAttachment
+    from app.services.recipe_tools import batch_weight_kg
+    recipe = (saved.recipe if saved else None) or {}
+    batch_ok = bool(recipe.get("batch_kg") or batch_weight_kg(recipe.get("batch_size"))) and bool(str(recipe.get("batch_size") or "").strip())
+    files = (db.query(RecipeAttachment).filter(RecipeAttachment.product_id == product.id,
+             or_(RecipeAttachment.recipe_version.is_(None), RecipeAttachment.recipe_version <= version)).count() if saved else 0)
+    missing = [m for m, ok in (("the batch size (weight in kg and description)", batch_ok), ("a process attachment", files > 0)) if not ok]
+    recipe_detail = (f"Recipe v{version} · {saved.recipe_code or ''} · {len(ingredients)} ingredient{'s' if len(ingredients) != 1 else ''}".replace(" ·  ·", " ·")
+                     if ingredients else "No recipe saved yet: add its ingredients (the recipe code is given when it is saved).")
+    if ingredients and missing:
+        recipe_detail = f"Recipe v{version}: add {' and '.join(missing)}."
     return [
         _step("category", "Category", bool(category and category.is_active),
               f"{category.name}{f' · {category.project_id}' if category.project_id else ''}" if category else "Category missing.",
@@ -536,10 +550,7 @@ def recipe_steps(db: Session, product: Product, version: Optional[int]) -> list:
         _step("product", "Product", bool(product.is_active), f"{product.name}{f' · {product.sku}' if product.sku else ''}",
               {"kind": "categories"}),
         _step("standards", "Recipe standards", bool(applicable) and not failed, std_detail, tab("standards"), optional=not applicable),
-        _step("recipe", "Recipe", bool(ingredients),
-              f"Recipe v{version} · {saved.recipe_code or ''} · {len(ingredients)} ingredient{'s' if len(ingredients) != 1 else ''}".replace(" ·  ·", " ·")
-              if ingredients else "No recipe saved yet: add its ingredients (the recipe code is given when it is saved).",
-              tab("recipe")),
+        _step("recipe", "Recipe", bool(ingredients) and not missing, recipe_detail, tab("recipe")),
     ]
 
 
@@ -715,6 +726,13 @@ def start_project_survey(project_id: int, body: StartIn, request: Request, db: S
         raise HTTPException(status_code=409, detail=state["start_problem"] or "This survey can't start now.")
     product = db.get(Product, project.product_id)
     drafts = P.draft_plans(db, project.id)
+    # The survey ends on or after the day its last survey plan ends.
+    ends = [(p.end_date, p.name) for p in drafts if p.end_date]
+    if body.due_date and ends:
+        last, last_name = max(ends)
+        if body.due_date < last.isoformat():
+            raise HTTPException(status_code=409, detail=(
+                f"Choose an end date on or after {last.day} {last:%b %Y}: the last survey plan (“{last_name}”) ends then."))
     try:
         rnd = R.start_round(db, product, me, project.product_version, state["target"], body.due_date, body.note)
     except R.StandardsNotMet as e:

@@ -2,7 +2,7 @@
 
 import pytest
 
-from conftest import _unique, auth, make_user
+from conftest import end_live_surveys, _unique, auth, make_user
 
 from app.database.models import (ActionPlan, ActionPlanMember, Product, ProductAssignment, RecipeAttachment, RecipeStandard,
                                   RecipeVersion, SurveyQuestion, SurveyRound)
@@ -20,8 +20,8 @@ def _full_product(client, org, admin, person, cid):
         client.put(f"/products/{pid}/recipe", headers=auth(org), json={**RECIPE, "batch_size": batch})
     for t in ("Taste?", "Sweetness?", "Thickness?", "Aroma?", "Buy again?"):
         client.post(f"/products/{pid}/questions", headers=auth(org), json={"text": t, "question_type": "rating"})
-    client.post("/recipe-standards", headers=auth(org), json={"name": "Curd must be present", "kind": "required_ingredient",
-                                                             "ingredient": "Curd", "product_id": pid})
+    client.post("/recipe-standards", headers=auth(org), json={"name": "Curd share", "kind": "ingredient_share",
+                                                             "ingredient": "Curd", "min_value": 0, "max_value": 100, "product_id": pid})
     att = client.post(f"/products/{pid}/recipe/attachments", headers=auth(org), files={"file": ("process.pdf", b"%PDF-1.4 test", "application/pdf")})
     assert att.status_code in (200, 201), att.text
     started = client.post(f"/org/products/{pid}/rounds", headers=auth(org), json={})
@@ -54,6 +54,7 @@ def test_a_product_with_rounds_versions_standards_files_and_plans_is_deleted_com
     before = counts(pid)
     assert before["rounds"] == 1 and before["versions"] >= 3 and before["standards"] == 1 and before["plans"] == 1
     assert client.delete(f"/products/{pid}/permanent", headers=auth(org)).status_code == 400, "deactivate first"
+    end_live_surveys(db)  # a product can't be deactivated while its survey collects
     client.delete(f"/products/{pid}", headers=auth(org))
     r = client.delete(f"/products/{pid}/permanent", headers=auth(org))
     assert r.status_code == 200, r.text
@@ -73,6 +74,7 @@ def test_a_product_with_surveys_is_still_never_deleted(client, db, admin):
     pid = _full_product(client, org, admin, person, cid)
     rid = client.post("/surveys/respondents", headers=auth(person), json={"name": "Customer", "consent_given": True, "city": "Delhi"}).json()["id"]
     assert client.post("/surveys/responses", headers=auth(person), json={"product_id": pid, "respondent_id": rid}).status_code == 201
+    end_live_surveys(db)  # a product can't be deactivated while its survey collects
     client.delete(f"/products/{pid}", headers=auth(org))
     r = client.delete(f"/products/{pid}/permanent", headers=auth(org))
     assert r.status_code == 409 and "can't be deleted" in r.json()["detail"]
