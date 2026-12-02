@@ -75,6 +75,22 @@ def _unique(prefix: str) -> str:
     return f"{prefix}{_counter['n']}"
 
 
+def day(offset: int) -> str:
+    """A date `offset` days from today, as YYYY-MM-DD. Plan dates can't be in the past, so tests
+    use dates relative to today instead of fixed ones that expire as the calendar moves on."""
+    from datetime import date, timedelta
+
+    return (date.today() + timedelta(days=offset)).isoformat()
+
+
+def day_text(offset: int) -> str:
+    """The same date as the app writes it in messages: "7 Dec 2026"."""
+    from datetime import date, timedelta
+
+    d = date.today() + timedelta(days=offset)
+    return f"{d.day} {d:%b %Y}"
+
+
 def make_user(db, *, role="executive", name=None, password="Passw0rd!", can_view_history=1) -> User:
     _counter["n"] += 1
     n = _counter["n"]

@@ -4,7 +4,7 @@
 import pytest
 
 from conftest import open_round, start_project, staff_project  # noqa: F401
-from conftest import _unique, attach_process_file, auth, make_user
+from conftest import _unique, attach_process_file, auth, day, day_text, make_user
 
 from app.database.models import Product, Project, RecipeVersion
 
@@ -543,8 +543,8 @@ def test_the_survey_end_date_is_on_or_after_the_last_plans_end(client, db):
     cid, _, pid = _setup(client, org)
     prj = next(p for p in _projects(db, pid))
     assert client.put(f"/org/projects/{prj.id}/target", headers=auth(org), json={"total_target": 10}).status_code == 200
-    client.post(f"/org/projects/{prj.id}/plans", headers=auth(org), json={"target": 5, "start_date": "2026-12-01", "end_date": "2026-12-03"})
-    client.post(f"/org/projects/{prj.id}/plans", headers=auth(org), json={"target": 5, "start_date": "2026-12-01", "end_date": "2026-12-07"})
-    early = client.post(f"/org/projects/{prj.id}/start", headers=auth(org), json={"due_date": "2026-12-05"})
-    assert early.status_code == 409 and "7 Dec 2026" in early.json()["detail"]
-    assert client.post(f"/org/projects/{prj.id}/start", headers=auth(org), json={"due_date": "2026-12-07"}).status_code == 200
+    client.post(f"/org/projects/{prj.id}/plans", headers=auth(org), json={"target": 5, "start_date": day(1), "end_date": day(3)})
+    client.post(f"/org/projects/{prj.id}/plans", headers=auth(org), json={"target": 5, "start_date": day(1), "end_date": day(7)})
+    early = client.post(f"/org/projects/{prj.id}/start", headers=auth(org), json={"due_date": day(5)})
+    assert early.status_code == 409 and day_text(7) in early.json()["detail"]
+    assert client.post(f"/org/projects/{prj.id}/start", headers=auth(org), json={"due_date": day(7)}).status_code == 200

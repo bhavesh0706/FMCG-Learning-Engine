@@ -2,12 +2,12 @@
 team members allocated to cities (enforced), and plans carried to new recipe versions."""
 
 from conftest import attach_process_file, start_project, staff_project, recipe_change  # noqa: F401
-from conftest import _unique, auth, make_user
+from conftest import _unique, auth, day, make_user
 
 from app.database.models import ActionPlan, ProductAssignment, SurveyResponse
 
 RECIPE = {"batch_size": "100 kg", "ingredients": [{"name": "Curd", "quantity": "80", "unit": "kg"}, {"name": "Mango", "quantity": "20", "unit": "kg"}]}
-PLAN = {"target": 20, "persons_needed": 2, "start_date": "2026-12-01", "end_date": "2026-12-20", "cities": ["Delhi", "Mumbai"],
+PLAN = {"target": 20, "persons_needed": 2, "start_date": day(1), "end_date": day(20), "cities": ["Delhi", "Mumbai"],
         "audience": "external", "notes": "Test in modern trade stores"}
 
 
@@ -38,11 +38,11 @@ def test_a_product_gets_its_recipe_plan_or_its_projects_default(client, db):
     org = make_user(db, role="client")
     pid = _product(client, org, _project(client, org), recipe_plan=PLAN)
     plan = client.get(f"/products/{pid}/recipe-plan", headers=auth(org)).json()["recipe_plan"]
-    assert plan["target"] == 20 and plan["persons_needed"] == 2 and plan["cities"] == ["Delhi", "Mumbai"] and plan["end_date"] == "2026-12-20"
+    assert plan["target"] == 20 and plan["persons_needed"] == 2 and plan["cities"] == ["Delhi", "Mumbai"] and plan["end_date"] == day(20)
     cid = _project(client, org, default_plan={"target": 12, "cities": ["Pune"]})
     assert client.get(f"/products/{_product(client, org, cid)}/recipe-plan", headers=auth(org)).json()["recipe_plan"]["cities"] == ["Pune"]
     bad = client.post("/products", headers=auth(org), json={"category_id": cid, "name": _unique("X "),
-                                                           "recipe_plan": {"target": 5, "start_date": "2026-12-10", "end_date": "2026-12-01"}})
+                                                           "recipe_plan": {"target": 5, "start_date": day(10), "end_date": day(1)}})
     assert bad.status_code == 400 and "before the start date" in bad.json()["detail"]
 
 
@@ -55,9 +55,9 @@ def test_several_action_plans_with_their_own_teams_and_cities(client, db, admin)
     assert [p["name"] for p in plans["plans"]] == ["Main plan"] and plans["plans"][0]["target"] == 20, "the round starts from the recipe plan"
     main = plans["plans"][0]["id"]
     client.put(f"/action-plans/{main}", headers=auth(org), json={"name": "Delhi team", "target": 10, "cities": ["Delhi"],
-                                                                "start_date": "2026-12-01", "end_date": "2026-12-10"})
+                                                                "start_date": day(1), "end_date": day(10)})
     mumbai = client.post(f"/products/{pid}/action-plans", headers=auth(org),
-                         json={"name": "Mumbai team", "target": 8, "persons_needed": 1, "cities": ["Mumbai"], "end_date": "2026-12-31"})
+                         json={"name": "Mumbai team", "target": 8, "persons_needed": 1, "cities": ["Mumbai"], "end_date": day(30)})
     assert mumbai.status_code == 201
     mumbai = mumbai.json()["plan"]["id"]
     assert client.post(f"/products/{pid}/action-plans", headers=auth(admin), json={"name": "X", "target": 1}).status_code == 403

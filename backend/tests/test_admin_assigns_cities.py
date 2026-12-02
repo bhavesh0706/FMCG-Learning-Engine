@@ -1,7 +1,7 @@
 """Survey locations are the Admin's: the Super Admin's plan has no cities; the Admin assigns each survey
 person a city in the team, and the survey person may survey only there."""
 
-from conftest import _unique, attach_process_file, auth, make_user
+from conftest import _unique, attach_process_file, auth, day, make_user
 
 
 def _project(client, org):
@@ -44,7 +44,7 @@ def test_the_admin_assigns_cities_and_the_super_admins_edits_keep_them(client, d
 def test_plans_with_the_same_dates_and_audience_cant_share_a_city(client, db, admin):
     org = make_user(db, role="client")
     pid, prj = _project(client, org)
-    slot = {"start_date": "2026-12-10", "end_date": "2026-12-20", "audience": "external"}
+    slot = {"start_date": day(10), "end_date": day(20), "audience": "external"}
     one = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={"target": 5, **slot}).json()["plans"][0]
     two = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={"target": 5, **slot}).json()["plans"][-1]
     assert one["id"] != two["id"]
