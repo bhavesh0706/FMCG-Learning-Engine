@@ -762,7 +762,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
      ================================================================ */
 
   return (
-    <section className="survey" aria-labelledby="survey-title">
+    <section className="survey" aria-labelledby="survey-title" data-enter-scope>
       <header className="survey-head">
         <h1 id="survey-title">Take survey</h1>
         <p className="survey-sub">

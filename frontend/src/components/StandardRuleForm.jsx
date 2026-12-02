@@ -67,12 +67,60 @@ function suggestName(kind, ingredient) {
     : b === "ingredient_cost_per_kg" ? `${i} cost limit` : b === "custom" ? `${i} quantity` : i;
 }
 
-export default function StandardRuleForm({ productId = null, rule = null, onSaved, onCancel, initialKind = null, approved = [] }) {
-  const [f, setF] = useState(() => ({
-    name: rule?.name || "", kind: (rule?.type_code && KINDS[rule.type_code] ? rule.type_code : rule?.kind) || initialKind || (KINDS.ingredient_share ? "ingredient_share" : Object.keys(KINDS)[0]), ingredient: rule?.ingredient || "",
-    min_value: asText(rule?.min_value), max_value: asText(rule?.max_value), unit: unitCode(rule?.unit) || "kg",
-    scope: rule ? (rule.applies_to_all ? "all" : rule.category_id ? String(rule.category_id) : "") : "",
-  }));
+/** The rule type a new rule starts with: the one asked for, else "Ingredient Usage % between". */
+const defaultKind = (initialKind) => initialKind || (KINDS.ingredient_share ? "ingredient_share" : Object.keys(KINDS)[0]);
+
+/**
+ * The form's values. A saved rule (editing) loads exactly its own values; a new rule (rule = null)
+ * always starts from the defaults of its type, never from another rule or an earlier form.
+ */
+export function initialRuleForm(rule = null, initialKind = null) {
+  if (!rule) {
+    return { name: "", kind: defaultKind(initialKind), ingredient: "", min_value: "", max_value: "", unit: "kg", scope: "" };
+  }
+  return {
+    name: rule.name || "",
+    kind: (rule.type_code && KINDS[rule.type_code] ? rule.type_code : rule.kind) || defaultKind(initialKind),
+    ingredient: rule.ingredient || "",
+    min_value: asText(rule.min_value), max_value: asText(rule.max_value), unit: unitCode(rule.unit) || "kg",
+    scope: rule.applies_to_all ? "all" : rule.category_id ? String(rule.category_id) : "",
+  };
+}
+
+/**
+ * The form after choosing another rule type: values that mean something else in the new type are
+ * cleared and its defaults set. Min / max (a % in one type, ₹ or a quantity in another) and the UOM
+ * always start again; the ingredient stays only when the new type also needs one; a name the form
+ * suggested follows the new type (a name the person typed is kept). The scope is not type-specific.
+ */
+export function switchRuleKind(form, kind) {
+  if (!kind || kind === form.kind) return form;
+  const keepIngredient = NEEDS_INGREDIENT.includes(baseKind(form.kind)) && NEEDS_INGREDIENT.includes(baseKind(kind));
+  const ingredient = keepIngredient ? form.ingredient : "";
+  const suggested = !form.name.trim() || form.name === suggestName(form.kind, form.ingredient);
+  return {
+    ...form, kind, ingredient, min_value: "", max_value: "", unit: "kg",
+    name: suggested ? suggestName(kind, ingredient) : form.name,
+  };
+}
+
+const sameForm = (a, b) => Object.keys(a).every((k) => a[k] === b[k]);
+
+export default function StandardRuleForm({ productId = null, rule = null, onSaved, onCancel, initialKind = null, approved = [], onDirtyChange }) {
+  const [f, setF] = useState(() => initialRuleForm(rule, initialKind));
+  const [start, setStart] = useState(() => initialRuleForm(rule, initialKind)); // what "unchanged" means
+  // Reused for another rule (or switched between adding and editing): start again from that rule, so
+  // nothing typed for one rule can stay in the form of another.
+  const [forRule, setForRule] = useState(rule?.id ?? null);
+  if ((rule?.id ?? null) !== forRule) {
+    const fresh = initialRuleForm(rule, initialKind);
+    setForRule(rule?.id ?? null);
+    setF(fresh);
+    setStart(fresh);
+  }
+  const dirty = !sameForm(f, start);
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const [categories, setCategories] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -83,6 +131,7 @@ export default function StandardRuleForm({ productId = null, rule = null, onSave
   const bk = baseKind(f.kind); // the built-in rule the chosen type is checked like
   const num = (v) => (String(v).trim() === "" ? null : Number(String(v).replace(/,/g, "")));
   const save = async () => {
+    if (busy) return;
     setError("");
     if (!productId && !f.scope) return setError("Choose what the rule applies to.");
     const body = {
@@ -97,7 +146,12 @@ export default function StandardRuleForm({ productId = null, rule = null, onSave
     setBusy(true);
     try {
       const saved = rule ? await changeStandard(rule.id, body) : await addStandard(body);
-      if (!rule) setF((x) => ({ ...x, name: "", ingredient: "", min_value: "", max_value: "" }));
+      if (!rule) {
+        // A new rule is saved: the form starts again completely (type, unit and all), never half-filled.
+        const fresh = initialRuleForm(null, initialKind);
+        setF(fresh);
+        setStart(fresh);
+      }
       onSaved?.(saved);
     } catch (err) {
       setError(errorText(err, "The rule couldn't be saved."));
@@ -116,8 +170,8 @@ export default function StandardRuleForm({ productId = null, rule = null, onSave
     </Select>
   );
   return (
-    <div className="std-form">
-      <Select className="input" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })} aria-label="Rule type">
+    <div className="std-form" data-enter-scope>
+      <Select className="input" value={f.kind} onChange={(e) => setF((cur) => switchRuleKind(cur, e.target.value))} aria-label="Rule type">
         {Object.entries(KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         {/* A rule being edited keeps its type even if that type was deleted from Master. */}
         {!KINDS[f.kind] && <option value={f.kind}>{KIND_DEFAULTS[f.kind] || f.kind}</option>}

@@ -510,13 +510,28 @@ class _ProjectDetailPageState extends State<ProjectDetailPage> {
 
   Future<void> _start() async {
     final total = _plan?['total_target'];
+    // The survey end date is required: from the day after the last survey plan ends (the server's
+    // earliest_end_date), never in the past. Earlier days can't be chosen (web: StartSurveyDialog).
+    final today = DateUtils.dateOnly(DateTime.now());
+    final fromServer = DateTime.tryParse(str(_plan?['earliest_end_date']));
+    final first = fromServer != null && fromServer.isAfter(today) ? fromServer : today;
+    final end = await showDatePicker(
+      context: context,
+      helpText: 'SURVEY END DATE (REQUIRED)',
+      confirmText: 'Next',
+      initialDate: first,
+      firstDate: first,
+      lastDate: DateTime(first.year + 5),
+    );
+    if (end == null || !mounted) return; // no end date: the survey can't start
+    final due = _iso(end);
     final ok = await confirmAction(context,
         title: 'Start survey?',
-        message: '${intOf(_plan?['target'])}${total == null ? '' : ' of ${intOf(total)}'} consumers across ${_plural(asJsonList(_plan?['plans']).length, 'plan')}. '
-            'The Admin allocates the team afterwards; only allocated survey persons collect.',
+        message: '${intOf(_plan?['target'])}${total == null ? '' : ' of ${intOf(total)}'} consumers across ${_plural(asJsonList(_plan?['plans']).length, 'plan')}, '
+            'ending ${_day(due)}. The Admin allocates the team afterwards; only allocated survey persons collect.',
         confirmLabel: 'Start survey',
         cancelLabel: 'Not now');
-    if (ok) await _run(() => _api('POST', '/org/projects/${widget.projectId}/start', body: {}), 'Survey started.');
+    if (ok) await _run(() => _api('POST', '/org/projects/${widget.projectId}/start', body: {'due_date': due}), 'Survey started.');
   }
 
   Future<void> _allocate(Json p) async {
@@ -736,7 +751,7 @@ class _EditProjectPageState extends State<EditProjectPage> {
           Expanded(child: fixed('Category code', str(asJson(p['category'])['code'], '—'))),
         ]),
         const SizedBox(height: 10),
-        TextField(controller: _name, decoration: InputDecoration(label: requiredLabel('Project name'))),
+        TextField(controller: _name, textInputAction: TextInputAction.done, onSubmitted: (_) { if (!_busy) _save(); }, decoration: InputDecoration(label: requiredLabel('Project name'))),
         const SizedBox(height: 10),
         TextField(controller: _description, minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'Description (optional)')),
         const SizedBox(height: 10),
@@ -1024,7 +1039,7 @@ class _PlanEditorSheetState extends State<_PlanEditorSheet> {
         Row(children: [
           Expanded(
             child: widget.limit == null
-                ? TextField(controller: _target, keyboardType: TextInputType.number, inputFormatters: _digitsOnly,
+                ? TextField(controller: _target, keyboardType: TextInputType.number, inputFormatters: _digitsOnly, textInputAction: TextInputAction.done, onSubmitted: (_) { if (!_busy) _save(); },
                     decoration: InputDecoration(label: requiredLabel('Consumer responses'), hintText: 'e.g. 30'))
                 // Within the project's total: choose 1 up to what it leaves for this plan.
                 : SearchDropdownField<String>(
@@ -1389,6 +1404,8 @@ class _OrgPasskeyCardState extends State<OrgPasskeyCard> {
           const SizedBox(height: 8),
           TextField(
             controller: _draft,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) { if (!_busy) _save(); },
             autocorrect: false,
             textCapitalization: TextCapitalization.characters,
             decoration: InputDecoration(

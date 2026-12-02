@@ -60,6 +60,7 @@ import NavIcon from "./components/NavIcon";
 import { keepFix } from "./services/gps";
 import { startAnalysis, waitForAnalysis, announceDataChanged, DATA_CHANGED } from "./services/analysisApi";
 import Select from "./components/Select";
+import { currentPath, navigate, replacePath, setHomePath, useRouteId } from "./services/navHistory";
 import ProtectedRecording from "./components/ProtectedRecording";
 import { AdminPasskeyPanel } from "./components/PasskeyPanels";
 import { canSeal, sealRecording } from "./services/recordingCrypto";
@@ -2874,9 +2875,21 @@ function surveyStatus(sv) {
   return { ...SURVEY_STATUS.none };
 }
 
+// My surveys: the list gets the page's breadcrumb row (with Back); a survey's page draws its own.
+function MySurveysPage(props) {
+  const openId = useRouteId("my-surveys");
+  return (
+    <>
+      {openId == null && <Breadcrumb items={[{ label: "My surveys" }]} />}
+      <MySurveys {...props} />
+    </>
+  );
+}
+
 function MySurveys({ user, onTakeSurvey }) {
   const [data, setData] = useState(() => pageCache.mySurveys || { loading: true, error: "", items: [], canView: false });
-  const [openId, setOpenId] = useState(null); // the survey being viewed
+  // The survey being viewed lives in the address (#/my-surveys/12): Back, refresh and links keep it.
+  const openId = useRouteId("my-surveys");
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setData((d) => ({ ...d, loading: true, error: "" }));
@@ -2911,16 +2924,13 @@ function MySurveys({ user, onTakeSurvey }) {
     return (
       <MySurveyDetail
         responseId={openId}
-        onBack={() => {
-          setOpenId(null);
-          window.scrollTo({ top: 0 });
-        }}
+        onBack={() => navigate("my-surveys")}
       />
     );
   }
 
   const open = (sv) => {
-    setOpenId(sv.response_id);
+    navigate(`my-surveys/${sv.response_id}`);
     window.scrollTo({ top: 0 });
   };
 
@@ -4703,6 +4713,7 @@ function AppContent({ user }) {
   const isAdminUser = role === "admin";
   const allowedPages = ROLE_PAGES[role];
   const startPage = ROLE_START[role];
+  setHomePath(PAGE_SLUG[startPage]); // where the page Back button ends up when nothing came before
   // home | survey | analyze | history | catalog | team, limited to this person's role
   const [view, setView] = useState(() => {
     const fromAddress = pageFromHash();
@@ -4861,26 +4872,6 @@ function AppContent({ user }) {
     if (allowedPages.includes(view) && here !== want && !here.startsWith(`${want}/`)) window.location.hash = want;
   }, [view, allowedPages]);
 
-  // Address bar -> page, refusing pages this role may not open.
-  useEffect(() => {
-    const onHash = () => {
-      const page = pageFromHash();
-      if (!page) {
-        window.location.hash = `#/${PAGE_SLUG[startPage]}`;
-        return;
-      }
-      if (!allowedPages.includes(page)) {
-        setAccessNotice(`${PAGE_NAME[page]} isn't available to your account.`);
-        window.location.hash = `#/${PAGE_SLUG[allowedPages.includes(view) ? view : startPage]}`;
-        return;
-      }
-      setSelectedFeedback(null);
-      setView(page);
-    };
-    window.addEventListener("hashchange", onHash);
-    if (pageFromHash() && !allowedPages.includes(pageFromHash())) onHash(); // opened with a forbidden address
-    return () => window.removeEventListener("hashchange", onHash);
-  }, [allowedPages, startPage, view]);
 
   useEffect(() => {
     if (!accessNotice) return undefined;
@@ -4941,29 +4932,22 @@ function AppContent({ user }) {
     }
   };
 
-  const [projectRequest, setProjectRequest] = useState(null); // open a project in Projects (from the bell)
-  const goProjects = (projectId = null) => {
-    setProjectRequest(projectId);
-    setView("projects");
-    setSelectedFeedback(null);
+  // Inner pages live in the address, so each one is a history entry (browser Back / Forward and the
+  // app's Back button step through them). openRoute opens one; the address then decides what is shown
+  // (onHash -> applyInnerRoute). The page already open is refreshed in place instead.
+  const openRoute = (path) => {
     window.scrollTo({ top: 0 });
-  };
-  const [catalogRequest, setCatalogRequest] = useState(null); // open a product in Catalog (from the bell)
-  const goCatalog = () => {
-    setCatalogRequest(null);
-    setView("catalog");
-    setSelectedFeedback(null);
-    window.scrollTo({ top: 0 });
+    if (currentPath() === path) applyInnerRoute(pageFromHash());
+    else navigate(path);
   };
 
+  // A project of Projects (#/projects/12, from the bell or the list): AdminProjects follows the address.
+  const goProjects = (projectId = null) => openRoute(projectId ? `projects/${projectId}` : "projects");
+  const goCatalog = () => openRoute("catalog");
+
   // Bell: "Recipe updated by the organization" -> Catalog, that product, Recipe tab
-  // (with its history); "Round started" -> the Rounds tab.
-  const openCatalogProduct = (productId, tab = "details") => {
-    setCatalogRequest({ productId, tab, at: Date.now() });
-    setView("catalog");
-    setSelectedFeedback(null);
-    window.scrollTo({ top: 0 });
-  };
+  // (with its history); "Round started" -> the Rounds tab. CatalogPage follows the address.
+  const openCatalogProduct = (productId, tab = "details") => openRoute(`catalog/product/${productId}/${tab}`);
 
   const goTeam = () => {
     setView("team");
@@ -4971,34 +4955,21 @@ function AppContent({ user }) {
     window.scrollTo({ top: 0 });
   };
 
-  const goHistory = () => {
-    setView("history");
-    setSelectedFeedback(null);
-    setHistoryProductId(null);
-    setHistoryMode("products");
+  const goHistory = (tab = "products") => {
     loadFeedbackHistory();
-    window.scrollTo({ top: 0 });
+    openRoute(tab === "surveys" ? "survey-history/surveys" : "survey-history");
   };
 
   const [historyRound, setHistoryRound] = useState(null); // round shown on the product page (null = all)
-  const openHistoryProduct = (productId, round = null) => {
-    setHistoryRound(round);
-    setHistoryProductId(productId);
-    setSelectedFeedback(null);
-    window.scrollTo({ top: 0 });
-  };
+  const openHistoryProduct = (productId, round = null) =>
+    openRoute(`survey-history/product/${productId}${round != null ? `/round/${round}` : ""}`);
 
   // Catalog -> Rounds -> "Open report": Survey history, that product, that round.
-  const openProductRound = (productId, round) => {
-    setView("history");
-    setHistoryMode("products");
-    openHistoryProduct(productId, round);
-  };
+  const openProductRound = (productId, round) => openHistoryProduct(productId, round);
 
-  const openUnlinked = async () => {
-    setHistoryMode("unlinked");
+  const openUnlinked = () => openRoute("survey-history/unlinked");
+  const loadUnlinked = async () => {
     setUnlinked((u) => ({ ...u, loading: true, error: "" }));
-    window.scrollTo({ top: 0 });
     try {
       const res = await getUnlinkedFeedback();
       setUnlinked({ loading: false, error: "", items: listOf(res, "feedback") });
@@ -5109,13 +5080,11 @@ function AppContent({ user }) {
     window.scrollTo({ top: 0 });
   };
 
-  const openFeedback = async (feedbackId) => {
-    setView("history");
-    setSelectedFeedback(null);
+  const openFeedback = (feedbackId) => openRoute(`survey-history/feedback/${feedbackId}`);
+  const loadFeedback = async (feedbackId) => {
+    setSelectedFeedback((cur) => (cur && cur.id === feedbackId ? cur : null));
     setSelectedFeedbackLoading(true);
     setHistoryError("");
-    window.scrollTo({ top: 0 });
-
     try {
       setSelectedFeedback(await getFeedbackById(feedbackId));
     } catch (err) {
@@ -5125,6 +5094,72 @@ function AppContent({ user }) {
       setSelectedFeedbackLoading(false);
     }
   };
+
+  /* The inner page of the address (onHash, and once when the app opens):
+       #/survey-history                        products tab    #/survey-history/surveys  every survey
+       #/survey-history/unlinked               recordings without a product
+       #/survey-history/product/5[/round/2]    a product's report (that round)
+       #/survey-history/feedback/9             one recording's analysis
+     Projects (#/projects/12), Catalog (#/catalog/product/12/recipe) and My surveys (#/my-surveys/12)
+     read their own inner page from the address. */
+  function applyInnerRoute(page) {
+    if (page !== "history") {
+      setSelectedFeedback(null);
+      return;
+    }
+    const [, kind, id, , round] = currentPath().split("/");
+    const num = (v) => (/^\d+$/.test(v || "") ? Number(v) : null);
+    if (kind === "feedback" && num(id) != null) {
+      setHistoryProductId(null);
+      setHistoryMode("products");
+      loadFeedback(num(id));
+      return;
+    }
+    setSelectedFeedback(null);
+    setSelectedFeedbackLoading(false);
+    if (kind === "product" && num(id) != null) {
+      setHistoryMode("products");
+      setHistoryRound(num(round));
+      setHistoryProductId(num(id));
+      return;
+    }
+    setHistoryProductId(null);
+    if (kind === "unlinked") {
+      setHistoryMode("unlinked");
+      loadUnlinked();
+      return;
+    }
+    setHistoryMode("products");
+    setHistoryTab(kind === "surveys" ? "surveys" : "products");
+  }
+
+  // Address bar -> page, refusing pages this role may not open. Redirects REPLACE the address, so
+  // Back never lands on an address that redirects again.
+  useEffect(() => {
+    const onHash = () => {
+      const page = pageFromHash();
+      if (!page) {
+        replacePath(PAGE_SLUG[startPage]);
+        return;
+      }
+      if (!allowedPages.includes(page)) {
+        setAccessNotice(`${PAGE_NAME[page]} isn't available to your account.`);
+        replacePath(PAGE_SLUG[allowedPages.includes(view) ? view : startPage]);
+        return;
+      }
+      setView(page);
+      applyInnerRoute(page);
+    };
+    window.addEventListener("hashchange", onHash);
+    if (pageFromHash() && !allowedPages.includes(pageFromHash())) onHash(); // opened with a forbidden address
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [allowedPages, startPage, view]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Opened with an inner page in the address (a refresh, a bookmark, a link): show that inner page.
+  useEffect(() => {
+    const page = pageFromHash();
+    if (page && allowedPages.includes(page)) applyInnerRoute(page);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // savedId: the saved recording this upload came from (deleted from the device once analysis succeeds).
   // fromRecorder: a fresh recording that isn't saved yet, so a failed upload can offer to save it.
@@ -5549,32 +5584,31 @@ function AppContent({ user }) {
               onNewSurvey={startNewSurvey}
               onContinueSurvey={continueSurvey}
               onOpenFeedback={openFeedback}
-              onViewHistory={() => {
-                goHistory();
-                setHistoryTab("surveys"); // "View all" means every survey, not grouped by product
-              }}
+              onViewHistory={() => goHistory("surveys")} // "View all" means every survey, not grouped by product
               canSurvey={!isAdminUser}
             />
           </ResultsBoundary>
         ) : view === "projects" ? (
           <ResultsBoundary resetKey="projects" onRetry={() => goProjects()}>
-            <AdminProjects key={projectRequest ?? "list"} openId={projectRequest} onOpened={() => {}} />
+            <AdminProjects />
           </ResultsBoundary>
         ) : view === "catalog" ? (
           <ResultsBoundary resetKey="catalog" onRetry={goCatalog}>
-            <CatalogPage openRequest={catalogRequest} onOpenRound={openProductRound} />
+            <CatalogPage onOpenRound={openProductRound} />
           </ResultsBoundary>
         ) : view === "masters" ? (
           <ResultsBoundary resetKey="masters">
+            <Breadcrumb items={[{ label: "Master" }]} />
             <OtherMasters />
           </ResultsBoundary>
         ) : view === "team" ? (
           <ResultsBoundary resetKey="team" onRetry={goTeam}>
+            <Breadcrumb items={[{ label: "Team" }]} />
             <TeamPage />
           </ResultsBoundary>
         ) : view === "survey" ? null : view === "mine" ? (
           <ResultsBoundary resetKey="my-surveys" onRetry={goMine}>
-            <MySurveys user={user} onTakeSurvey={goSurvey} />
+            <MySurveysPage user={user} onTakeSurvey={goSurvey} />
           </ResultsBoundary>
         ) : view === "history" ? (
           selectedFeedbackLoading ? (
@@ -5592,10 +5626,7 @@ function AppContent({ user }) {
                 setSelectedFeedback((cur) => (cur && cur.id === updated.id ? updated : cur));
                 loadFeedbackHistory({ silent: true });
               }}
-              onBack={() => {
-                setSelectedFeedback(null);
-                window.scrollTo({ top: 0 });
-              }}
+              onBack={() => goHistory()}
             />
             </ResultsBoundary>
           ) : historyProductId != null ? (
@@ -5604,16 +5635,13 @@ function AppContent({ user }) {
                 key={`${historyProductId}-${historyRound ?? "all"}`}
                 productId={historyProductId}
                 initialRound={historyRound}
-                onBack={() => {
-                  setHistoryProductId(null);
-                  window.scrollTo({ top: 0 });
-                }}
+                onBack={() => goHistory()}
                 onOpenFeedback={openFeedback}
               />
             </ResultsBoundary>
           ) : historyMode === "unlinked" ? (
             <section>
-              <Breadcrumb items={[{ label: "Survey history", onClick: () => setHistoryMode("products") }, { label: "Surveys without a product" }]} />
+              <Breadcrumb items={[{ label: "Survey history", onClick: () => goHistory() }, { label: "Surveys without a product" }]} />
               <HistoryList
                 items={unlinked.items}
                 loading={unlinked.loading}
@@ -5625,12 +5653,13 @@ function AppContent({ user }) {
             </section>
           ) : (
             <ResultsBoundary resetKey="product-history" onRetry={goHistory}>
+              <Breadcrumb items={[{ label: "Survey history" }]} />
               <ProductHistory
                 onOpenProduct={openHistoryProduct}
                 onOpenUnlinked={openUnlinked}
                 onOpenFeedback={openFeedback}
                 tab={historyTab}
-                onTabChange={setHistoryTab}
+                onTabChange={(t) => openRoute(t === "surveys" ? "survey-history/surveys" : "survey-history")}
               />
             </ResultsBoundary>
           )

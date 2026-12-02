@@ -2,6 +2,7 @@ import SectionIcon from "./SectionIcon";
 import MoreText from "./MoreText";
 import { getSession } from "../services/auth";
 import Breadcrumb from "./Breadcrumb";
+import { idAfter, navigate, replacePath, useCurrentPath } from "../services/navHistory";
 import { WordCounter, overWords } from "./WordLimit";
 import { CostComparison, RecommendationsPanel } from "./RecipeEconomics";
 import { ActionPlansSection } from "./ActionPlans";
@@ -165,7 +166,7 @@ function CategoryDialog({ category, onClose, onSaved }) {
       <label className="field">
         <span className="field-label">Category name <span className="req" aria-hidden="true">*</span></span>
         <input className="input" value={name} autoFocus placeholder="e.g. Beverages"
-          onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save()} />
+          onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); save(); } }} />
       </label>
       <label className="field">
         <span className="field-label">Category code</span>
@@ -344,7 +345,7 @@ function DeleteForeverDialog({ kind, name, details, onClose, onConfirm }) {
       <label className="field">
         <span className="field-label">Type <strong>{name}</strong> to confirm</span>
         <input className="input" value={typed} autoFocus autoComplete="off" spellCheck={false}
-          onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} />
+          onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); go(); } }} />
       </label>
       {error && <p className="form-error" role="alert">{error}</p>}
     </Modal>
@@ -431,6 +432,23 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
   useEffect(() => {
     if (openRequest?.productId) openProduct(openRequest.productId, openRequest.tab || "details");
   }, [openRequest, openProduct]);
+
+  // The open product lives in the address (#/catalog/product/12[/recipe]), so opening one is a history
+  // entry: browser Back / Forward and the app's Back button move between the list and products, and a
+  // refresh or a link reopens it. #/catalog alone is the list.
+  const path = useCurrentPath();
+  useEffect(() => {
+    const parts = path.split("/");
+    if (parts[0] !== "catalog") return;
+    const id = idAfter("catalog/product", path);
+    if (id != null) {
+      if (id !== productId) openProduct(id, parts[3] || "details");
+    } else if (parts.length === 1 && productId != null) {
+      setProductId(null);
+    }
+  }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
+  const showProduct = (id, tab = "details") => navigate(`catalog/product/${id}${tab !== "details" ? `/${tab}` : ""}`);
+  const showList = () => navigate("catalog");
 
   const toggleCategory = async (c) => {
     if (c.is_active) {
@@ -550,7 +568,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
             }
             await load();
             notify("ok", `"${p.name}" created.`);
-            openProduct(p.id, "details");
+            showProduct(p.id, "details");
           }}
         />
       )}
@@ -563,8 +581,8 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
     return (
       <section className="catalog" aria-labelledby="product-title">
         <Breadcrumb items={[
-          { label: "Categories", onClick: () => setProductId(null) },
-          { label: product.category_name || "Category", onClick: () => { setCategoryId(product.category_id); setProductId(null); } },
+          { label: "Categories", onClick: showList },
+          { label: product.category_name || "Category", onClick: () => { setCategoryId(product.category_id); showList(); } },
           { label: product.name },
         ]} />
         <header className="home-head product-head">
@@ -594,6 +612,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
           onOpenRound={onOpenRound} mode={mode}
           onDeleted={async (name) => {
             setProductId(null);
+            replacePath("catalog"); // the deleted product's address leaves the history
             await load();
             notify("ok", `"${name}" was permanently deleted.`);
           }} />
@@ -774,10 +793,10 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
                   {visible.map((p) => {
                     const st = productStatus(p);
                     return (
-                      <tr key={p.id} className={`is-clickable${p.is_active ? "" : " is-pending"}`} onClick={() => openProduct(p.id)}>
+                      <tr key={p.id} className={`is-clickable${p.is_active ? "" : " is-pending"}`} onClick={() => showProduct(p.id)}>
                         <td>
                           <div className="cell-product">
-                            <button type="button" className="row-link" onClick={(e) => { e.stopPropagation(); openProduct(p.id); }}>
+                            <button type="button" className="row-link" onClick={(e) => { e.stopPropagation(); showProduct(p.id); }}>
                               {p.name}
                             </button>
                             <span>{p.sku || "No product code"}</span>
@@ -929,7 +948,7 @@ function DetailsTab({ product, categories, onChanged, notify, onDeleted, readOnl
   };
 
   return (
-    <div className="catalog-fields details-form">
+    <div className="catalog-fields details-form" data-enter-scope>
       {!product.is_active && (
         <p className={`catalog-hint ${(product.survey_count ?? 0) > 0 ? "is-warn" : ""}`}>
           {(product.survey_count ?? 0) > 0
@@ -1116,7 +1135,7 @@ export function QuestionsTab({ product, onChanged = () => {}, onNotice, readOnly
 
   const count = questions.length;
   const editor = editing && (
-    <div className="catalog-form question-form">
+    <div className="catalog-form question-form" data-enter-scope>
       <label className="field">
         <span className="field-label">Question <span className="req" aria-hidden="true">*</span></span>
         <input className="input" value={editing.text} autoFocus placeholder="e.g. How would you rate the mango taste?"
@@ -1572,7 +1591,7 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
   const liveBatchCost = allCosted && isMass ? round2(live.reduce((n, r) => n + (r.kg || 0) * (r.cpk || 0), 0)) : null;
 
   return (
-    <div className="recipe">
+    <div className="recipe" data-enter-scope>
       {sources && (
         <Modal title="Start From An Existing Recipe" subtitle="Loads it into the editor; nothing is saved until you press Save recipe." onClose={() => setSources(null)}>
           {!sources.length ? <p className="muted">No other recipes yet.</p> : (
@@ -1886,7 +1905,7 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
             : "You have unsaved changes to the recipe."}</span>
           <span className="recipe-savebar-actions">
             <button type="button" className="btn btn-secondary btn-sm" onClick={discard} disabled={busy}>Discard</button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={save} disabled={busy || !batchCheck(recipe).ok || missing.length > 0}>
+            <button type="button" className="btn btn-primary btn-sm" data-enter-default onClick={save} disabled={busy || !batchCheck(recipe).ok || missing.length > 0}>
               {busy ? "Saving…" : "Save recipe"}
             </button>
           </span>

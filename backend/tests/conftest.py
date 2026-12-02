@@ -262,7 +262,14 @@ def start_project(client, db, project_id, headers, json=None):
         client.put(f"/org/projects/{project_id}/target", headers=headers,
                    json={"total_target": (state.get("used") or 0) + state["planned"]})
     staff_project(client, db, project_id)
-    return client.post(f"/org/projects/{project_id}/start", headers=headers, json=json if json is not None else {})
+    body = dict(json) if json is not None else {}
+    body.setdefault("due_date", survey_end(client, headers, project_id))  # the end date is required
+    return client.post(f"/org/projects/{project_id}/start", headers=headers, json=body)
+
+
+def survey_end(client, headers, project_id) -> str:
+    """The first end date Start survey accepts for this project (the day after its last plan ends)."""
+    return client.get(f"/org/projects/{project_id}/plans", headers=headers).json()["earliest_end_date"]
 
 
 def recipe_change(client, headers, product_id, body):

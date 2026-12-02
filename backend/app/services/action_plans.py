@@ -21,7 +21,7 @@ Starting the next round copies the previous round's plans (teams, cities, target
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from sqlalchemy import func
@@ -142,6 +142,65 @@ def apply_fields(plan: ActionPlan, data: dict) -> None:
         plan.cities = []
     plan.audience = clean.get("audience")
     plan.respondent_types, plan.notes = clean.get("respondent_types") or [], clean.get("notes")
+
+
+# ---------------------------------------------------------------- the survey's end date
+def last_plan_end(plans) -> Optional[tuple]:
+    """(end date, plan name) of the plan that ends last, or None when no plan has an end date."""
+    ends = [(p.end_date, p.name) for p in plans if getattr(p, "end_date", None)]
+    return max(ends, key=lambda e: e[0]) if ends else None
+
+
+def earliest_survey_end(plans) -> Optional[date]:
+    """The first day the survey may end: the day AFTER its last survey plan ends (None: no plan end)."""
+    last = last_plan_end(plans)
+    return last[0] + timedelta(days=1) if last else None
+
+
+def check_survey_end(due_date, plans, required: bool = False) -> Optional[date]:
+    """The survey's end date ("wanted by"), checked against its survey plans: it must be strictly after
+    the day the last plan ends, so every plan has its full time to collect. Returns the parsed date
+    (None when not given and not required); raises PlanError: 400 when it is required but missing or
+    not a date, 409 for an end date on or before the last plan's end."""
+    from app.services.rounds import RoundError, _parse_due
+
+    try:
+        due = _parse_due(due_date)
+    except RoundError as e:
+        raise PlanError(str(e), 400)
+    if due is None and required:
+        first = max(earliest_survey_end(plans) or date.today(), date.today())
+        raise PlanError(f"Choose the survey end date: {first.day} {first:%b %Y} or later.", 400)
+    last = last_plan_end(plans)
+    if due is not None and last is not None and due <= last[0]:
+        end, name = last
+        first = end + timedelta(days=1)
+        raise PlanError(f"Choose a survey end date after {end.day} {end:%b %Y}, when the last survey plan (“{name}”) ends: "
+                        f"{first.day} {first:%b %Y} or later.", 409)
+    return due
+
+
+class _PlannedEnd:
+    """A plan's end date before the plan exists (see planned_ends)."""
+
+    def __init__(self, end_date, name):
+        self.end_date, self.name = end_date, name
+
+
+def planned_ends(product, previous: Optional[SurveyRound], db: Session, copy: bool = True) -> list:
+    """The end dates the plans of a new round WILL have (start_plans below makes them), so a round
+    started without a project can check its end date before anything is written."""
+    today = date.today()
+    old = plans_of_round(db, previous.id) if (copy and previous is not None) else []
+    if old:
+        return [_PlannedEnd(today + (p.end_date - p.start_date) if (p.start_date and p.end_date) else None, p.name) for p in old]
+    rp = getattr(product, "recipe_plan", None) or {}
+    if rp.get("target"):
+        start, end = _date(rp.get("start_date")), _date(rp.get("end_date"))
+        if start and start < today and end:
+            end = today + (end - start)
+        return [_PlannedEnd(end, "Main plan")]
+    return []
 
 
 # ---------------------------------------------------------------- the product's total

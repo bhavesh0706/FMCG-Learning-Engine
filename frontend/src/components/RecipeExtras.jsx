@@ -1,7 +1,7 @@
 import { setApprovedIngredients } from "../services/catalogAdminApi";
 import SectionIcon from "./SectionIcon";
 import { confirmDialog } from "./ConfirmDialog";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { downloadAttachment, viewAttachment, errorText, listStandards, removeAttachment, removeStandard, uploadAttachment } from "../services/nextApi";
 import StandardRuleForm, { kindLabel, ruleCondition } from "./StandardRuleForm";
 
@@ -150,16 +150,35 @@ function ApprovedIngredients({ productId, approved, recipeIngredients, onChanged
 export function StandardsCard({ standards, productId, readOnly = true, onChanged, approved = null, recipeIngredients = [] }) {
   // Rules made for this product only (Super Admin adds, edits and removes them here)
   const [rules, setRules] = useState([]);
-  const [editing, setEditing] = useState(null);
-  const [adding, setAdding] = useState(false); // false, or the rule type to start with
+  // ONE rule editor at a time: { mode: "add", key } (a new rule; every Add gets a new key, so a new rule
+  // always starts from a fresh form) or { mode: "edit", id } (that saved rule's own values).
+  const [editor, setEditor] = useState(null);
+  const editing = editor?.mode === "edit" ? editor.id : null;
+  const adding = editor?.mode === "add";
+  const dirtyRef = useRef(false); // the open editor has unsaved changes
+  const onDirtyChange = useCallback((d) => { dirtyRef.current = d; }, []);
+  const addKey = useRef(0);
   const loadRules = useCallback(() => {
     if (readOnly || !productId) return;
     listStandards(productId).then((r) => setRules(r.standards || [])).catch(() => {});
   }, [productId, readOnly]);
   useEffect(() => { loadRules(); }, [loadRules]);
+  // Opening another editor closes the current one; its unsaved changes are dropped only when confirmed
+  // (they are never carried into the next rule, and the saved rule itself is never changed).
+  const openEditor = async (next) => {
+    if (editor && dirtyRef.current) {
+      const ok = await confirmDialog({ title: "Discard the unsaved rule?", message: "The changes you typed in the open rule aren't saved yet.",
+        confirmLabel: "Discard changes", cancelLabel: "Keep editing", danger: true });
+      if (!ok) return;
+    }
+    dirtyRef.current = false;
+    setEditor(next);
+  };
+  const startAdding = () => { addKey.current += 1; openEditor({ mode: "add", key: addKey.current }); };
+  const closeEditor = () => { dirtyRef.current = false; setEditor(null); };
   if (!standards) return null;
   const results = standards.results || [];
-  const changed = () => { setEditing(null); setAdding(false); loadRules(); onChanged?.(); };
+  const changed = () => { closeEditor(); loadRules(); onChanged?.(); };
   const remove = async (r) => {
     if (!(await confirmDialog({ title: `Remove the rule “${r.name}”?`, message: "The recipe is no longer checked against it.", confirmLabel: "Remove", danger: true }))) return;
     await removeStandard(r.id).catch(() => {});
@@ -219,22 +238,23 @@ export function StandardsCard({ standards, productId, readOnly = true, onChanged
           {rules.length === 0 && !adding && <p className="muted small">No rules yet.</p>}
           <ul className="std-results">
             {rules.map((r) => editing === r.id ? (
-              <li key={r.id} className="is-editing"><StandardRuleForm productId={productId} rule={r} approved={approved || []} onSaved={changed} onCancel={() => setEditing(null)} /></li>
+              <li key={r.id} className="is-editing"><StandardRuleForm key={`edit-${r.id}`} productId={productId} rule={r} approved={approved || []}
+                onSaved={changed} onCancel={closeEditor} onDirtyChange={onDirtyChange} /></li>
             ) : (
               <li key={r.id}>
                 <span><strong>{r.name}</strong><span className="muted"> · {kindLabel(r)} · {ruleCondition(r)}</span></span>
                 <span className="attach-actions">
-                  <button type="button" className="link-btn" onClick={() => setEditing(r.id)}>Edit</button>
+                  <button type="button" className="link-btn" onClick={() => openEditor({ mode: "edit", id: r.id })}>Edit</button>
                   <button type="button" className="link-btn danger-link" onClick={() => remove(r)}>Remove</button>
                 </span>
               </li>
             ))}
           </ul>
           {adding ? (
-            <StandardRuleForm key={String(adding)} productId={productId} approved={approved || []} initialKind={typeof adding === "string" ? adding : null}
-              onSaved={changed} onCancel={() => setAdding(false)} />
+            <StandardRuleForm key={`add-${editor.key}`} productId={productId} approved={approved || []}
+              onSaved={changed} onCancel={closeEditor} onDirtyChange={onDirtyChange} />
           ) : (
-            <button type="button" className="btn btn-primary btn-sm std-add" onClick={() => setAdding(true)}>+ Add a rule for this product</button>
+            <button type="button" className="btn btn-primary btn-sm std-add" onClick={startAdding}>+ Add a rule for this product</button>
           )}
         </div>
         </StdBlock>

@@ -20,7 +20,7 @@ DELETE /org/projects/{id}       the whole project: its plans, and its surveys th
 GET    /org/projects/{id}/plans the project's Survey plan: its action plans (planned before the
                                 survey starts, then the live survey's), and whether it can start
 POST   /org/projects/{id}/plans add a plan (ActionPlanBody; to the live survey once it runs)
-POST   /org/projects/{id}/start {due_date?, note?}: start the survey of the project's version with
+POST   /org/projects/{id}/start {due_date, note?}: start the survey of the project's version with
                                 its plans (target = their sum). Surveys start only from a project.
 
 Status (never stored, always from the rounds of the project's version):
@@ -31,7 +31,7 @@ Status (never stored, always from the rounds of the project's version):
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -660,7 +660,11 @@ def _plans_state(db: Session, project: Project) -> dict:
         missing = next((c for c in checklist if not c["done"] and not c.get("optional")), None)
         if missing is not None:
             problem = f"{missing['label']}: {missing['detail']}"
+    # The first day Start survey accepts as the survey's (required) end date: the day after the last plan
+    # ends, never before today. The apps use it as the date picker's minimum.
+    earliest_end = max(P.earliest_survey_end(drafts) or date.today(), date.today())
     return {"stage": "ended" if last else "draft", "round": round_info(last) if last else None,
+            "earliest_end_date": earliest_end.isoformat(),
             # Each project is independent: an older recipe's project keeps its own plans and survey
             # (a newer recipe has its own project), so it is managed the same way.
             # Before the next survey: its planned plans; otherwise the completed survey's plans (read-only history).
@@ -712,7 +716,8 @@ def add_project_plan(project_id: int, body: ActionPlanBody, request: Request, db
 
 
 class StartIn(BaseModel):
-    due_date: Optional[str] = Field(default=None, max_length=10)  # YYYY-MM-DD
+    # YYYY-MM-DD, required (check_survey_end answers 400 without it): after the last survey plan ends
+    due_date: Optional[str] = Field(default=None, max_length=10)
     note: Optional[str] = Field(default=None, max_length=1000)
 
 
@@ -726,13 +731,12 @@ def start_project_survey(project_id: int, body: StartIn, request: Request, db: S
         raise HTTPException(status_code=409, detail=state["start_problem"] or "This survey can't start now.")
     product = db.get(Product, project.product_id)
     drafts = P.draft_plans(db, project.id)
-    # The survey ends on or after the day its last survey plan ends.
-    ends = [(p.end_date, p.name) for p in drafts if p.end_date]
-    if body.due_date and ends:
-        last, last_name = max(ends)
-        if body.due_date < last.isoformat():
-            raise HTTPException(status_code=409, detail=(
-                f"Choose an end date on or after {last.day} {last:%b %Y}: the last survey plan (“{last_name}”) ends then."))
+    # The survey's end date is required, and strictly AFTER the day its last survey plan ends (checked on
+    # the server, whatever the client sends).
+    try:
+        P.check_survey_end(body.due_date, drafts, required=True)
+    except P.PlanError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
     try:
         rnd = R.start_round(db, product, me, project.product_version, state["target"], body.due_date, body.note)
     except R.StandardsNotMet as e:

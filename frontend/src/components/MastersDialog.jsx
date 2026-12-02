@@ -44,7 +44,7 @@ export default function MastersDialog({ onClose }) {
           </div>
           <div className="pc-actions">
             <input className="input" placeholder={`Add to ${label}`} value={names[kind] || ""} onChange={(e) => setNames({ ...names, [kind]: e.target.value })}
-              onKeyDown={(e) => e.key === "Enter" && add(kind)} />
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(kind); } }} />
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => add(kind)}>Add</button>
           </div>
         </fieldset>
@@ -143,7 +143,7 @@ function LovLists({ onError }) {
             <div key={v.id} className="pc-actions">
               <input className="input" value={draft[v.id] ?? v.label} aria-label={`Label of ${v.code}`}
                 onChange={(e) => setDraft({ ...draft, [v.id]: e.target.value })}
-                onBlur={() => rename(v)} onKeyDown={(e) => e.key === "Enter" && rename(v)} />
+                onBlur={() => rename(v)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); rename(v); } }} />
               {!list.is_system && (
                 <button type="button" className={`master-chip${v.is_active ? "" : " is-off"}`}
                   onClick={() => run(changeLovValue(v.id, { is_active: !v.is_active }), "Couldn't change it.")}>
@@ -155,7 +155,7 @@ function LovLists({ onError }) {
           {!list.is_system && (!parentList || parentId) && (
             <div className="pc-actions">
               <input className="input" placeholder={`Add to ${list.name}`} value={newLabel}
-                onChange={(e) => setNewLabel(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} />
+                onChange={(e) => setNewLabel(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
               <button type="button" className="btn btn-secondary btn-sm" onClick={add}>Add</button>
             </div>
           )}

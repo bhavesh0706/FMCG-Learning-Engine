@@ -13691,3 +13691,78 @@ code, .is-code, .om-context-chip.is-code, input, textarea, select, option { text
 .occ-map { display: grid; gap: 8px; }
 .occ-map-row { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 10px; align-items: center; }
 .master-chip.is-on { background: var(--brand-soft, #e4eff7); border-color: var(--brand); color: var(--brand); font-weight: 600; }
+
+/* ---------- Page Back button: the first thing in the breadcrumb row (components/BackButton.jsx) ----------
+   "‹ Back │ Home › Products": a compact outlined chip, a thin divider, then the trail. It sits in the row
+   the breadcrumb already has, so pages keep their layout. */
+.breadcrumb.has-back {
+  gap: 6px 8px;
+}
+
+.page-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 32px;
+  padding: 0 12px 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 29, 57, 0.06);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.page-back:hover {
+  background: var(--brand-soft);
+  border-color: var(--brand-tint);
+  color: var(--brand);
+}
+
+.page-back:active {
+  background: var(--brand-tint);
+}
+
+.page-back:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.page-back svg {
+  flex: none;
+}
+
+.breadcrumb-divider {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--line-strong);
+}
+
+/* Phones: the chip shows only its arrow (a full-size touch target), the trail keeps the room. */
+@media (max-width: 640px) {
+  .page-back {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .page-back-label {
+    display: none;
+  }
+}
+
+/* A required field left empty (e.g. Start survey's end date): red border until it is filled in. */
+.field.has-error .date-trigger,
+.field.has-error .input {
+  border-color: var(--neg);
+  box-shadow: 0 0 0 3px rgba(200, 65, 79, 0.14);
+}

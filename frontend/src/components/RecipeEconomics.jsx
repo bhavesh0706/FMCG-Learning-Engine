@@ -106,7 +106,7 @@ function TargetsEditor({ productId, targets, onSaved }) {
     </label>
   );
   return (
-    <div className="econ-targets-edit">
+    <div className="econ-targets-edit" data-enter-scope>
       {field("selling_price_per_kg", "Selling price (₹ per kg)")}
       {field("target_cost_per_kg", "Cost limit (₹ per kg)")}
       {field("min_margin_pct", "Minimum margin (%)")}

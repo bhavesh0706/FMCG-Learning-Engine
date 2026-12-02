@@ -122,7 +122,7 @@ export default function DateField({ value, onChange, min, id, placeholder = "Cho
               const cls = ["date-day", iso === value && "is-selected", iso === today && "is-today", past && "is-off"].filter(Boolean).join(" ");
               return (
                 <button key={iso} type="button" className={cls} disabled={past} aria-pressed={iso === value}
-                  aria-label={`${longDate(iso)}${past ? " (in the past)" : ""}`} onClick={() => choose(d)}>
+                  aria-label={`${longDate(iso)}${past ? " (not available)" : ""}`} onClick={() => choose(d)}>
                   {d.getDate()}
                 </button>
               );

@@ -608,8 +608,16 @@ def start_round_for(db: Session, request: Request, product_id: int, body: NewRou
             "code": "use_project", "project_id": owner.id,
             "message": f"Recipe v{version} of {product.name} has project {owner.project_code}: start its survey from the "
                        "project (Projects), where its readiness is checked."})
+    from app.services.action_plans import PlanError, check_survey_end, planned_ends
+
+    previous = R.latest_round(db, product.id)
+    # The end date comes strictly after the last day of the plans this round will get (checked before
+    # anything is written, so a refused date leaves no round behind).
     try:
-        previous = R.latest_round(db, product.id)
+        check_survey_end(body.due_date, planned_ends(product, previous, db, copy=body.copy_plans))
+    except PlanError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+    try:
         r = R.start_round(db, product, account(request), body.recipe_version, body.target, body.due_date, body.note)
         from app.services.action_plans import start_plans
 

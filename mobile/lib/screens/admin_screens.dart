@@ -997,14 +997,16 @@ class _AddMemberSheetState extends State<_AddMemberSheet> {
             onSelectionChanged: (v) => setState(() => _role = v.first),
           ),
           const SizedBox(height: 14),
-          TextField(controller: _name, inputFormatters: nameInputFormatters, decoration: InputDecoration(label: requiredLabel('Full name'), hintText: 'e.g. Riya Kapoor')),
+          TextField(controller: _name, inputFormatters: nameInputFormatters, textInputAction: TextInputAction.done, onSubmitted: (_) { if (!_saving) _save(); }, decoration: InputDecoration(label: requiredLabel('Full name'), hintText: 'e.g. Riya Kapoor')),
           const SizedBox(height: 10),
-          TextField(controller: _mobile, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile number')),
+          TextField(controller: _mobile, keyboardType: TextInputType.phone, textInputAction: TextInputAction.done, onSubmitted: (_) { if (!_saving) _save(); }, decoration: const InputDecoration(labelText: 'Mobile number')),
           const SizedBox(height: 10),
-          TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email (optional)')),
+          TextField(controller: _email, keyboardType: TextInputType.emailAddress, textInputAction: TextInputAction.done, onSubmitted: (_) { if (!_saving) _save(); }, decoration: const InputDecoration(labelText: 'Email (optional)')),
           const SizedBox(height: 10),
           TextField(
             controller: _password,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) { if (!_saving) _save(); },
             decoration: InputDecoration(
               label: requiredLabel('Password'),
               suffixIcon: IconButton(

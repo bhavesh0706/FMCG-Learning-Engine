@@ -135,7 +135,7 @@ function PasskeyDialog({ onClose, onSubmit }) {
         <span className="field-label">Passkey</span>
         <span className="login-password">
           <input className="input" type={show ? "text" : "password"} value={passkey} autoComplete="off" spellCheck={false} autoFocus
-            onChange={(e) => setPasskey(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} placeholder="e.g. K7QM-9XPD-2RTF-H4WB" />
+            onChange={(e) => setPasskey(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } }} placeholder="e.g. K7QM-9XPD-2RTF-H4WB" />
           <button type="button" className="login-eye" onClick={() => setShow((v) => !v)} aria-label={show ? "Hide passkey" : "Show passkey"}>
             {show ? "Hide" : "Show"}
           </button>

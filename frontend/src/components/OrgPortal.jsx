@@ -7,6 +7,7 @@ import { ProductDialog, batchLabel } from "./CatalogPage";
 import { SaveTemplateDialog, UseTemplateDialog } from "./QuestionTemplates";
 import { listCategories, listProducts } from "../services/catalogAdminApi";
 import DateField from "./DateField";
+import { dayLabel as isoDayLabel, earliestSurveyEnd, isAllowedSurveyEnd, lastPlanEnd } from "../services/surveyDates";
 import { OrgPasskeyButton } from "./PasskeyPanels";
 import SuperAdminsCard from "./SuperAdminsCard";
 import { getRecipe } from "../services/catalogAdminApi";
@@ -55,6 +56,7 @@ import { ConfirmHost, confirmDialog } from "./ConfirmDialog";
 import Modal from "./Modal";
 import KpiIcon from "./KpiIcon";
 import NavIcon from "./NavIcon";
+import { replacePath, setHomePath } from "../services/navHistory";
 import Select from "./Select";
 
 /*
@@ -356,6 +358,7 @@ export default function OrgPortal({ user, ReportView }) {
 }
 
 function PortalShell({ user, ReportView }) {
+  setHomePath("overview"); // where the page Back button ends up when nothing came before
   const parts = useHashRoute();
   const [unread, setUnread] = useState(0);
   const page = parts[0] || "overview";
@@ -373,7 +376,7 @@ function PortalShell({ user, ReportView }) {
 
   useEffect(() => {
     if (!window.location.hash || !["overview", "products", "catalog", "projects", "recipes", "surveys", "analytics", "updates", "account"].includes(parts[0])) {
-      window.history.replaceState(null, "", "#/overview");
+      replacePath("overview"); // a redirect: replaces the entry, keeping the app's history intact
     }
     document.title = `${user?.name || "Super Admin"} · Consumer insights`;
   }, [parts, user]);
@@ -431,7 +434,6 @@ function PortalShell({ user, ReportView }) {
           <button type="button" className="brand" onClick={() => go("overview")} aria-label={`${user?.name}, go to the overview`}>
             <span className="org-mark" aria-hidden="true">{initialOf(user?.name)}</span>
             <span className="brand-name">{user?.name}</span>
-            <span className="org-brand-sub">Consumer insights</span>
           </button>
           <div className="topbar-right">
             <nav className="topnav" aria-label="Main">
@@ -1241,7 +1243,8 @@ function SurveySnapshot({ product, survey, tab }) {
 function ProductLanding({ productId }) {
   useEffect(() => {
     let alive = true;
-    const open = (tab) => alive && window.location.replace(`#/products/${productId}/${tab}`);
+    // A redirect to the product's first tab: replaces the entry, keeping its place in the app's history.
+    const open = (tab) => alive && replacePath(`products/${productId}/${tab}`);
     getSetup()
       .then((d) => {
         const mine = (d?.items || []).find((i) => i.product.id === productId && !i.project);
@@ -1560,7 +1563,7 @@ function AddProjectPage({ prefill = null }) {
     }
   };
   return (
-    <section className="add-project" aria-labelledby="add-project-title">
+    <section className="add-project" aria-labelledby="add-project-title" data-enter-scope>
       <Breadcrumb items={[{ label: "Projects", onClick: () => go("projects") }, { label: "Add project" }]} />
       <header className="home-head">
         <div className="page-heading">
@@ -1688,9 +1691,9 @@ function AddProjectPage({ prefill = null }) {
         {step === 1
           ? <button type="button" className="btn btn-secondary" onClick={() => go("projects")}>Cancel</button>
           : <button type="button" className="btn btn-secondary" onClick={() => toStep(step - 1)}>← Back</button>}
-        {step === 1 && <button type="button" className="btn btn-primary" disabled={!detailsOk} onClick={() => toStep(2)}>Next: Survey plans →</button>}
-        {step === 2 && <button type="button" className="btn btn-primary" disabled={!plans.length} onClick={() => toStep(3)}>Next: Survey questions →</button>}
-        {step === 3 && <button type="button" className="btn btn-primary" onClick={submit} disabled={!ready || busy}>{busy ? "Creating…" : "Create project"}</button>}
+        {step === 1 && <button type="button" className="btn btn-primary" data-enter-default disabled={!detailsOk} onClick={() => toStep(2)}>Next: Survey plans →</button>}
+        {step === 2 && <button type="button" className="btn btn-primary" data-enter-default disabled={!plans.length} onClick={() => toStep(3)}>Next: Survey questions →</button>}
+        {step === 3 && <button type="button" className="btn btn-primary" data-enter-default onClick={submit} disabled={!ready || busy}>{busy ? "Creating…" : "Create project"}</button>}
       </div>
     </section>
   );
@@ -1866,7 +1869,7 @@ function EditProjectPage({ projectId }) {
     </div>
   );
   return (
-    <section className="add-project" aria-labelledby="edit-project-title">
+    <section className="add-project" aria-labelledby="edit-project-title" data-enter-scope>
       <Breadcrumb items={[{ label: "Projects", onClick: () => go("projects") },
         { label: project.project_code, onClick: () => go(`projects/${project.id}`) }, { label: "Edit" }]} />
       <header className="home-head">
@@ -2592,22 +2595,28 @@ function StandardsBlocked({ failures, version, onRecipe }) {
   );
 }
 
-function StartSurveyDialog({ project, plan, onClose, onStarted }) {
+export function StartSurveyDialog({ project, plan, onClose, onStarted }) {
   const number = plan.next_number || (plan.round?.number || 0) + 1; // numbered across the product's recipes
   const [form, setForm] = useState({ due_date: "", note: "" });
   const [error, setError] = useState("");
   const [blocked, setBlocked] = useState({ failures: [], version: null });
   const [busy, setBusy] = useState(false);
-  const today = new Date().toISOString().slice(0, 10);
-  // The survey can only end on or after the day its last survey plan ends.
-  const lastPlan = plan.plans.filter((p) => p.end_date).sort((a, b) => b.end_date.localeCompare(a.end_date))[0] || null;
-  const earliest = lastPlan && lastPlan.end_date > today ? lastPlan.end_date : today;
+  // The survey can only end AFTER the day its last survey plan ends (8 Dec plan end -> 9 Dec at the
+  // earliest): the server's earliest_end_date, else the day after the last plan's end; never in the past.
+  const lastPlan = lastPlanEnd(plan.plans);
+  const earliest = earliestSurveyEnd(plan.plans, plan.earliest_end_date);
   const submit = async () => {
+    if (busy) return;
+    // The end date is required: from the day after the last survey plan ends (the server checks it too).
+    if (!form.due_date || !isAllowedSurveyEnd(form.due_date, earliest)) {
+      setError(`Choose the survey end date: ${isoDayLabel(earliest)} or later.`);
+      return;
+    }
     setBusy(true);
     setError("");
     setBlocked({ failures: [], version: null });
     try {
-      const res = await startProjectSurvey(project.id, { due_date: form.due_date || null, note: form.note.trim() || null });
+      const res = await startProjectSurvey(project.id, { due_date: form.due_date, note: form.note.trim() || null });
       onStarted(res.started);
     } catch (err) {
       const failures = standardsFailures(err);
@@ -2633,14 +2642,18 @@ function StartSurveyDialog({ project, plan, onClose, onStarted }) {
           <li key={p.id}><strong>{p.name}</strong> · {p.target} consumers{p.cities.length ? ` · ${p.cities.join(", ")}` : ""}</li>
         ))}
       </ul>
-      <label className="field">
-        <span className="field-label">Survey end date (optional)</span>
-        <DateField ariaLabel="Survey end date" value={form.due_date && form.due_date >= earliest ? form.due_date : ""} min={earliest}
-          onChange={(d) => setForm({ ...form, due_date: d })} placeholder="No date" />
-        {lastPlan && (
-          <span className="field-hint">On or after {fmtDate(lastPlan.end_date)}, when the last survey plan ({lastPlan.name}) ends.</span>
-        )}
-      </label>
+      <div className={`field${error && !form.due_date ? " has-error" : ""}`}>
+        <span className="field-label" id="start-end-label">
+          Survey end date <span className="req" aria-hidden="true">*</span>
+        </span>
+        <DateField ariaLabel="Survey end date (required)" value={form.due_date && form.due_date >= earliest ? form.due_date : ""} min={earliest}
+          clearable={false} onChange={(d) => { setForm({ ...form, due_date: d }); setError(""); }} placeholder="Choose the end date" />
+        <span className="field-hint">
+          {lastPlan
+            ? `From ${isoDayLabel(earliest)}: after ${isoDayLabel(lastPlan.end_date)}, when the last survey plan (${lastPlan.name}) ends.`
+            : `From ${isoDayLabel(earliest)}.`}
+        </span>
+      </div>
       <label className="field">
         <span className="field-label">Note for the research team (optional)</span>
         <textarea className="input" rows={3} maxLength={1000} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })}

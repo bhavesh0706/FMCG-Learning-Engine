@@ -84,7 +84,7 @@ export function OrgPasskeyCard() {
       <Note note={note} />
       {open && (
         <>
-          <div className="passkey-row">
+          <div className="passkey-row" data-enter-scope>
             <input className="input passkey-input" value={draft} autoComplete="off" spellCheck={false} autoFocus aria-label="Recording passkey"
               placeholder="Generate one, or type at least 8 characters" onChange={(e) => setDraft(e.target.value)} />
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDraft(generatePasskey())}>Generate</button>
@@ -237,7 +237,7 @@ export function AdminPasskeyPanel() {
       </div>
       <Note note={note} />
       {d.has_passkey && (
-        <div className="passkey-steps">
+        <div className="passkey-steps" data-enter-scope>
           <div className="passkey-step">
             <span className="passkey-step-num" aria-hidden="true">1</span>
             <label className="field passkey-step-body">

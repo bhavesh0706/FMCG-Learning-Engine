@@ -1,7 +1,7 @@
 """The connected setup workflow: readiness from saved data, enforced on the server, and the
 Dashboard's pending setup (GET /org/setup) with the next step to resume from."""
 
-from conftest import _unique, attach_process_file, auth, make_user
+from conftest import _unique, attach_process_file, auth, make_user, survey_end
 
 
 def _keys(item, done=False):
@@ -64,7 +64,7 @@ def test_pending_setup_follows_every_step_until_the_survey_starts(client, db, ad
     assert steps["allocation"]["optional"] and not steps["allocation"]["done"] and "Delhi team" in steps["allocation"]["detail"]
     assert steps["plans_cover"]["optional"]
     # 6. started: no longer pending; the Admin can still allocate the team now
-    assert client.post(f"/org/projects/{proj['id']}/start", headers=auth(org), json={}).status_code == 200
+    assert client.post(f"/org/projects/{proj['id']}/start", headers=auth(org), json={"due_date": survey_end(client, auth(org), proj['id'])}).status_code == 200
     assert client.put(f"/admin/action-plans/{plan['id']}/members", headers=auth(admin),
                       json={"members": [{"user_id": alice.id, "target": 6}]}).status_code == 200
     assert _item(client, org, pid, proj["id"]) is None and _item(client, org, pid) is None

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { navigate, useRouteId } from "../services/navHistory";
+import Breadcrumb from "./Breadcrumb";
 import MoreText from "./MoreText";
 import { AllocateDialog, PlanCard } from "./ActionPlans";
 import KpiIcon from "./KpiIcon";
@@ -31,27 +33,18 @@ function useLoad(loader, key) {
   return [state, load];
 }
 
-// The open project lives in the address (#/projects/12), so a refresh or a new sign-in reopens it.
-const idFromHash = () => {
-  const m = /^#\/projects\/(\d+)/.exec(window.location.hash || "");
-  return m ? Number(m[1]) : null;
-};
-
+// The open project lives in the address (#/projects/12): opening one adds a history entry, so browser
+// Back / Forward and the app's Back button move between the list and projects; a refresh reopens it.
 export default function AdminProjects({ openId = null, onOpened }) {
-  const [selected, setSelectedState] = useState(openId ?? idFromHash());
-  const setSelected = (id) => {
-    setSelectedState(id);
-    const want = id != null ? `#/projects/${id}` : "#/projects";
-    if (window.location.hash !== want) window.history.replaceState(null, "", want);
-  };
+  const selected = useRouteId("projects");
   useEffect(() => {
     if (openId != null) {
-      setSelected(openId);
+      navigate(`projects/${openId}`);
       onOpened?.();
     }
   }, [openId]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (selected != null) return <AdminProjectPage projectId={selected} onBack={() => setSelected(null)} />;
-  return <AdminProjectList onOpen={setSelected} />;
+  if (selected != null) return <AdminProjectPage projectId={selected} onBack={() => navigate("projects")} />;
+  return <AdminProjectList onOpen={(id) => navigate(`projects/${id}`)} />;
 }
 
 function AdminProjectList({ onOpen }) {
@@ -77,6 +70,7 @@ function AdminProjectList({ onOpen }) {
     ["Completed", k.completed, "surveys finished"], ["Draft", k.draft, "survey not started yet"]];
   return (
     <section aria-labelledby="admin-projects-title">
+      <Breadcrumb items={[{ label: "Projects" }]} />
       <header className="home-head">
         <div className="page-heading">
           <h1 id="admin-projects-title">Projects</h1>
@@ -151,12 +145,19 @@ function AdminProjectPage({ projectId, onBack }) {
   const [state, reload] = useLoad(() => Promise.all([adminProject(projectId), adminProjectPlans(projectId)]), projectId);
   const [dialog, setDialog] = useState(null);
   const [notice, setNotice] = useState("");
-  if (state.loading) return <section className="panel"><p className="muted">Loading the project…</p></section>;
+  if (state.loading) {
+    return (
+      <section>
+        <Breadcrumb items={[{ label: "Projects", onClick: onBack }, { label: "Project" }]} />
+        <p className="muted panel">Loading the project…</p>
+      </section>
+    );
+  }
   if (state.error) {
     return (
-      <section className="panel">
-        <button type="button" className="back-link" onClick={onBack}>‹ Projects</button>
-        <p className="form-error" role="alert">{state.error}</p>
+      <section>
+        <Breadcrumb items={[{ label: "Projects", onClick: onBack }, { label: "Project" }]} />
+        <p className="form-error panel" role="alert">{state.error}</p>
       </section>
     );
   }
@@ -165,7 +166,7 @@ function AdminProjectPage({ projectId, onBack }) {
   const unstaffed = plan.plans.filter((p) => !p.members.length).length;
   return (
     <section className="project-page admin-project" aria-labelledby="admin-project-title">
-      <button type="button" className="back-link" onClick={onBack}>‹ Projects</button>
+      <Breadcrumb items={[{ label: "Projects", onClick: onBack }, { label: project.project_code }]} />
       <header className="home-head org-product-head">
         <div className="page-heading">
           <p className="eyebrow">{project.project_code} · {project.category.name} · {project.version_label}</p>

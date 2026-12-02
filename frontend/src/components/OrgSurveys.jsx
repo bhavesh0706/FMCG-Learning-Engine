@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Select from "./Select";
 import KpiIcon from "./KpiIcon";
+import Breadcrumb from "./Breadcrumb";
+import { navigate, useRouteId } from "../services/navHistory";
 import { getFeedbackById } from "../services/feedbackApi";
 import { errorText, getOrgSurvey, listOrgSurveys, REPORT_LABELS, REPORT_TONES, reviewOrgSurvey } from "../services/nextApi";
 
@@ -30,7 +32,7 @@ function SurveyPage({ id, onBack, onChanged }) {
   const { Detail: FeedbackDetail, record } = page;
   return (
     <section className="feedback-detail">
-      <button type="button" className="back-link" onClick={onBack}>‹ Surveys</button>
+      <Breadcrumb items={[{ label: "Surveys", onClick: onBack }, { label: `Survey #${id}` }]} />
       <div className="panel org-survey-review">
         <Detail id={id} onChanged={onChanged} onFeedback={setFeedbackId} compact />
       </div>
@@ -83,7 +85,7 @@ function Detail({ id, onChanged, onFeedback, compact = false }) {
         <ul className="pc-history">{d.history.map((h, i) => <li key={i}>{when(h.at)} · {h.by}: {h.label}{h.note ? ` · “${h.note}”` : ""}</li>)}</ul>
       )}
       {d.report_status === "forwarded" && (
-        <div className="pc-actions">
+        <div className="pc-actions" data-enter-scope>
           <input className="input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
           <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={review}>Mark reviewed</button>
         </div>
@@ -109,7 +111,7 @@ export default function OrgSurveys() {
   // Product filter: a category (or all), then a product of it (or all)
   const [cat, setCat] = useState("");
   const [prod, setProd] = useState("");
-  const [page, setPage] = useState(null); // survey opened as a full page
+  const page = useRouteId("surveys"); // the survey opened as a full page lives in the address (#/surveys/12)
   const [shown, setShown] = useState(PAGE); // the list grows by PAGE with "Show more"
   const [state, setState] = useState({ loading: true, error: "", surveys: [], counts: {} });
   const load = useCallback(async () => {
@@ -143,7 +145,7 @@ export default function OrgSurveys() {
       people: new Set(state.surveys.map((s) => s.executive_name).filter(Boolean)).size,
     };
   }, [state.surveys]);
-  if (page) return <SurveyPage id={page} onBack={() => setPage(null)} onChanged={load} />;
+  if (page) return <SurveyPage id={page} onBack={() => navigate("surveys")} onChanged={load} />;
   const rows = state.surveys.filter((s) => (!cat || (s.category_name || "Other") === cat) && (!prod || String(s.product_id) === prod));
   return (
     <section className="pc" aria-labelledby="org-surveys-title">
@@ -216,7 +218,7 @@ export default function OrgSurveys() {
         <div className="sv-grid">
           {rows.slice(0, shown).map((s) => {
             const mood = SENTIMENT[String(s.sentiment || "").toLowerCase()];
-            const open = () => { setPage(s.response_id); window.scrollTo(0, 0); };
+            const open = () => { navigate(`surveys/${s.response_id}`); window.scrollTo(0, 0); };
             return (
               <article key={s.response_id} className={`sv-card rating-${ratingTone(s.rating)}`}>
                 <div className="sv-rating" aria-label={s.rating != null ? `Rating ${Number(s.rating).toFixed(1)} out of 5` : "Not rated yet"}>

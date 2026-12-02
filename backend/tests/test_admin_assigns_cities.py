@@ -1,7 +1,7 @@
 """Survey locations are the Admin's: the Super Admin's plan has no cities; the Admin assigns each survey
 person a city in the team, and the survey person may survey only there."""
 
-from conftest import _unique, attach_process_file, auth, day, make_user
+from conftest import _unique, attach_process_file, auth, day, make_user, survey_end
 
 
 def _project(client, org):
@@ -35,7 +35,7 @@ def test_the_admin_assigns_cities_and_the_super_admins_edits_keep_them(client, d
     view = next(p for p in client.get(f"/org/projects/{prj}/plans", headers=auth(org)).json()["plans"] if p["id"] == plan["id"])
     assert {m["name"]: m["cities"] for m in view["members"]} == {a.name: ["Greater Noida"], b.name: ["Chhindwara"]}
     # started: each survey person may survey only in the Admin's city for them
-    assert client.post(f"/org/projects/{prj}/start", headers=auth(org), json={}).status_code == 200
+    assert client.post(f"/org/projects/{prj}/start", headers=auth(org), json={"due_date": survey_end(client, auth(org), prj)}).status_code == 200
     resp = client.post("/surveys/respondents", headers=auth(a), json={"name": "Priya", "consent_given": True, "city": "Chhindwara"})
     if resp.status_code in (200, 201):
         made = client.post("/surveys/responses", headers=auth(a), json={"product_id": pid, "respondent_id": resp.json()["id"]})

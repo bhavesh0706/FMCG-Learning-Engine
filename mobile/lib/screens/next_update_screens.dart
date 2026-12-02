@@ -795,12 +795,14 @@ Future<bool> showRuleDialog(BuildContext context, {int? productId, Json? rule}) 
   }
   if (!context.mounted) return false;
   String? error;
+  var saving = false; // one save at a time: a second tap or Enter while saving does nothing
   final saved = await showDialog<bool>(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) {
         final isCost = kind == 'ingredient_cost_per_kg' || kind == 'max_cost_per_kg';
         Future<void> save() async {
+          if (saving) return;
           if (name.text.trim().length < 3) {
             set(() => error = 'Give the rule a name (3 letters or more).');
             return;
@@ -819,6 +821,7 @@ Future<bool> showRuleDialog(BuildContext context, {int? productId, Json? rule}) 
             'category_id': productId == null && scope.isNotEmpty && scope != 'all' ? int.tryParse(scope) : null,
             'applies_to_all': productId == null && scope == 'all',
           };
+          set(() => saving = true);
           try {
             if (rule == null) {
               await NextApi.addStandard(body);
@@ -827,7 +830,10 @@ Future<bool> showRuleDialog(BuildContext context, {int? productId, Json? rule}) 
             }
             if (ctx.mounted) Navigator.of(ctx).pop(true);
           } catch (e) {
-            set(() => error = '$e');
+            set(() {
+              error = '$e';
+              saving = false;
+            });
           }
         }
 
@@ -835,21 +841,33 @@ Future<bool> showRuleDialog(BuildContext context, {int? productId, Json? rule}) 
           title: Text(rule == null ? (productId == null ? 'New standard rule' : 'New rule for this product') : 'Edit rule'),
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              TextField(controller: name, decoration: const InputDecoration(labelText: 'Rule name')),
+              TextField(controller: name, textInputAction: TextInputAction.done, onSubmitted: (_) => save(), decoration: const InputDecoration(labelText: 'Rule name')),
               SearchDropdownField<String>(
                 initialValue: kind,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Rule type'),
                 items: [for (final e in _ruleKinds.entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
-                onChanged: (v) => set(() => kind = v ?? kind),
+                // Another rule type: values that mean something else in it are cleared (web:
+                // StandardRuleForm.jsx switchRuleKind). Min / max (a % in one type, ₹ in another) start
+                // again; the ingredient stays only when the new type also needs one.
+                onChanged: (v) => set(() {
+                  if (v == null || v == kind) return;
+                  if (!(_needsIngredient.contains(kind) && _needsIngredient.contains(v))) ingredient.clear();
+                  min.clear();
+                  max.clear();
+                  error = null;
+                  kind = v;
+                }),
               ),
               if (_needsIngredient.contains(kind))
-                TextField(controller: ingredient, decoration: const InputDecoration(labelText: 'Ingredient, e.g. cardamom powder')),
+                TextField(controller: ingredient, textInputAction: TextInputAction.done, onSubmitted: (_) => save(),
+                    decoration: const InputDecoration(labelText: 'Ingredient, e.g. cardamom powder')),
               if (kind == 'ingredient_share')
-                TextField(controller: min, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Min %')),
+                TextField(controller: min, keyboardType: const TextInputType.numberWithOptions(decimal: true), textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => save(), decoration: const InputDecoration(labelText: 'Min %')),
               if (kind == 'ingredient_share' || isCost)
-                TextField(controller: max, keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: InputDecoration(labelText: isCost ? 'Max ₹ per kg' : 'Max %')),
+                TextField(controller: max, keyboardType: const TextInputType.numberWithOptions(decimal: true), textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => save(), decoration: InputDecoration(labelText: isCost ? 'Max ₹ per kg' : 'Max %')),
               if (productId == null)
                 SearchDropdownField<String>(
                   initialValue: scope.isEmpty ? null : scope,
@@ -868,7 +886,7 @@ Future<bool> showRuleDialog(BuildContext context, {int? productId, Json? rule}) 
           ),
           actions: [
             TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-            FilledButton(onPressed: save, child: Text(rule == null ? 'Add' : 'Save')),
+            FilledButton(onPressed: saving ? null : save, child: Text(saving ? 'Saving…' : rule == null ? 'Add' : 'Save')),
           ],
         );
       },
@@ -973,7 +991,8 @@ class _MastersPageState extends State<MastersPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Add to $label'),
-        content: TextField(controller: c, autofocus: true, decoration: const InputDecoration(labelText: 'Name')),
+        content: TextField(controller: c, autofocus: true, textInputAction: TextInputAction.done,
+            onSubmitted: (_) => Navigator.of(ctx).pop(true), decoration: const InputDecoration(labelText: 'Name')),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Add')),
@@ -1368,7 +1387,8 @@ class _SuperAdminsPageState extends State<SuperAdminsPage> {
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(message, style: TextStyle(color: AppColors.muted)),
           const SizedBox(height: 10),
-          TextField(controller: pw, obscureText: true, autofocus: true, decoration: const InputDecoration(labelText: 'Your password')),
+          TextField(controller: pw, obscureText: true, autofocus: true, textInputAction: TextInputAction.done,
+              onSubmitted: (_) => Navigator.of(ctx).pop(true), decoration: const InputDecoration(labelText: 'Your password')),
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
