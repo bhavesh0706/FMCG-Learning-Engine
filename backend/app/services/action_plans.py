@@ -126,6 +126,13 @@ def apply_fields(plan: ActionPlan, data: dict) -> None:
     if not clean.get("target"):
         raise PlanError("Set how many consumer responses this plan needs.")
     start, end = _date(clean.get("start_date")), _date(clean.get("end_date"))
+    # Both dates are required: the last plan's end date becomes the project's survey end date.
+    if not start and not end:
+        raise PlanError("Choose the plan's start date and end date.")
+    if not start:
+        raise PlanError("Choose the plan's start date.")
+    if not end:
+        raise PlanError("Choose the plan's end date.")
     # A date chosen now can't be in the past (a plan made earlier keeps its own dates).
     today = date.today()
     if start and start != plan.start_date and start < today:

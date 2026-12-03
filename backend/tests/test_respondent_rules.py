@@ -1,5 +1,5 @@
 """Respondent form rules: the plan fixes the audience, occupations follow the respondent type."""
-from conftest import _unique, attach_process_file, auth, make_user, survey_end
+from conftest import PLAN_DATES, _unique, attach_process_file, auth, make_user, survey_end
 
 from app.database.models import ActionPlan, SurveyResponse
 from app.services.masters import seed_defaults
@@ -27,7 +27,7 @@ def test_the_survey_plans_audience_is_used(client, db, admin):
         client.post(f"/products/{pid}/questions", headers=auth(org), json={"text": t, "question_type": "rating"})
     prj = client.post("/org/projects", headers=auth(org), json={"project_name": "Study", "category_id": cid, "product_id": pid,
                                                                  "total_target": 5}).json()["id"]
-    plan = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={"target": 5, "audience": "internal"}).json()["plans"][0]
+    plan = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={**PLAN_DATES, "target": 5, "audience": "internal"}).json()["plans"][0]
     person = make_user(db, name=_unique("Riya "))
     assert client.put(f"/admin/action-plans/{plan['id']}/members", headers=auth(admin),
                       json={"members": [{"user_id": person.id, "target": 5}]}).status_code == 200

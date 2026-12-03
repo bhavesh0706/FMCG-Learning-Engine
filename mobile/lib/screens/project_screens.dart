@@ -17,7 +17,7 @@ import 'org_screens.dart' show EmptyNote, Panel, Pill, showMessage;
    Projects (the same backend as the web portal: api/projects.py)
    ============================================================
      Super Admin  /org/projects: list, Add project (with the response target), project page:
-                  survey plans (add / edit / delete), Edit response target, Start survey,
+                  survey plans (add / edit / delete), Edit response target, Kick off,
                   Delete project (only before consumer feedback; plans first).
      Admin        /admin/projects: read-only, and the team of each survey plan with each
                   person's share of its responses (Allocate team).
@@ -509,29 +509,30 @@ class _ProjectDetailPageState extends State<ProjectDetailPage> {
   }
 
   Future<void> _start() async {
+    // Kick off: a Yes / No confirmation. Nothing to choose: the survey ends on the end date of the
+    // last survey plan (the server sets the same date; web: KickOffDialog).
     final total = _plan?['total_target'];
-    // The survey end date is required: from the day after the last survey plan ends (the server's
-    // earliest_end_date), never in the past. Earlier days can't be chosen (web: StartSurveyDialog).
-    final today = DateUtils.dateOnly(DateTime.now());
-    final fromServer = DateTime.tryParse(str(_plan?['earliest_end_date']));
-    final first = fromServer != null && fromServer.isAfter(today) ? fromServer : today;
-    final end = await showDatePicker(
-      context: context,
-      helpText: 'SURVEY END DATE (REQUIRED)',
-      confirmText: 'Next',
-      initialDate: first,
-      firstDate: first,
-      lastDate: DateTime(first.year + 5),
-    );
-    if (end == null || !mounted) return; // no end date: the survey can't start
-    final due = _iso(end);
+    final plans = asJsonList(_plan?['plans']);
+    var end = str(_plan?['survey_end_date']);
+    var endPlan = str(_plan?['survey_end_plan']);
+    if (end.isEmpty) {
+      for (final pl in plans) {
+        final e = str(pl['end_date']);
+        if (e.isNotEmpty && e.compareTo(end) > 0) {
+          end = e;
+          endPlan = str(pl['name']);
+        }
+      }
+    }
     final ok = await confirmAction(context,
-        title: 'Start survey?',
-        message: '${intOf(_plan?['target'])}${total == null ? '' : ' of ${intOf(total)}'} consumers across ${_plural(asJsonList(_plan?['plans']).length, 'plan')}, '
-            'ending ${_day(due)}. The Admin allocates the team afterwards; only allocated survey persons collect.',
-        confirmLabel: 'Start survey',
-        cancelLabel: 'Not now');
-    if (ok) await _run(() => _api('POST', '/org/projects/${widget.projectId}/start', body: {'due_date': due}), 'Survey started.');
+        title: 'Kick off ${str(_project?['project_code'], 'this project')}?',
+        message: 'Do you really want to kick off this project? '
+            '${intOf(_plan?['target'])}${total == null ? '' : ' of ${intOf(total)}'} consumers across ${_plural(plans.length, 'plan')}'
+            '${end.isEmpty ? '' : ', ending ${_day(end)}${endPlan.isEmpty ? '' : ' (end date of $endPlan, the last survey plan)'}'}. '
+            'The Admin allocates the team afterwards; only allocated survey persons collect.',
+        confirmLabel: 'Yes, kick off',
+        cancelLabel: 'No');
+    if (ok) await _run(() => _api('POST', '/org/projects/${widget.projectId}/start', body: {}), 'Project kicked off.');
   }
 
   Future<void> _allocate(Json p) async {
@@ -664,7 +665,7 @@ class _ProjectDetailPageState extends State<ProjectDetailPage> {
             const SizedBox(height: 10),
             FilledButton(
               onPressed: plan['can_start'] == true ? _start : null,
-              child: const Text('Start survey'),
+              child: const Text('Kick off'),
             ),
           ]),
         ),
@@ -943,6 +944,7 @@ class _PlanEditorSheetState extends State<_PlanEditorSheet> {
   late String? _end = widget.plan?['end_date'] as String?;
   late String _audience = str(widget.plan?['audience']);
   bool _busy = false;
+  bool _tried = false; // Save was pressed: missing dates are shown in red
   String? _error;
 
   @override
@@ -972,6 +974,7 @@ class _PlanEditorSheetState extends State<_PlanEditorSheet> {
       } else {
         _end = _iso(picked);
       }
+      _error = null;
     });
   }
 
@@ -981,7 +984,20 @@ class _PlanEditorSheetState extends State<_PlanEditorSheet> {
       problem = 'This plan can have at most ${widget.limit} consumers: the project\'s response target is ${widget.total ?? widget.limit}. '
           'To plan more, raise the target first (Edit response target).';
     }
-    if (problem != null) return setState(() => _error = problem);
+    // Both dates are required: the last plan's end date becomes the project's survey end date.
+    problem ??= (_start == null && _end == null)
+        ? "Choose the plan's start date and end date."
+        : _start == null
+            ? "Choose the plan's start date."
+            : _end == null
+                ? "Choose the plan's end date."
+                : null;
+    if (problem != null) {
+      return setState(() {
+        _error = problem;
+        _tried = true;
+      });
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -1016,7 +1032,11 @@ class _PlanEditorSheetState extends State<_PlanEditorSheet> {
           child: InkWell(
             onTap: () => _pick(start),
             child: InputDecorator(
-              decoration: InputDecoration(labelText: label, prefixIcon: const Icon(Icons.calendar_month_outlined, size: 18)),
+              decoration: InputDecoration(
+                label: requiredLabel(label),
+                prefixIcon: const Icon(Icons.calendar_month_outlined, size: 18),
+                errorText: _tried && value == null ? 'Required' : null,
+              ),
               child: Text(value == null ? 'Choose' : _day(value), style: TextStyle(color: value == null ? AppColors.muted : AppColors.ink)),
             ),
           ),
@@ -1836,10 +1856,10 @@ class ReadinessPanel extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Expanded(child: Text('Survey readiness', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: AppColors.ink))),
-          Pill(ready ? 'Ready to start' : 'Not ready', tone: ready ? 'ok' : 'warn'),
+          Pill(ready ? 'Ready to kick off' : 'Not ready', tone: ready ? 'ok' : 'warn'),
         ]),
         const SizedBox(height: 4),
-        Text(ready ? 'Everything is set: start the survey below.' : '$done of ${steps.length} steps done. The survey starts once every step is complete.',
+        Text(ready ? 'Everything is set: kick off the project below.' : '$done of ${steps.length} steps done. The project can kick off once every step is complete.',
             style: TextStyle(fontSize: 12.5, color: AppColors.muted)),
         const SizedBox(height: 6),
         for (final s in steps)
@@ -1896,7 +1916,7 @@ class _SetupPendingListState extends State<SetupPendingList> {
               Expanded(
                 child: Text(str(asJson(it['product'])['name']), style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.ink)),
               ),
-              Pill(str(it['status']), tone: str(it['status']) == 'Ready to start' ? 'ok' : 'warn'),
+              Pill(str(it['status']), tone: str(it['status']) == 'Ready to kick off' ? 'ok' : 'warn'),
             ]),
             Text(
               '${str(asJson(it['category'])['name'])} · recipe v${intOf(it['version'])}'

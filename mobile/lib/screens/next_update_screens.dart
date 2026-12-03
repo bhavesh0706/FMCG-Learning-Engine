@@ -245,7 +245,7 @@ class _RecipeExtrasViewState extends State<RecipeExtrasView> {
           Expanded(child: _title('Rules for this product')),
           TextButton.icon(
             onPressed: () async {
-              if (await showRuleDialog(context, productId: widget.productId)) _load();
+              if (await showRuleDialog(context, productId: widget.productId, rules: _productRules)) _load();
             },
             icon: const Icon(Icons.add),
             label: const Text('Add rule'),
@@ -258,7 +258,7 @@ class _RecipeExtrasViewState extends State<RecipeExtrasView> {
             title: Text(str(r['name'])),
             subtitle: Text('${_ruleKinds[str(r['kind'])] ?? ''} · ${ruleCondition(r)}'),
             onTap: () async {
-              if (await showRuleDialog(context, productId: widget.productId, rule: r)) _load();
+              if (await showRuleDialog(context, productId: widget.productId, rule: r, rules: _productRules)) _load();
             },
             trailing: IconButton(
               tooltip: 'Remove rule',
@@ -779,7 +779,18 @@ String ruleCondition(Json r) {
 
 /// Add or edit a recipe standard rule. Scope, exactly one: [productId] (this product), or
 /// chosen in the dialog: all products or one category. Returns true when saved.
-Future<bool> showRuleDialog(BuildContext context, {int? productId, Json? rule}) async {
+/// Ingredients that already have a rule of this type among [rules] (the rule being edited not counted):
+/// one "Must contain sugar" is enough, so sugar can't get a second one (web: ingredientsTaken).
+Set<String> ingredientsTaken(List<Json> rules, String kind, {int? editingId}) {
+  if (!_needsIngredient.contains(kind)) return {};
+  return {
+    for (final r in rules)
+      if (intOf(r['id']) != editingId && str(r['kind']) == kind && str(r['ingredient']).trim().isNotEmpty)
+        str(r['ingredient']).trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' '),
+  };
+}
+
+Future<bool> showRuleDialog(BuildContext context, {int? productId, Json? rule, List<Json> rules = const []}) async {
   final name = TextEditingController(text: str(rule?['name']));
   final ingredient = TextEditingController(text: str(rule?['ingredient']));
   final min = TextEditingController(text: _num(rule?['min_value']));
@@ -809,6 +820,12 @@ Future<bool> showRuleDialog(BuildContext context, {int? productId, Json? rule}) 
           }
           if (productId == null && scope.isEmpty) {
             set(() => error = 'Choose what the rule applies to.');
+            return;
+          }
+          final typed = ingredient.text.trim();
+          if (_needsIngredient.contains(kind) &&
+              ingredientsTaken(rules, kind, editingId: rule == null ? null : intOf(rule['id'])).contains(typed.toLowerCase().replaceAll(RegExp(r'\s+'), ' '))) {
+            set(() => error = '“$typed” already has a “${_ruleKinds[kind] ?? kind}” rule: edit that rule instead.');
             return;
           }
           final body = <String, dynamic>{
@@ -853,15 +870,32 @@ Future<bool> showRuleDialog(BuildContext context, {int? productId, Json? rule}) 
                 onChanged: (v) => set(() {
                   if (v == null || v == kind) return;
                   if (!(_needsIngredient.contains(kind) && _needsIngredient.contains(v))) ingredient.clear();
+                  // the kept ingredient already has a rule of the new type: choose another
+                  if (ingredientsTaken(rules, v, editingId: rule == null ? null : intOf(rule['id']))
+                      .contains(ingredient.text.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' '))) {
+                    ingredient.clear();
+                  }
                   min.clear();
                   max.clear();
                   error = null;
                   kind = v;
                 }),
               ),
-              if (_needsIngredient.contains(kind))
+              if (_needsIngredient.contains(kind)) ...[
                 TextField(controller: ingredient, textInputAction: TextInputAction.done, onSubmitted: (_) => save(),
+                    onChanged: (_) => set(() => error = null),
                     decoration: const InputDecoration(labelText: 'Ingredient, e.g. cardamom powder')),
+                // The ingredients this rule type already covers: not offered again
+                Builder(builder: (_) {
+                  final taken = ingredientsTaken(rules, kind, editingId: rule == null ? null : intOf(rule['id']));
+                  return taken.isEmpty
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Text('Already has this rule: ${taken.join(', ')}', style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+                        );
+                }),
+              ],
               if (kind == 'ingredient_share')
                 TextField(controller: min, keyboardType: const TextInputType.numberWithOptions(decimal: true), textInputAction: TextInputAction.done,
                     onSubmitted: (_) => save(), decoration: const InputDecoration(labelText: 'Min %')),

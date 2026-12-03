@@ -321,13 +321,24 @@ def notify_reallocation(db: Session, plan: ActionPlan, why: str) -> None:
 @router.get("/my/action-plans")
 def my_action_plans(request: Request, db: Session = Depends(get_db)):
     """A survey person's plans in live rounds: product, plan, cities and dates."""
+    from app.database.models import Project
+
     me = account(request)
     out = []
     for rnd in db.query(SurveyRound).filter(SurveyRound.status == R.LIVE):
         mine = P.cities_for(db, rnd.id, me.get("id"))
         if mine:
             product = db.get(Product, rnd.product_id)
-            out.append({"product_id": rnd.product_id, "product_name": product.name if product else "", "round": rnd.number, **mine})
+            # The project the plans belong to, for the survey person's "Assigned to you" list
+            first = db.get(ActionPlan, mine["action_plan_id"])
+            project = db.get(Project, first.project_id) if first is not None and first.project_id else None
+            category = db.get(Category, product.category_id) if product else None
+            out.append({"product_id": rnd.product_id, "product_name": product.name if product else "", "round": rnd.number,
+                        "category_id": product.category_id if product else None, "category_name": category.name if category else "",
+                        "recipe_version": rnd.recipe_version,
+                        "due_date": rnd.due_date.isoformat() if rnd.due_date else None,
+                        "project": {"id": project.id, "code": project.project_code, "name": project.project_name} if project else None,
+                        **mine})
     return {"plans": out}
 
 

@@ -1,7 +1,7 @@
 """The connected setup workflow: readiness from saved data, enforced on the server, and the
 Dashboard's pending setup (GET /org/setup) with the next step to resume from."""
 
-from conftest import _unique, attach_process_file, auth, make_user, survey_end
+from conftest import PLAN_DATES, _unique, auth, make_user, survey_end
 
 
 def _keys(item, done=False):
@@ -32,12 +32,10 @@ def test_pending_setup_follows_every_step_until_the_survey_starts(client, db, ad
     # 2. recipe saved: project not created (Create project, with category and product)
     client.put(f"/products/{pid}/recipe", headers=auth(org), json={"batch_size": "100 kg",
                "ingredients": [{"name": "Peanuts", "quantity": "100", "unit": "kg"}]})
-    # the recipe is complete only with its batch size and a process attachment
+    # the production process (typed steps or files) is optional: the recipe is complete without it
     it = _item(client, org, pid)
     recipe_step = next(st for st in it["steps"] if st["key"] == "recipe")
-    assert not recipe_step["done"] and "process attachment" in recipe_step["detail"]
-    attach_process_file(client, auth(org), pid)
-    it = _item(client, org, pid)
+    assert recipe_step["done"] and "process attachment" not in recipe_step["detail"]
     assert it["status"] == "Project not created" and it["next"]["action"]["kind"] == "add_project"
     assert it["next"]["action"]["category_id"] == cid and it["next"]["action"]["version"] == 1
     # 3. a failing standard is shown as pending (and blocks)
@@ -57,9 +55,9 @@ def test_pending_setup_follows_every_step_until_the_survey_starts(client, db, ad
     # 5. one survey plan (even below the target, team not allocated): ready to start; the Super Admin
     #    doesn't wait for the Admin, who allocates the team afterwards
     plan = client.post(f"/org/projects/{proj['id']}/plans", headers=auth(org),
-                       json={"name": "Delhi team", "target": 6, "cities": []}).json()["plans"][0]
+                       json={**PLAN_DATES, "name": "Delhi team", "target": 6, "cities": []}).json()["plans"][0]
     it = _item(client, org, pid, proj["id"])
-    assert it["status"] == "Ready to start" and it["next"]["key"] == "start"
+    assert it["status"] == "Ready to kick off" and it["next"]["key"] == "start"
     steps = {s["key"]: s for s in it["steps"]}
     assert steps["allocation"]["optional"] and not steps["allocation"]["done"] and "Delhi team" in steps["allocation"]["detail"]
     assert steps["plans_cover"]["optional"]

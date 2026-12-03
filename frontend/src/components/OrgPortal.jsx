@@ -6,8 +6,7 @@ import { nextPlanCode, PlanCard, PlanDialog, wholeNumberProblem } from "./Action
 import { ProductDialog, batchLabel } from "./CatalogPage";
 import { SaveTemplateDialog, UseTemplateDialog } from "./QuestionTemplates";
 import { listCategories, listProducts } from "../services/catalogAdminApi";
-import DateField from "./DateField";
-import { dayLabel as isoDayLabel, earliestSurveyEnd, isAllowedSurveyEnd, lastPlanEnd } from "../services/surveyDates";
+import { dayLabel as isoDayLabel, lastPlanEnd } from "../services/surveyDates";
 import { OrgPasskeyButton } from "./PasskeyPanels";
 import SuperAdminsCard from "./SuperAdminsCard";
 import { getRecipe } from "../services/catalogAdminApi";
@@ -23,6 +22,7 @@ import { changePassword, changePasswordSimple, changePasswordWithCode, getSetupS
 import {
   compareRounds,
   createProject,
+  setProjectSetupStep,
   deleteProject,
   endProject,
   endRound,
@@ -392,6 +392,8 @@ function PortalShell({ user, ReportView }) {
     body = <AddProjectPage key={parts.slice(2).join("/")} prefill={parts[2] ? { productId: Number(parts[2]), version: parts[3] ? Number(parts[3]) : null } : null} />;
   }
   else if (page === "projects" && parts[1] && parts[2] === "edit") body = <EditProjectPage key={parts[1]} projectId={Number(parts[1])} />;
+  // A project still being created: the Add project wizard continues at the step it was left
+  else if (page === "projects" && parts[1] && parts[2] === "setup") body = <AddProjectPage key={`setup-${parts[1]}`} resumeId={Number(parts[1])} />;
   else if (page === "projects" && parts[1]) {
     body = <ProjectPage key={parts[1]} projectId={Number(parts[1])} />;
   } else if (page === "projects") body = <ProjectsPage />;
@@ -697,7 +699,7 @@ const setupPath = (a) => {
 const SETUP_ACTION = {
   recipe: "Complete the recipe", standards: "Set the recipe standards", project: "Create the project", category: "Open Categories",
   product: "Open Categories", questions: "Set the survey questions", target: "Set the response target", plan: "Add a survey plan",
-  plans_cover: "Complete the survey plan", allocation: "Open the project", start: "Open the project to start",
+  plans_cover: "Complete the survey plan", allocation: "Open the project", start: "Open the project to kick off",
 };
 
 function SetupSteps({ steps, here = null }) {
@@ -748,7 +750,7 @@ function SetupSection() {
                   <strong>{it.product.name}</strong>
                   <span className="muted small"> · {it.category.name} · recipe v{it.version}{it.project ? ` · ${it.project.code} ${it.project.name}` : ""}</span>
                 </div>
-                <span className={`status-chip ${it.status === "Ready to start" ? "is-ok" : "is-warn"}`}>{it.status}</span>
+                <span className={`status-chip ${it.status === "Ready to kick off" ? "is-ok" : "is-warn"}`}>{it.status}</span>
               </div>
               <div className="wf-progress" role="progressbar" aria-valuemin={0} aria-valuemax={it.total} aria-valuenow={it.done}
                 aria-label={`${it.done} of ${it.total} setup steps done`}>
@@ -810,7 +812,7 @@ function ProductSetupBar({ product, refreshKey }) {
         </div>
         <button type="button" className="btn btn-primary btn-sm" disabled={!ready}
           title={ready ? undefined : "Save the recipe and meet its recipe standards first."}
-          onClick={() => go(`projects/new/${product.id}/${item.version}`)}>Done · Continue to project creation</button>
+          onClick={() => go(`projects/new/${product.id}/${item.version}`)}>Continue to project creation</button>
       </div>
       <ol className="wf-stepper">
         {item.steps.map((s) => (
@@ -945,6 +947,9 @@ function OverviewPage() {
    Products
    ================================================================ */
 
+// Each filter's card colour (productState): the dot on the filter chip is the page's colour key.
+const FILTER_STATE = { live: "is-live", done: "is-ended", none: "is-pending" };
+
 const FILTERS = [
   ["all", "All", () => true],
   ["live", "Collecting", (p) => p.current_round?.status === "live"],
@@ -1059,7 +1064,9 @@ function ProductsPage() {
       <div className="org-toolbar">
         <div className="segmented" role="group" aria-label="Show">
           {FILTERS.map(([key, label, test]) => (
-            <button key={key} type="button" aria-pressed={filter === key} className={filter === key ? "is-on" : ""} onClick={() => setFilter(key)}>
+            <button key={key} type="button" aria-pressed={filter === key} className={filter === key ? "is-on" : ""} onClick={() => setFilter(key)}
+              title={FILTER_STATE[key] ? `${label}: cards in this colour` : undefined}>
+              {FILTER_STATE[key] && <span className={`state-dot ${FILTER_STATE[key]}`} aria-hidden="true" />}
               {label} <span className="seg-count">{products.filter(test).length}</span>
             </button>
           ))}
@@ -1479,8 +1486,11 @@ function ProjectsPage() {
 /* Add a project: a page (not a popup), the form on the left and, once a product and its
    recipe are chosen, a short overview of that product recipe on the right: what's in the
    recipe, its standards, survey questions, plan and earlier surveys. */
-function AddProjectPage({ prefill = null }) {
+function AddProjectPage({ prefill = null, resumeId = null }) {
   const [options, setOptions] = useState(null);
+  // Saved on every Next: step 1 creates the project (still "being created"), plans are saved as they
+  // are added, and Create project finishes it. A refresh or sign-out continues here (#/projects/{id}/setup).
+  const [saved, setSaved] = useState(null); // the project as saved, once step 1 was saved
   const [form, setForm] = useState({ project_name: "", description: "", category_id: "", product_id: "", product_version: "", total_target: "" });
   const [targetTouched, setTargetTouched] = useState(false);
   const [error, setError] = useState("");
@@ -1488,17 +1498,37 @@ function AddProjectPage({ prefill = null }) {
   const [summary, setSummary] = useState({ loading: false, data: null, error: "" });
   const [questionsKey, setQuestionsKey] = useState(0); // new value = the overview (question count) reloads
   const [notice, setNotice] = useState(null);
-  // Survey plans made on this page: kept here and added to the project when it is created
+  // The project's survey plans, saved as they are added (from the server)
   const [plans, setPlans] = useState([]);
+  const loadPlans = (id) => getProjectPlans(id).then((st) => setPlans(st.plans || []));
   const [planOpen, setPlanOpen] = useState(false); // true = new plan, a number = editing that pending plan
   // One page per step: 1 project details -> 2 survey plans -> 3 survey questions (Back keeps everything)
   const [step, setStep] = useState(1);
   const toStep = (n) => {
     setStep(n);
+    if (saved && n > (saved.setup_step || 1)) {
+      setProjectSetupStep(saved.id, n).then(setSaved).catch(() => {}); // the step reached is kept for later
+    }
     if (n === 3) setQuestionsKey((k) => k + 1); // the question count is read again (questions may have changed elsewhere)
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
   useEffect(() => {
+    if (resumeId) {
+      // Continue a project being created: its saved details, plans and the step it was left at
+      Promise.all([getProject(resumeId), getProjectPlans(resumeId)]).then(([pr, st]) => {
+        if (pr.setup_step == null) { replacePath(`projects/${pr.id}`); return; } // already created
+        setSaved(pr);
+        setPlans(st.plans || []);
+        setOptions([{ id: pr.category.id, name: pr.category.name,
+          products: [{ id: pr.product.id, name: pr.product.name, sku: pr.product.sku, versions: [pr.product_version] }] }]);
+        setForm({ project_name: pr.project_name || "", description: pr.description || "", category_id: String(pr.category.id),
+          product_id: String(pr.product.id), product_version: String(pr.product_version),
+          total_target: pr.total_target != null ? String(pr.total_target) : "" });
+        setTargetTouched(true);
+        setStep(Math.min(3, Math.max(1, pr.setup_step)));
+      }).catch((e) => setError(orgError(e, "The project couldn't be loaded.")));
+      return;
+    }
     projectOptions().then((d) => {
       setOptions(d.categories);
       if (!prefill?.productId) return;
@@ -1513,7 +1543,7 @@ function AddProjectPage({ prefill = null }) {
       setForm((f) => ({ ...f, category_id: String(cat.id), product_id: String(prod.id), product_version: v ? String(v) : "" }));
     }).catch((e) => setError(orgError(e, "The categories couldn't be loaded.")));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const fixedChoice = Boolean(prefill?.productId);
+  const fixedChoice = Boolean(prefill?.productId) || Boolean(resumeId);
   const category = (options || []).find((c) => String(c.id) === String(form.category_id));
   const product = (category?.products || []).find((p) => String(p.id) === String(form.product_id));
   useEffect(() => {
@@ -1548,18 +1578,55 @@ function AddProjectPage({ prefill = null }) {
     && form.total_target.trim() && !targetProblem && !overWords(form.description);
   const planned = plans.reduce((n, pl) => n + (Number(pl.target) || 0), 0);
   const ready = detailsOk && plans.length > 0 && questionsOk;
-  const submit = async () => {
-    if (!ready || busy) return;
+  // Step 1 Next: the details are saved (a new project is created as "being created"; an existing one updated)
+  const saveDetails = async () => {
+    if (!detailsOk || busy) return;
     setBusy(true);
     setError("");
     try {
-      const p = await createProject({ ...form, category_id: Number(form.category_id), product_id: Number(form.product_id),
-        product_version: Number(form.product_version), total_target: Number(form.total_target) });
-      for (const pl of plans) await addProjectPlan(p.id, pl); // the survey plans made above
-      go(`projects/${p.id}`);
+      if (!saved) {
+        const p = await createProject({ ...form, category_id: Number(form.category_id), product_id: Number(form.product_id),
+          product_version: Number(form.product_version), total_target: Number(form.total_target), wizard: true });
+        replacePath(`projects/${p.id}/setup`); // a refresh or sign-out continues from here
+        return;
+      }
+      let p = saved;
+      if (form.project_name.trim() !== (saved.project_name || "") || form.description.trim() !== (saved.description || "")) {
+        p = await updateProject(saved.id, { project_name: form.project_name.trim(), description: form.description.trim() || null });
+      }
+      if (Number(form.total_target) !== saved.total_target) {
+        await setProjectTarget(saved.id, Number(form.total_target));
+        p = { ...p, total_target: Number(form.total_target) };
+      }
+      setSaved({ ...saved, ...p, setup_step: saved.setup_step });
+      setBusy(false);
+      toStep(2);
+    } catch (e) {
+      setError(orgError(e, "The project details couldn't be saved."));
+      setBusy(false);
+    }
+  };
+  // Create project: the plans and questions are saved already; this finishes it (the Admins are told)
+  const submit = async () => {
+    if (!ready || busy || !saved) return;
+    setBusy(true);
+    setError("");
+    try {
+      await setProjectSetupStep(saved.id, null);
+      go(`projects/${saved.id}`);
     } catch (e) {
       setError(orgError(e, "The project couldn't be created."));
       setBusy(false);
+    }
+  };
+  const removePlan = async (pl) => {
+    const ok = await confirmDialog({ title: `Delete “${pl.name}”?`, message: "The survey plan is removed from this project.", confirmLabel: "Delete", danger: true });
+    if (!ok) return;
+    try {
+      await deleteActionPlan(pl.id);
+      await loadPlans(saved.id);
+    } catch (e) {
+      setError(orgError(e, "The plan couldn't be deleted."));
     }
   };
   return (
@@ -1641,7 +1708,7 @@ function AddProjectPage({ prefill = null }) {
           <div className="ap-head">
             <div>
               <h2 id="ap-plans-title" className="report-h">Survey plans</h2>
-              <p className="muted small">{plans.length ? `${plans.length} plan${plans.length === 1 ? "" : "s"} · ${planned} of ${form.total_target} consumers planned. The Admin allocates each plan's team after the project is created.`
+              <p className="muted small">{plans.length ? `${plans.length} plan${plans.length === 1 ? "" : "s"} · ${planned} of ${form.total_target} consumers planned. Saved as you add them; the Admin allocates each plan's team after the project is created.`
                 : "Add at least one plan: how many consumers and when."}</p>
             </div>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => setPlanOpen(true)}
@@ -1649,29 +1716,23 @@ function AddProjectPage({ prefill = null }) {
           </div>
           {plans.length === 0 ? <p className="muted">No survey plan yet.</p> : (
             <div className="ap-grid">
-              {plans.map((pl, i) => {
-                const code = `PLA${String(i + 1).padStart(3, "0")}`;
-                const card = { ...pl, id: `draft-${i}`, code, name: code, done: 0, cities: [], members: [], allocation_complete: false,
-                  target: Number(pl.target) || 0 };
-                return (
-                  <PlanCard key={code} p={card} canEdit canAllocate={false}
-                    onEdit={() => setPlanOpen(i)} onDelete={() => setPlans(plans.filter((_, k) => k !== i))} />
-                );
-              })}
+              {plans.map((pl, i) => (
+                <PlanCard key={pl.id} p={pl} canEdit canAllocate={false} onEdit={() => setPlanOpen(i)} onDelete={() => removePlan(pl)} />
+              ))}
             </div>
           )}
         </section>
       )}
       {planOpen !== false && (  // true = a new plan; 0, 1 … = editing that pending plan
         <PlanDialog productId={product?.id} title="Add a survey plan" total={Number(form.total_target)}
-          plan={typeof planOpen === "number" ? { ...plans[planOpen], name: `PLA${String(planOpen + 1).padStart(3, "0")}` } : undefined}
+          plan={typeof planOpen === "number" ? plans[planOpen] : undefined}
           limit={Number(form.total_target) - planned + (typeof planOpen === "number" ? Number(plans[planOpen].target) || 0 : 0)}
-          nextCode={`PLA${String(plans.length + 1).padStart(3, "0")}`}
-          create={(body) => Promise.resolve(body)} update={(body) => Promise.resolve(body)}
+          nextCode={nextPlanCode(plans)}
+          create={(body) => addProjectPlan(saved.id, body)}
           onClose={() => setPlanOpen(false)}
-          onSaved={(body) => {
-            setPlans(typeof planOpen === "number" ? plans.map((x, k) => (k === planOpen ? body : x)) : [...plans, body]);
+          onSaved={() => {
             setPlanOpen(false);
+            loadPlans(saved.id).catch((e) => setError(orgError(e, "The survey plans couldn't be loaded.")));
           }} />
       )}
       {/* Step 3: the survey questions (or a template) */}
@@ -1691,7 +1752,7 @@ function AddProjectPage({ prefill = null }) {
         {step === 1
           ? <button type="button" className="btn btn-secondary" onClick={() => go("projects")}>Cancel</button>
           : <button type="button" className="btn btn-secondary" onClick={() => toStep(step - 1)}>← Back</button>}
-        {step === 1 && <button type="button" className="btn btn-primary" data-enter-default disabled={!detailsOk} onClick={() => toStep(2)}>Next: Survey plans →</button>}
+        {step === 1 && <button type="button" className="btn btn-primary" data-enter-default disabled={!detailsOk || busy} onClick={saveDetails}>{busy ? "Saving…" : "Next: Survey plans →"}</button>}
         {step === 2 && <button type="button" className="btn btn-primary" data-enter-default disabled={!plans.length} onClick={() => toStep(3)}>Next: Survey questions →</button>}
         {step === 3 && <button type="button" className="btn btn-primary" data-enter-default onClick={submit} disabled={!ready || busy}>{busy ? "Creating…" : "Create project"}</button>}
       </div>
@@ -1937,6 +1998,9 @@ function ProjectPage({ projectId }) {
   const [dialog, setDialog] = useState(null); // {type: "plan", plan?} | {type: "start"} | {type: "edit"}
   const [notice, setNotice] = useState(null);
   const [error, setError] = useState("");
+  // Still being created (Add project left half-way): continue the wizard at the step it was left
+  const pendingSetup = state.data?.[0]?.setup_step != null ? state.data[0].id : null;
+  useEffect(() => { if (pendingSetup) replacePath(`projects/${pendingSetup}/setup`); }, [pendingSetup]);
   if (state.loading && !state.data) return <Loading />;
   if (state.error) {
     return (
@@ -1947,6 +2011,7 @@ function ProjectPage({ projectId }) {
     );
   }
   const [project, plan] = state.data;
+  if (pendingSetup) return <Loading />;
   const refresh = () => reload({ silent: true });
   const live = plan.stage === "live";
   const total = plan.total_target; // set on the product: the survey's plans may not add up to more
@@ -2071,7 +2136,7 @@ function ProjectPage({ projectId }) {
                 : closed
                   ? `Survey ${plan.round.number} is completed. To survey again, set the response target above ${reopenAbove} (Edit response target): Survey ${plan.round.number} reopens for the extra responses.`
                   : plan.plans.length
-                  ? `${plural(plan.plans.length, "plan")} · ${plan.target} consumers in total. Start the survey when the plan is ready.`
+                  ? `${plural(plan.plans.length, "plan")} · ${plan.target} consumers in total. Kick off the project when the plan is ready.`
                   : "Plan the survey: how many consumers, which cities and when. Add one plan per team or city."}
             </p>
           </div>
@@ -2108,10 +2173,10 @@ function ProjectPage({ projectId }) {
         {!live && !closed && (
           <div className="org-callout project-start">
             <span>{plan.start_problem || `Ready: ${plan.target}${total ? ` of ${total}` : ""} consumers planned across ${plural(plan.plans.length, "plan")}. You can add plans for the rest while the survey collects.`}</span>
-            {/* A completed survey reopens by raising the response target, so no Start button then. */}
+            {/* A completed survey reopens by raising the response target, so no Kick off button then. */}
             {!closed && (
               <button type="button" className="btn btn-primary btn-sm" disabled={!plan.can_start} onClick={() => setDialog({ type: "start" })}>
-                Start survey
+                Kick off
               </button>
             )}
           </div>
@@ -2141,10 +2206,10 @@ function ProjectPage({ projectId }) {
           }} />
       )}
       {dialog?.type === "start" && (
-        <StartSurveyDialog project={project} plan={plan} onClose={() => setDialog(null)}
+        <KickOffDialog project={project} plan={plan} onClose={() => setDialog(null)}
           onStarted={(r) => {
             setDialog(null);
-            setNotice({ tone: "ok", text: `Survey ${r.number} started with ${r.target} consumers. The research team has been told.` });
+            setNotice({ tone: "ok", text: `Project kicked off: Survey ${r.number} is collecting ${r.target} consumers${r.due_date ? ` until ${isoDayLabel(r.due_date)}` : ""}. The research team has been told.` });
             refresh();
           }} />
       )}
@@ -2486,7 +2551,7 @@ function RoundsSection({ product, detail, onStart, onChanged, onNotice, base = `
         title="No surveys yet"
         action={<button type="button" className="btn btn-primary" onClick={onStart}>Open project</button>}
       >
-        {detail.latest_version ? "Surveys start from the product's project: add its survey plan there, then start the survey." : "Add the recipe first, then start the survey from the product's project."}
+        {detail.latest_version ? "Surveys start from the product's project: add its survey plan there, then kick it off." : "Add the recipe first, then kick off the product's project."}
       </Empty>
     );
   }
@@ -2595,72 +2660,50 @@ function StandardsBlocked({ failures, version, onRecipe }) {
   );
 }
 
-export function StartSurveyDialog({ project, plan, onClose, onStarted }) {
+/* Kick off: a Yes / No confirmation. Nothing to choose: the survey ends on the end date of the
+   project's last survey plan (the server sets it the same way). */
+export function KickOffDialog({ project, plan, onClose, onStarted }) {
   const number = plan.next_number || (plan.round?.number || 0) + 1; // numbered across the product's recipes
-  const [form, setForm] = useState({ due_date: "", note: "" });
   const [error, setError] = useState("");
   const [blocked, setBlocked] = useState({ failures: [], version: null });
   const [busy, setBusy] = useState(false);
-  // The survey can only end AFTER the day its last survey plan ends (8 Dec plan end -> 9 Dec at the
-  // earliest): the server's earliest_end_date, else the day after the last plan's end; never in the past.
-  const lastPlan = lastPlanEnd(plan.plans);
-  const earliest = earliestSurveyEnd(plan.plans, plan.earliest_end_date);
+  const last = lastPlanEnd(plan.plans);
+  const endDate = plan.survey_end_date || last?.end_date || null;
+  const endPlan = plan.survey_end_plan || last?.name || null;
   const submit = async () => {
     if (busy) return;
-    // The end date is required: from the day after the last survey plan ends (the server checks it too).
-    if (!form.due_date || !isAllowedSurveyEnd(form.due_date, earliest)) {
-      setError(`Choose the survey end date: ${isoDayLabel(earliest)} or later.`);
-      return;
-    }
     setBusy(true);
     setError("");
     setBlocked({ failures: [], version: null });
     try {
-      const res = await startProjectSurvey(project.id, { due_date: form.due_date, note: form.note.trim() || null });
+      const res = await startProjectSurvey(project.id, {});
       onStarted(res.started);
     } catch (err) {
       const failures = standardsFailures(err);
       if (failures.length) setBlocked({ failures, version: err.response.data.detail.recipe_version });
-      else setError(orgError(err, "The survey couldn't be started."));
+      else setError(orgError(err, "The project couldn't be kicked off."));
       setBusy(false);
     }
   };
   return (
     <Modal
-      title={`Start survey · ${project.project_code}`}
+      title={`Kick off ${project.project_code}?`}
       subtitle={`${project.product.name} · Recipe v${project.product_version} · ${plan.target}${plan.total_target ? ` of ${plan.total_target}` : ""} consumers from ${plural(plan.plans.length, "survey plan")}.`}
       onClose={onClose}
       footer={
         <>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-          <button type="button" className="btn btn-primary" onClick={submit} disabled={busy}>{busy ? "Starting…" : "Start survey"}</button>
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>No</button>
+          <button type="button" className="btn btn-primary" onClick={submit} disabled={busy}>{busy ? "Kicking off…" : "Yes, kick off"}</button>
         </>
       }
     >
-      <ul className="start-plans">
-        {plan.plans.map((p) => (
-          <li key={p.id}><strong>{p.name}</strong> · {p.target} consumers{p.cities.length ? ` · ${p.cities.join(", ")}` : ""}</li>
-        ))}
-      </ul>
-      <div className={`field${error && !form.due_date ? " has-error" : ""}`}>
-        <span className="field-label" id="start-end-label">
-          Survey end date <span className="req" aria-hidden="true">*</span>
-        </span>
-        <DateField ariaLabel="Survey end date (required)" value={form.due_date && form.due_date >= earliest ? form.due_date : ""} min={earliest}
-          clearable={false} onChange={(d) => { setForm({ ...form, due_date: d }); setError(""); }} placeholder="Choose the end date" />
-        <span className="field-hint">
-          {lastPlan
-            ? `From ${isoDayLabel(earliest)}: after ${isoDayLabel(lastPlan.end_date)}, when the last survey plan (${lastPlan.name}) ends.`
-            : `From ${isoDayLabel(earliest)}.`}
-        </span>
-      </div>
-      <label className="field">
-        <span className="field-label">Note for the research team (optional)</span>
-        <textarea className="input" rows={3} maxLength={1000} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })}
-          placeholder="e.g. First test with consumers." />
-      </label>
+      <p className="kickoff-question">Do you really want to kick off this project?</p>
+      <dl className="kickoff-facts">
+        <div><dt>Survey</dt><dd>Survey {number}</dd></div>
+        <div><dt>Ends on</dt><dd>{endDate ? <>{isoDayLabel(endDate)}{endPlan && <span className="muted"> · end date of {endPlan}, the last survey plan</span>}</> : "—"}</dd></div>
+      </dl>
       <p className="org-dialog-info">
-        After you start: the research team is notified, the Admin allocates each plan's team, and the Survey {number} report
+        After kick off: the research team is notified, the Admin allocates each plan's team, and the Survey {number} report
         builds itself as responses come in.
       </p>
       {error && <p className="form-error" role="alert">{error}</p>}

@@ -1055,6 +1055,10 @@ class Project(AuditMixin, Base):
     # more is planned, started or reopened (responses already collected are kept).
     closed_at = Column(DateTime, nullable=True)
     closed_by_name = Column(String(150), nullable=True)
+    # Add project wizard: the step the Super Admin reached (2 survey plans, 3 survey questions) while
+    # the project is still being created; NULL once created ("Create project"). Every step is saved
+    # when Next is pressed, so a refresh or sign-out continues from here.
+    setup_step = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 

@@ -8,7 +8,7 @@ An item is one product recipe version:
   - no project yet for the product's latest recipe version: the product's own steps
     (category, product, recipe, recipe standards) and "Project" pending (Create project);
   - a project whose survey hasn't started (draft): the project's readiness checklist
-    (api/projects.py _project_checks, the same one Start survey enforces) and "Start survey".
+    (api/projects.py _project_checks, the same one Kick off enforces) and "Kick off".
 Projects whose survey is collecting, completed or ended are set up, so they are not listed.
 """
 from __future__ import annotations
@@ -27,7 +27,8 @@ STATUS = {  # the first step not done -> how the item is described
     "category": "Configuration pending", "product": "Configuration pending", "recipe": "Recipe pending",
     "standards": "Recipe standards pending", "project": "Project not created", "questions": "Survey questions pending",
     "target": "Response target pending", "plan": "Survey plan pending", "plans_cover": "Survey plan incomplete",
-    "allocation": "Allocation pending", "start": "Ready to start",
+    "allocation": "Allocation pending", "start": "Ready to kick off",
+    "create": "Project being created",
 }
 
 
@@ -51,7 +52,7 @@ def _item(product: Product, category, version, project, steps: list) -> dict:
         "version": version,
         "project": {"id": project.id, "code": project.project_code, "name": project.project_name} if project else None,
         "done": sum(1 for s in required if s["done"]), "total": len(required),
-        "status": STATUS.get(nxt["key"], "Pending") if nxt else "Ready to start",
+        "status": STATUS.get(nxt["key"], "Pending") if nxt else "Ready to kick off",
         "next": nxt, "steps": steps,
     }
 
@@ -87,10 +88,16 @@ def pending_setup(request: Request, db: Session = Depends(get_db)):
             if state["stage"] != "draft":
                 continue  # collecting, completed or ended: set up
             steps = list(state.get("checklist") or [])
-            steps.append(_step("start", "Start survey", False,
-                               "Everything is ready: start the survey." if state["can_start"] else
-                               "Complete the steps above, then start the survey.",
+            if pr.setup_step is not None:
+                # Left in the Add project wizard: continue it there (its details are saved)
+                where = {2: "survey plans", 3: "survey questions"}.get(pr.setup_step, "project details")
+                steps.insert(0, _step("create", "Create project", False,
+                                      f"Add project was left at the {where}: continue where you stopped.",
+                                      {"kind": "project", "project_id": pr.id}))
+            steps.append(_step("start", "Kick off", False,
+                               "Everything is ready: kick off the project." if state["can_start"] else
+                               "Complete the steps above, then kick off the project.",
                                {"kind": "project", "project_id": pr.id}))
             items.append(_item(product, category, pr.product_version, pr, steps))
-    return {"items": items, "counts": {"items": len(items), "ready": sum(1 for i in items if i["status"] == "Ready to start"),
+    return {"items": items, "counts": {"items": len(items), "ready": sum(1 for i in items if i["status"] == "Ready to kick off"),
                                        "products": len({i["product"]["id"] for i in items})}}

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+
+const cleanupAndRender = (ui) => { cleanup(); return render(ui); };
 
 vi.mock("../services/nextApi", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -11,7 +13,7 @@ vi.mock("../services/nextApi", async (importOriginal) => ({
 
 import { addStandard, changeStandard, listStandards } from "../services/nextApi";
 import { StandardsCard } from "./RecipeExtras";
-import { initialRuleForm, switchRuleKind } from "./StandardRuleForm";
+import StandardRuleForm, { ingredientsTaken, initialRuleForm, switchRuleKind } from "./StandardRuleForm";
 
 // jsdom has no scrolling: the dropdown list scrolls its active option into view.
 Element.prototype.scrollIntoView = function scrollIntoView() {};
@@ -144,5 +146,52 @@ describe("Recipe standards: adding and editing rules", () => {
     fireEvent.change(field("Max %"), { target: { value: "11" } });
     fireEvent.click(screen.getByRole("button", { name: "Save rule" }));
     await waitFor(() => expect(changeStandard).toHaveBeenCalledWith(1, expect.objectContaining({ max_value: 11, min_value: 7 })));
+  });
+});
+
+describe("an ingredient isn't offered again for the same rule type", () => {
+  const RULES = [
+    { id: 11, name: "Contains sugar", kind: "required_ingredient", ingredient: "sugar" },
+    { id: 12, name: "Contains pinepale", kind: "required_ingredient", ingredient: "Pinepale" },
+    { id: 13, name: "sugar usage %", kind: "ingredient_share", ingredient: "sugar", min_value: 25, max_value: 35 },
+  ];
+  const APPROVED = ["pinepale", "sugar", "wheat flour"];
+  const optionsShown = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Ingredient" }));
+    return (await screen.findAllByRole("option")).map((o) => o.textContent.trim());
+  };
+
+  it("ingredientsTaken: only rules of the same type count, and never the rule being edited", () => {
+    expect([...ingredientsTaken(RULES, "required_ingredient")].sort()).toEqual(["pinepale", "sugar"]);
+    expect([...ingredientsTaken(RULES, "ingredient_share")]).toEqual(["sugar"]);
+    expect([...ingredientsTaken(RULES, "ingredient_cost_per_kg")]).toEqual([]);
+    expect([...ingredientsTaken(RULES, "required_ingredient", 11)]).toEqual(["pinepale"]);
+    expect([...ingredientsTaken(RULES, "max_cost_per_kg")]).toEqual([]);
+  });
+
+  it("a new “Must contain” rule offers only wheat flour; another type still offers sugar", async () => {
+    render(<StandardRuleForm productId={5} approved={APPROVED} rules={RULES} initialKind="required_ingredient" />);
+    expect((await optionsShown()).filter((o) => APPROVED.includes(o))).toEqual(["wheat flour"]);
+    fireEvent.keyDown(document.activeElement, { key: "Escape" });
+    cleanupAndRender(<StandardRuleForm productId={5} approved={APPROVED} rules={RULES} initialKind="ingredient_cost_per_kg" />);
+    expect((await optionsShown()).filter((o) => APPROVED.includes(o))).toEqual(APPROVED);
+  });
+
+  it("editing “Contains sugar” still offers sugar (its own ingredient)", async () => {
+    render(<StandardRuleForm productId={5} approved={APPROVED} rules={RULES} rule={RULES[0]} />);
+    expect((await optionsShown()).filter((o) => APPROVED.includes(o))).toEqual(["sugar", "wheat flour"]);
+  });
+
+  it("a typed ingredient that already has this rule type is refused before saving", async () => {
+    addStandard.mockClear();
+    render(<StandardRuleForm productId={5} approved={APPROVED} rules={RULES} initialKind="required_ingredient" />);
+    fireEvent.click(screen.getByRole("button", { name: "Ingredient" }));
+    const search = await screen.findByRole("searchbox");
+    fireEvent.change(search, { target: { value: "Sugar" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    fireEvent.change(screen.getByLabelText("Rule name"), { target: { value: "Contains Sugar again" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add product rule" }));
+    expect(screen.getByRole("alert").textContent).toMatch(/already has a/);
+    expect(addStandard).not.toHaveBeenCalled();
   });
 });

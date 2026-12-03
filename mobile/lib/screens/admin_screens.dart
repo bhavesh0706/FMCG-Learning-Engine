@@ -14,7 +14,7 @@ import 'org_screens.dart' show Loaded, Panel, Pill, EmptyNote, agoText, ratingTe
 import 'report_screens.dart' show ProductReportPage;
 import 'next_update_screens.dart' show ActionPlansView, MastersPage, RecipeExtrasView;
 import '../widgets/search_dropdown.dart';
-import 'project_screens.dart' show AdminPasskeyPanel, ProjectsPage;
+import 'project_screens.dart' show AdminPasskeyPanel, ProjectDetailPage, ProjectsPage;
 import '../services/name_input.dart';
 
 /* ============================================================
@@ -139,6 +139,58 @@ class _HomeData {
   final Json surveys;
   final List<Json> categories;
   final List<Json> products;
+  List<Json> teamTodo = const [];
+}
+
+/// Home: "Allocate your team", like the Super Admin's "Complete your setup" (web: RoleTodo.jsx).
+/// Every project whose survey plans still need survey persons, each plan a step.
+class _AllocateTeamCard extends StatelessWidget {
+  const _AllocateTeamCard({required this.item, required this.onOpen});
+
+  final Json item;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final project = asJson(item['project']);
+    final next = asJson(item['next']);
+    final done = intOf(item['done']);
+    final total = intOf(item['total']);
+    final live = item['kicked_off'] == true;
+    return Panel(
+      onTap: onOpen,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${str(project['code'])} · ${str(project['name'])}', style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.ink)),
+              const SizedBox(height: 2),
+              Text('${str(asJson(item['product'])['name'])} · ${str(asJson(item['category'])['name'])} · recipe v${intOf(item['version'])}',
+                  style: TextStyle(fontSize: 12.5, color: AppColors.muted)),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          Pill(str(item['status'], 'Team needed'), tone: live ? 'warn' : 'info'),
+        ]),
+        const SizedBox(height: 10),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(99),
+          child: LinearProgressIndicator(
+            value: total == 0 ? 0 : done / total,
+            minHeight: 6,
+            backgroundColor: AppColors.line,
+            color: AppColors.brand,
+            semanticsLabel: '$done of $total survey plans staffed',
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text('$done of $total plan${total == 1 ? '' : 's'} staffed${next.isEmpty ? '' : ' · next: ${str(next['label'])}. ${str(next['detail'])}'}',
+            style: TextStyle(fontSize: 12.5, color: AppColors.muted)),
+        const SizedBox(height: 8),
+        Align(alignment: Alignment.centerRight, child: FilledButton(onPressed: onOpen, child: const Text('Allocate team'))),
+      ]),
+    );
+  }
 }
 
 class AdminHomePage extends StatelessWidget {
@@ -148,7 +200,9 @@ class AdminHomePage extends StatelessWidget {
 
   Future<_HomeData> _load() async {
     final r = await Future.wait([AdminApi.productFeedback(), AdminApi.recentSurveys(), AdminApi.categories(), AdminApi.products()]);
-    return _HomeData(r[0] as Json, r[1] as Json, r[2] as List<Json>, r[3] as List<Json>);
+    // The team to-do list is a bonus: Home still opens when it can't load
+    final todo = await AdminApi.teamTodo().catchError((_) => <Json>[]);
+    return _HomeData(r[0] as Json, r[1] as Json, r[2] as List<Json>, r[3] as List<Json>)..teamTodo = todo;
   }
 
   @override
@@ -190,6 +244,23 @@ class AdminHomePage extends StatelessWidget {
                     : '${d.products.length - surveyed} without surveys yet',
               ),
             ]),
+            if (d.teamTodo.isNotEmpty) ...[
+              _sectionTitle('Allocate your team'),
+              Text('${d.teamTodo.length} project${d.teamTodo.length == 1 ? '' : 's'} with survey plans waiting for survey persons',
+                  style: TextStyle(fontSize: 13, color: AppColors.muted)),
+              const SizedBox(height: 8),
+              for (final it in d.teamTodo) ...[
+                _AllocateTeamCard(
+                  item: it,
+                  onOpen: () async {
+                    await Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => ProjectDetailPage(projectId: intOf(asJson(it['project'])['id']), admin: true)));
+                    reload();
+                  },
+                ),
+                const SizedBox(height: 8),
+              ],
+            ],
             _sectionTitle('Products'),
             if (rows.isEmpty) const EmptyNote(icon: Icons.inventory_2_outlined, title: 'No products yet', text: 'The Super Admin adds products in their portal.'),
             for (final p in rows) ...[

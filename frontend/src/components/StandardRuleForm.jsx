@@ -105,8 +105,22 @@ export function switchRuleKind(form, kind) {
 }
 
 const sameForm = (a, b) => Object.keys(a).every((k) => a[k] === b[k]);
+const norm = (t) => String(t || "").trim().toLowerCase().replace(/\s+/g, " ");
+// The rule type a saved rule is checked as (its Master type when it has one).
+const ruleKind = (r) => baseKind((r.type_code && KINDS[r.type_code] ? r.type_code : r.kind) || "");
 
-export default function StandardRuleForm({ productId = null, rule = null, onSaved, onCancel, initialKind = null, approved = [], onDirtyChange }) {
+/**
+ * Ingredients that already have a rule of this same type (other than the rule being edited): one
+ * "Must contain sugar" is enough, so sugar isn't offered again for that type. Another type
+ * (e.g. "sugar usage %") still offers it.
+ */
+export function ingredientsTaken(rules = [], kind, editingId = null) {
+  const b = baseKind(kind);
+  if (!NEEDS_INGREDIENT.includes(b)) return new Set();
+  return new Set((rules || []).filter((r) => r.id !== editingId && r.ingredient && ruleKind(r) === b).map((r) => norm(r.ingredient)));
+}
+
+export default function StandardRuleForm({ productId = null, rule = null, onSaved, onCancel, initialKind = null, approved = [], rules = [], onDirtyChange }) {
   const [f, setF] = useState(() => initialRuleForm(rule, initialKind));
   const [start, setStart] = useState(() => initialRuleForm(rule, initialKind)); // what "unchanged" means
   // Reused for another rule (or switched between adding and editing): start again from that rule, so
@@ -129,11 +143,17 @@ export default function StandardRuleForm({ productId = null, rule = null, onSave
     getCategories().then((r) => setCategories(Array.isArray(r) ? r : r?.categories || [])).catch(() => {});
   }, [productId]);
   const bk = baseKind(f.kind); // the built-in rule the chosen type is checked like
+  // The product's other rules of this same type: their ingredients aren't offered again.
+  const taken = ingredientsTaken(rules, f.kind, rule?.id ?? null);
+  const options = approved.filter((a) => !taken.has(norm(a)));
   const num = (v) => (String(v).trim() === "" ? null : Number(String(v).replace(/,/g, "")));
   const save = async () => {
     if (busy) return;
     setError("");
     if (!productId && !f.scope) return setError("Choose what the rule applies to.");
+    if (NEEDS_INGREDIENT.includes(bk) && taken.has(norm(f.ingredient))) {
+      return setError(`“${f.ingredient.trim()}” already has a “${KINDS[f.kind] || f.kind}” rule: edit that rule instead.`);
+    }
     const body = {
       name: f.name.trim(), kind: f.kind, ingredient: NEEDS_INGREDIENT.includes(bk) ? f.ingredient.trim() || null : null,
       min_value: ["ingredient_share", "custom"].includes(bk) ? num(f.min_value) : null,
@@ -171,7 +191,15 @@ export default function StandardRuleForm({ productId = null, rule = null, onSave
   );
   return (
     <div className="std-form" data-enter-scope>
-      <Select className="input" value={f.kind} onChange={(e) => setF((cur) => switchRuleKind(cur, e.target.value))} aria-label="Rule type">
+      <Select className="input" value={f.kind} aria-label="Rule type" onChange={(e) => {
+        const kind = e.target.value;
+        setError("");
+        setF((cur) => {
+          const next = switchRuleKind(cur, kind);
+          // The ingredient kept from the other type already has a rule of this type: choose another.
+          return ingredientsTaken(rules, kind, rule?.id ?? null).has(norm(next.ingredient)) ? { ...next, ingredient: "", name: next.name === suggestName(kind, next.ingredient) ? "" : next.name } : next;
+        });
+      }}>
         {Object.entries(KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         {/* A rule being edited keeps its type even if that type was deleted from Master. */}
         {!KINDS[f.kind] && <option value={f.kind}>{KIND_DEFAULTS[f.kind] || f.kind}</option>}
@@ -179,11 +207,13 @@ export default function StandardRuleForm({ productId = null, rule = null, onSave
       {/* Rule type, then the ingredient (the approved ingredients are suggested; typing works too), then its name. */}
       {NEEDS_INGREDIENT.includes(bk) && (
         <>
-          <ComboInput className="input" options={approved} placeholder={approved.length ? "Choose or type an ingredient" : "Ingredient, e.g. cardamom powder"}
+          <ComboInput className="input" options={options}
+            placeholder={approved.length && !options.length ? "Every approved ingredient has this rule" : approved.length ? "Choose or type an ingredient" : "Ingredient, e.g. cardamom powder"}
             value={f.ingredient} aria-label="Ingredient"
             onChange={(ingredient) => {
               // Suggest a name from the type and ingredient until one is typed.
               const auto = !f.name.trim() || f.name === suggestName(f.kind, f.ingredient);
+              setError("");
               setF({ ...f, ingredient, name: auto ? suggestName(f.kind, ingredient) : f.name });
             }} />
         </>

@@ -16,7 +16,8 @@ def test_every_default_list_is_seeded(client, admin):
     data = client.get("/lov", headers=auth(admin)).json()
     for code, name, is_system, values in DEFAULTS:
         assert data[code]["name"] == name and data[code]["is_system"] == bool(is_system)
-        assert [v["code"] for v in data[code]["values"]] == [c for c, _, _ in values]
+        if code != "INGREDIENT":  # filled from the products' ingredients, not from starting values
+            assert [v["code"] for v in data[code]["values"]] == [c for c, _, _ in values]
     assert data["SENTIMENT"]["values"][0]["extra"] == {"tone": "positive"}
 
 

@@ -20,8 +20,9 @@ DELETE /org/projects/{id}       the whole project: its plans, and its surveys th
 GET    /org/projects/{id}/plans the project's Survey plan: its action plans (planned before the
                                 survey starts, then the live survey's), and whether it can start
 POST   /org/projects/{id}/plans add a plan (ActionPlanBody; to the live survey once it runs)
-POST   /org/projects/{id}/start {due_date, note?}: start the survey of the project's version with
-                                its plans (target = their sum). Surveys start only from a project.
+POST   /org/projects/{id}/start {note?}: kick off the project: start the survey of its version with
+                                its plans (target = their sum), ending on the last plan's end date.
+                                Surveys start only from a project.
 
 Status (never stored, always from the rounds of the project's version):
     draft      no survey round yet
@@ -88,8 +89,16 @@ class ProjectIn(BaseModel):
     # Total consumer responses this project needs (a positive whole number); default: the
     # product's recipe-plan responses, if set. Survey plans can't add up to more.
     total_target: Any = None
+    # From the Add project wizard (step 1 Next): saved at once as a project still being created; its
+    # survey plans and questions follow, and "Create project" (PUT /{id}/setup) finishes it.
+    wizard: bool = False
 
     _c = field_validator("project_name", "description", mode="before")(_clean)
+
+
+class SetupStepIn(BaseModel):
+    # 2 = survey plans, 3 = survey questions; None = Create project (the wizard is finished)
+    step: Optional[int] = Field(default=None, ge=1, le=3)
 
 
 class TargetIn(BaseModel):
@@ -176,9 +185,11 @@ def _out(p: Project, category: Optional[Category], product: Optional[Product], i
             "has_recipe": bool(version and version.recipe),
         },
         "status": status,
-        "status_label": "Ended" if p.closed_at else STATUS_LABEL[status],
+        "status_label": "Ended" if p.closed_at else "Being created" if p.setup_step is not None else STATUS_LABEL[status],
         "closed": p.closed_at is not None,
         "closed_at": _iso(p.closed_at),
+        # Still being created in the Add project wizard: the step to continue from (None = created)
+        "setup_step": p.setup_step,
         "rounds": info["rounds"],
         "total_target": p.total_target,
         # Deletable while no consumer feedback has come in for it (its survey plans go first).
@@ -319,7 +330,38 @@ def create_project(body: ProjectIn, request: Request, db: Session = Depends(get_
         raise HTTPException(status_code=400, detail=f"{product.name} has no version {version} "
                                                     f"(versions: {', '.join(f'v{n}' for n in numbers)}).")
     # The survey questions are set before the project is created (Add project page): a project
-    # starts only with a product that has 5-10 active questions, as every survey needs them.
+    # starts only with a product that has 5-10 active questions, as every survey needs them. From the
+    # wizard they are checked when it finishes (step 3, PUT /{id}/setup).
+    if not body.wizard:
+        _check_questions(db, product)
+    existing = db.query(Project).filter(Project.product_id == product.id, Project.product_version == version).first()
+    if existing is not None:
+        raise HTTPException(status_code=409, detail=f"{product.name} v{version} already has a project: {existing.project_code} "
+                                                    f"“{existing.project_name}”. Each product version has one project.")
+    try:
+        total = P._int(body.total_target, "Total consumer responses") if body.total_target not in (None, "") else P.product_total(product)
+    except P.PlanError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    project = Project(project_name=body.project_name, description=body.description, category_id=category.id,
+                      product_id=product.id, product_version=version, total_target=total,
+                      setup_step=2 if body.wizard else None)
+    db.add(project)
+    try:
+        db.commit()
+    except IntegrityError:  # the same product version chosen twice at the same moment
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"{product.name} v{version} already has a project. Each product version has one project.")
+    db.refresh(project)
+    audit.note(request, target_id=project.id,
+               summary=f"Created project {project.project_code} “{project.project_name}” for {product.name} v{version} ({category.name})"
+                       + (" (Add project: details saved, plans and questions next)" if body.wizard else ""))
+    if not body.wizard:  # from the wizard, the Admins are told when it finishes
+        _tell_admins_new_project(db, project, product)
+    return _many_out(db, [project])[0]
+
+
+def _check_questions(db: Session, product: Product) -> None:
+    """A project is created only for a product with 5-10 active survey questions (every survey needs them)."""
     from app.database.models import SurveyQuestion
     from app.api.surveys import MAX_QUESTIONS, MIN_QUESTIONS
     asked = db.query(SurveyQuestion).filter(SurveyQuestion.product_id == product.id, SurveyQuestion.is_active == 1).count()
@@ -330,26 +372,31 @@ def create_project(body: ProjectIn, request: Request, db: Session = Depends(get_
                         f"{MIN_QUESTIONS}-{MAX_QUESTIONS} survey questions before creating its project."
                         if asked < MIN_QUESTIONS else
                         f"{product.name} has {asked} survey questions: keep at most {MAX_QUESTIONS} before creating its project.")})
-    existing = db.query(Project).filter(Project.product_id == product.id, Project.product_version == version).first()
-    if existing is not None:
-        raise HTTPException(status_code=409, detail=f"{product.name} v{version} already has a project: {existing.project_code} "
-                                                    f"“{existing.project_name}”. Each product version has one project.")
-    try:
-        total = P._int(body.total_target, "Total consumer responses") if body.total_target not in (None, "") else P.product_total(product)
-    except P.PlanError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    project = Project(project_name=body.project_name, description=body.description, category_id=category.id,
-                      product_id=product.id, product_version=version, total_target=total)
-    db.add(project)
-    try:
+
+
+@router.put("/{project_id}/setup")
+def project_setup_step(project_id: int, body: SetupStepIn, request: Request, db: Session = Depends(get_db)):
+    """Add project wizard: Next saves the step reached (2 survey plans, 3 survey questions), so a refresh
+    or sign-out continues there; step None is "Create project": with a survey plan and 5-10 questions
+    the project is created (the Admins are told then)."""
+    _client(request)
+    project = _get(db, project_id)
+    if project.setup_step is None:
+        return _many_out(db, [project])[0]  # already created: nothing to continue
+    product = db.get(Product, project.product_id)
+    if body.step is None:
+        if not P.draft_plans(db, project.id):
+            raise HTTPException(status_code=400, detail="Add at least one survey plan before creating the project.")
+        if product is not None:
+            _check_questions(db, product)
+        project.setup_step = None
         db.commit()
-    except IntegrityError:  # the same product version chosen twice at the same moment
-        db.rollback()
-        raise HTTPException(status_code=409, detail=f"{product.name} v{version} already has a project. Each product version has one project.")
-    db.refresh(project)
-    audit.note(request, target_id=project.id,
-               summary=f"Created project {project.project_code} “{project.project_name}” for {product.name} v{version} ({category.name})")
-    _tell_admins_new_project(db, project, product)
+        audit.note(request, target_id=project.id, summary=f"Created project {project.project_code} “{project.project_name}” (Add project finished)")
+        if product is not None:
+            _tell_admins_new_project(db, project, product)
+    else:
+        project.setup_step = max(project.setup_step, body.step, 2)  # the furthest step reached
+        db.commit()
     return _many_out(db, [project])[0]
 
 
@@ -531,14 +578,12 @@ def recipe_steps(db: Session, product: Product, version: Optional[int]) -> list:
                   f"{applicable} recipe standard{'s' if applicable != 1 else ''}, all met." if ingredients and not failed else
                   f"{applicable} recipe standard{'s' if applicable != 1 else ''} set: the recipe is checked against them." if not ingredients else
                   f"{len(failed)} of {applicable} not met: " + ", ".join(f["name"] for f in failed[:3]) + ("…" if len(failed) > 3 else ""))
-    # A complete recipe also has its batch size (whole kg + description) and at least one process file.
-    from app.database.models import RecipeAttachment
+    # A complete recipe also has its batch size (whole kg + description). The production process
+    # (typed steps and / or process files) is optional.
     from app.services.recipe_tools import batch_weight_kg
     recipe = (saved.recipe if saved else None) or {}
     batch_ok = bool(recipe.get("batch_kg") or batch_weight_kg(recipe.get("batch_size"))) and bool(str(recipe.get("batch_size") or "").strip())
-    files = (db.query(RecipeAttachment).filter(RecipeAttachment.product_id == product.id,
-             or_(RecipeAttachment.recipe_version.is_(None), RecipeAttachment.recipe_version <= version)).count() if saved else 0)
-    missing = [m for m, ok in (("the batch size (weight in kg and description)", batch_ok), ("a process attachment", files > 0)) if not ok]
+    missing = [m for m, ok in (("the batch size (weight in kg and description)", batch_ok),) if not ok]
     recipe_detail = (f"Recipe v{version} · {saved.recipe_code or ''} · {len(ingredients)} ingredient{'s' if len(ingredients) != 1 else ''}".replace(" ·  ·", " ·")
                      if ingredients else "No recipe saved yet: add its ingredients (the recipe code is given when it is saved).")
     if ingredients and missing:
@@ -634,6 +679,8 @@ def _plans_state(db: Session, project: Project) -> dict:
     other_live = R.live_round(db, project.product_id) if product else None
     if product is None:
         problem = "The product of this project no longer exists."
+    elif project.setup_step is not None:
+        problem = "This project is still being created: finish Add project (survey plans and questions), then kick off."
     elif other_live is not None:
         problem = f"Survey {other_live.number} of {product.name} is still collecting responses."
     elif not reopened:
@@ -660,11 +707,20 @@ def _plans_state(db: Session, project: Project) -> dict:
         missing = next((c for c in checklist if not c["done"] and not c.get("optional")), None)
         if missing is not None:
             problem = f"{missing['label']}: {missing['detail']}"
-    # The first day Start survey accepts as the survey's (required) end date: the day after the last plan
-    # ends, never before today. The apps use it as the date picker's minimum.
-    earliest_end = max(P.earliest_survey_end(drafts) or date.today(), date.today())
+    # Kick off sets the survey's end date to the end date of its last survey plan: every plan needs
+    # both dates, and that last end can't already be over.
+    last_end = P.last_plan_end(drafts)
+    if drafts and not problem:
+        undated = next((p for p in drafts if not p.start_date or not p.end_date), None)
+        if undated is not None:
+            problem = f"Set the start and end dates of the survey plan “{undated.name}” (Edit), then kick off."
+        elif last_end and last_end[0] < date.today():
+            problem = (f"The last survey plan (“{last_end[1]}”) ended on {last_end[0]:%d %b %Y}: "
+                       "move its end date to today or later, then kick off.")
     return {"stage": "ended" if last else "draft", "round": round_info(last) if last else None,
-            "earliest_end_date": earliest_end.isoformat(),
+            # The project's survey end date once it kicks off: the last survey plan's end date.
+            "survey_end_date": last_end[0].isoformat() if last_end else None,
+            "survey_end_plan": last_end[1] if last_end else None,
             # Each project is independent: an older recipe's project keeps its own plans and survey
             # (a newer recipe has its own project), so it is managed the same way.
             # Before the next survey: its planned plans; otherwise the completed survey's plans (read-only history).
@@ -716,7 +772,7 @@ def add_project_plan(project_id: int, body: ActionPlanBody, request: Request, db
 
 
 class StartIn(BaseModel):
-    # YYYY-MM-DD, required (check_survey_end answers 400 without it): after the last survey plan ends
+    # Not used: kick off sets the survey's end date to the last survey plan's end date (older clients may still send one)
     due_date: Optional[str] = Field(default=None, max_length=10)
     note: Optional[str] = Field(default=None, max_length=1000)
 
@@ -731,14 +787,10 @@ def start_project_survey(project_id: int, body: StartIn, request: Request, db: S
         raise HTTPException(status_code=409, detail=state["start_problem"] or "This survey can't start now.")
     product = db.get(Product, project.product_id)
     drafts = P.draft_plans(db, project.id)
-    # The survey's end date is required, and strictly AFTER the day its last survey plan ends (checked on
-    # the server, whatever the client sends).
+    # Kick off: the survey ends when its last survey plan ends (whatever date a client sends).
+    due = P.last_plan_end(drafts)[0]
     try:
-        P.check_survey_end(body.due_date, drafts, required=True)
-    except P.PlanError as e:
-        raise HTTPException(status_code=e.status, detail=str(e))
-    try:
-        rnd = R.start_round(db, product, me, project.product_version, state["target"], body.due_date, body.note)
+        rnd = R.start_round(db, product, me, project.product_version, state["target"], due, body.note)
     except R.StandardsNotMet as e:
         raise HTTPException(status_code=409, detail={
             "code": "recipe_standards_not_met", "message": str(e), "recipe_version": e.version, "failed_standards": e.failures})
@@ -752,8 +804,8 @@ def start_project_survey(project_id: int, body: StartIn, request: Request, db: S
     db.commit()
     audit.note(request, target_id=project.id,
                summary=f"Started Survey {rnd.number} of {product.name} (v{rnd.recipe_version}) from project {project.project_code} "
-                       f"with {len(drafts)} plan(s), {rnd.target} consumers")
-    return {**_plans_state(db, project), "started": {"number": rnd.number, "target": rnd.target}}
+                       f"with {len(drafts)} plan(s), {rnd.target} consumers, ending {due:%d %b %Y}")
+    return {**_plans_state(db, project), "started": {"number": rnd.number, "target": rnd.target, "due_date": due.isoformat()}}
 
 
 @router.delete("/{project_id}")
@@ -810,12 +862,59 @@ def _admin(request: Request) -> dict:
 def admin_projects(request: Request, db: Session = Depends(get_db)):
     """Every project, read-only: the Admin reviews them and allocates the survey team to their plans."""
     _admin(request)
-    projects = db.query(Project).order_by(Project.created_at.desc(), Project.product_version.desc(), Project.id.desc()).all()
+    # A project still being created by the Super Admin (Add project wizard) isn't shown until it is created
+    projects = (db.query(Project).filter(Project.setup_step.is_(None))
+                .order_by(Project.created_at.desc(), Project.product_version.desc(), Project.id.desc()).all())
     rows = _many_out(db, projects)
     for r in rows:
         r.pop("can_delete", None)  # never offered to the Admin
     kpis = {"total": len(rows), **{k: sum(1 for r in rows if r["status"] == k) for k in STATUS_LABEL}}
     return {"kpis": kpis, "projects": rows}
+
+
+def _plan_team_step(p: dict) -> dict:
+    """One survey plan as a step of the Admin's team allocation: done when its team shares its target."""
+    staffed = bool(p.get("members"))
+    done = staffed and bool(p.get("allocation_complete"))
+    if not staffed:
+        detail = f"{p.get('target') or 0} consumer responses · no survey person allocated yet"
+    elif done:
+        detail = f"{len(p['members'])} survey person{'s' if len(p['members']) != 1 else ''} · {p.get('allocated')} of {p.get('target')} responses shared"
+    else:
+        detail = f"Shared {p.get('allocated') or 0} of {p.get('target') or 0} responses · {p.get('unallocated') or 0} left to share"
+    return {"key": p.get("code") or str(p["id"]), "plan_id": p["id"], "label": p.get("name") or p.get("code"), "done": done, "detail": detail}
+
+
+@admin_router.get("/team-todo")
+def admin_team_todo(request: Request, db: Session = Depends(get_db)):
+    """The Admin's dashboard list: projects whose survey plans still need their team allocated (or their
+    responses shared), with each plan as a step. Projects kicked off come first: they are collecting."""
+    _admin(request)
+    items = []
+    for project in (db.query(Project).filter(Project.closed_at.is_(None), Project.setup_step.is_(None))
+                    .order_by(Project.created_at.desc(), Project.id.desc())):
+        state = _plans_state(db, project)
+        if state["stage"] not in ("draft", "live") or not state.get("can_edit") or not state["plans"]:
+            continue
+        steps = [_plan_team_step(p) for p in state["plans"]]
+        if all(s["done"] for s in steps):
+            continue
+        product = db.get(Product, project.product_id)
+        category = db.get(Category, project.category_id)
+        live = state["stage"] == "live"
+        items.append({
+            "key": f"project-{project.id}",
+            "project": {"id": project.id, "code": project.project_code, "name": project.project_name},
+            "product": {"id": project.product_id, "name": product.name if product else ""},
+            "category": {"id": project.category_id, "name": category.name if category else ""},
+            "version": project.product_version, "kicked_off": live,
+            "status": "Collecting · team needed" if live else "Team needed",
+            "done": sum(1 for s in steps if s["done"]), "total": len(steps), "steps": steps,
+            "next": next(s for s in steps if not s["done"]),
+            "end_date": state.get("survey_end_date") or max((p["end_date"] for p in state["plans"] if p.get("end_date")), default=None),
+        })
+    items.sort(key=lambda i: not i["kicked_off"])
+    return {"items": items}
 
 
 @admin_router.get("/{project_id}")

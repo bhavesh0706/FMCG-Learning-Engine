@@ -69,12 +69,16 @@ export const projectOptions = () => data(api.get("/org/projects/options"));
 export const createProject = (body) => data(api.post("/org/projects", body));
 export const getProject = (id) => data(api.get(`/org/projects/${id}`));
 export const updateProject = (id, body) => data(api.put(`/org/projects/${id}`, body));
+// Add project wizard: the step reached (2 plans, 3 questions); null = Create project (finishes it)
+export const setProjectSetupStep = (id, step) => data(api.put(`/org/projects/${id}/setup`, { step }));
 export const endProject = (id) => data(api.post(`/org/projects/${id}/end`));
 export const deleteProject = (id) => data(api.delete(`/org/projects/${id}`));
 // Admin: projects read-only, and their survey plans (teams are allocated with allocatePlan)
 export const adminProjects = () => data(api.get("/admin/projects"));
 export const adminProject = (id) => data(api.get(`/admin/projects/${id}`));
 export const adminProjectPlans = (id) => data(api.get(`/admin/projects/${id}/plans`));
+// Admin dashboard: projects whose survey plans still need their team allocated
+export const adminTeamTodo = () => data(api.get("/admin/projects/team-todo"));
 // Edit response target: the project's total consumer responses (Super Admin only)
 export const setProjectTarget = (id, totalTarget) => data(api.put(`/org/projects/${id}/target`, { total_target: totalTarget }));
 // The project's Recipe plan (its action plans) and starting its survey: surveys start only from a project

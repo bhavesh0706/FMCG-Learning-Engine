@@ -1,6 +1,6 @@
 """Survey plans get a PLA### code numbered within their project: each project starts at PLA001."""
 
-from conftest import _unique, auth, make_user
+from conftest import PLAN_DATES, _unique, auth, make_user
 
 
 def _project(client, org):
@@ -16,7 +16,7 @@ def _project(client, org):
 def _add(client, org, prj, _label=None):
     """Adds a plan without a name (as the screens do): its name is its code."""
     before = {p["id"] for p in client.get(f"/org/projects/{prj}/plans", headers=auth(org)).json()["plans"]}
-    r = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={"target": 5, "cities": []})
+    r = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={**PLAN_DATES, "target": 5, "cities": []})
     assert r.status_code in (200, 201), r.text
     plan = next(p for p in r.json()["plans"] if p["id"] not in before)
     assert plan["name"] == plan["code"], "the plan's name is its code"

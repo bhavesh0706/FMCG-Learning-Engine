@@ -3184,6 +3184,7 @@ button.feedback-row:hover .row-chevron {
 }
 
 .dialog-title {
+  overflow-wrap: anywhere; /* long file or product names wrap inside the dialog */
   font-family: var(--font-display);
   font-size: 20px;
   font-weight: 700;
@@ -12322,10 +12323,16 @@ details.team-help > summary:hover {
   margin-left: 0;
 }
 
+/* Disabled: still not editable (grey box, no pointer), but a chosen value stays easy to read
+   (e.g. Add project's Category and Product, fixed by the product's setup). */
 .ss-trigger:disabled {
   cursor: not-allowed;
-  opacity: 0.6;
+  opacity: 1;
+  background: var(--bg);
+  color: var(--ink-2);
+  -webkit-text-fill-color: var(--ink-2);
 }
+.ss-trigger:disabled .ss-value.is-placeholder { color: var(--muted); -webkit-text-fill-color: var(--muted); }
 
 .ss-trigger:focus-visible {
   outline: none;
@@ -13272,6 +13279,8 @@ button.kpi-btn:hover { box-shadow: var(--shadow-md, 0 6px 18px rgba(0,0,0,.08));
 .rc-ingredients { --tone: #2f7489; --tone-soft: #e1f0f4; }
 .rc-costing { --tone: var(--pos); --tone-soft: var(--pos-soft); }
 .rc-process { --tone: #8a560c; --tone-soft: #fbf1e1; }
+/* Production process: the typed steps, then the attached process files, in one box */
+.process-files-label { display: flex; align-items: center; gap: 8px; margin: 16px 0 8px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
 .rc-attach { --tone: #7a3e8f; --tone-soft: #f3e9f7; }
 .rc-notes { --tone: #4a6a3c; --tone-soft: #ecf3e6; }
 .rc-history { --tone: #44508a; --tone-soft: #eaedf8; }
@@ -13333,7 +13342,7 @@ button.kpi-btn:hover { box-shadow: var(--shadow-md, 0 6px 18px rgba(0,0,0,.08));
 .std-empty strong { color: var(--ink); }
 .std-product-rules { padding-top: 4px; }
 .std-product-rules .std-results li { border-left: 3px solid var(--tone); }
-.std-add { margin-top: 10px; }
+.std-add { margin-top: 10px; justify-self: start; } /* a normal-size button, not the full card width */
 @media (max-width: 900px) { .std-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } .std-kinds { grid-template-columns: 1fr; } }
 .org-recipe .recipe, .pc .recipe { max-width: none; }
 
@@ -13452,6 +13461,10 @@ code, .is-code, .om-context-chip.is-code, input, textarea, select, option { text
 /* Dialog titles are sentences with names in them ("Remove “recipe.pdf”?", "Delete the active
    survey plan first"): written as they are, not every word capitalised. */
 .dialog-title, .modal-head h2 { text-transform: none; }
+/* The name to type when confirming a delete is shown exactly as saved ("brownie", not "Brownie"):
+   the box only accepts the name as it is stored. */
+.field-label strong { text-transform: none; }
+.modal-head h2 { overflow-wrap: anywhere; }
 
 /* Approved ingredients (Recipe standards) and recipe sources */
 .appr { display: grid; gap: 8px; margin: 6px 0 18px; padding-top: 12px; border-top: 1px solid var(--line); }
@@ -13766,3 +13779,138 @@ code, .is-code, .om-context-chip.is-code, input, textarea, select, option { text
   border-color: var(--neg);
   box-shadow: 0 0 0 3px rgba(200, 65, 79, 0.14);
 }
+
+/* ---------- Colour keys: what each colour means, where it is first seen ---------- */
+/* Products: a dot in each filter chip, in its card's colour (the filters are the key). */
+.state-dot {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-right: 7px;
+  border-radius: 50%;
+  vertical-align: 1px;
+}
+
+.state-dot.is-live { background: #e0a628; box-shadow: 0 0 0 2px #fdf1d6; }
+.state-dot.is-ended { background: #2e9e5e; box-shadow: 0 0 0 2px #e3f6ea; }
+.state-dot.is-pending { background: #8a9bb0; box-shadow: 0 0 0 2px #eaf0f7; }
+
+/* Categories: one slim line of real mini chips with their meaning (components/ColorLegend.jsx). */
+.color-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.color-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.color-legend-swatch {
+  display: inline-flex;
+}
+
+.color-legend .version-chip {
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.color-legend .version-chip.is-latest {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+}
+
+.color-legend .round-chip {
+  height: 18px;
+  padding: 0 8px;
+  gap: 5px;
+  font-size: 11px;
+}
+
+.color-legend .round-chip.is-live::before {
+  width: 6px;
+  height: 6px;
+}
+
+/* Kick off confirmation: the question, then the survey and the end date it gets from the last plan */
+.kickoff-question { margin: 0 0 12px; font-size: 15px; font-weight: 600; color: var(--ink); }
+.kickoff-facts { display: grid; gap: 6px; margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2, #f6f8fb); }
+.kickoff-facts div { display: flex; gap: 12px; align-items: baseline; }
+.kickoff-facts dt { flex: none; width: 70px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.02em; }
+.kickoff-facts dd { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
+.kickoff-facts dd .muted { font-weight: 400; }
+
+/* Admin "Allocate your team" and survey person "Assigned to you": the setup list's style */
+.status-chip.is-live { background: #fdf1d6; color: #8a5a00; }
+.role-todo { margin-bottom: 18px; }
+.survey-panel .role-todo { margin: 0 0 22px; box-shadow: none; }
+
+/* Take survey > Product: the chosen product and the project it is surveyed for */
+.project-details-box { margin-top: 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--brand-soft) 45%, var(--surface)); }
+.project-details-box h3 { margin: 0 0 10px; font-size: 15px; color: var(--ink); }
+.pd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 18px; margin: 0; }
+.pd-grid div { min-width: 0; }
+.pd-grid dt { font-size: 11.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+.pd-grid dd { margin: 2px 0 0; font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
+.pd-code { margin-left: 8px; padding: 1px 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line); font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.pd-none { margin: 10px 0 0; }
+
+/* Take survey > Respondent: the consumer's location in its own box, apart from the consumer's details */
+.consumer-place { margin-top: 18px; padding: 14px 16px 16px; border-radius: 14px; border: 1px dashed color-mix(in srgb, #2d7d8c 45%, var(--line)); background: #eef7f8; }
+.consumer-place-head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
+.consumer-place-head h3 { margin: 0; font-size: 14.5px; color: var(--ink); }
+.consumer-place-head p { margin: 2px 0 0; }
+.consumer-place-icon { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: #fff; color: #2d7d8c; border: 1px solid color-mix(in srgb, #2d7d8c 30%, transparent); }
+.consumer-place .place-summary { background: #fff; }
+
+/* Survey taken by: the survey person, the consumer group and where the survey is taken */
+.survey-by-person { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; padding: 10px 12px; border-radius: 12px; background: var(--bg); }
+.survey-by-person > span:last-child { display: grid; }
+.survey-by-avatar { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--brand); color: #fff; font-weight: 800; }
+.survey-by .field { margin-bottom: 14px; }
+
+/* Take survey: "Assigned to you" as a compact list, so the product pickers stay in view */
+.assigned-compact { margin: 0 0 20px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.assigned-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.assigned-head h2 { margin: 0; font-size: 14.5px; color: var(--ink); }
+.assigned-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.assigned-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px;
+  padding: 7px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); }
+.assigned-main { display: grid; min-width: 0; }
+.assigned-main strong, .assigned-main span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.assigned-main strong { font-size: 13.5px; color: var(--ink); }
+.assigned-count { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.assigned-bar { width: 56px; height: 5px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.assigned-bar span { display: block; height: 100%; background: var(--brand); }
+.assigned-list .btn-sm { padding-inline: 14px; }
+.assigned-more { margin-top: 6px; font-size: 13px; }
+@media (max-width: 560px) {
+  .assigned-bar { display: none; }
+  .assigned-list li { gap: 8px; }
+}
+/* Approved ingredients: pick from the ingredient master */
+.appr-add { align-items: center; gap: 12px; }
+.ing-pick { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 6px; max-height: 280px; overflow-y: auto; }
+.ing-pick-item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; font-size: 14px; }
+.ing-pick-item.is-on { border-color: var(--brand); background: var(--brand-soft, #e4eff7); font-weight: 600; }
+.ing-pick-item input { accent-color: var(--brand); }
+.ing-pick-empty { grid-column: 1 / -1; padding: 8px 2px; }
+.ing-new { display: grid; gap: 6px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ing-new-row { display: flex; gap: 8px; } .ing-new-row .input { flex: 1; }
+.ing-chosen { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.ing-new-tag { margin-left: 6px; font-size: 11px; font-style: normal; font-weight: 700; color: #1e7a46; }

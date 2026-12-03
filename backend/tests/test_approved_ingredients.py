@@ -46,3 +46,20 @@ def test_recipes_to_start_from(client, db):
     sources = client.get(f"/products/{b.id}/recipe/sources", headers=auth(org)).json()["sources"]
     assert any(s["product_id"] == a.id and s["recipe"]["ingredients"] for s in sources)
     assert not any(s["product_id"] == b.id for s in sources)
+
+
+def test_ingredients_are_saved_in_the_ingredient_master(client, db):
+    from conftest import _unique, auth, make_user
+
+    from app.services.lov import seed_lov
+
+    seed_lov()
+    org = make_user(db, role="client")
+    cid = client.post("/categories", headers=auth(org), json={"name": _unique("Spices ")}).json()["id"]
+    pid = client.post("/products", headers=auth(org), json={"category_id": cid, "name": _unique("Masala ")}).json()["id"]
+    new = _unique("Kashmiri chilli ")
+    r = client.put(f"/products/{pid}/approved-ingredients", headers=auth(org), json={"ingredients": [new, "  salt  ", "Salt"]})
+    assert r.status_code == 200, r.text
+    names = [v["label"] for v in client.get("/lov", headers=auth(org)).json()["INGREDIENT"]["values"]]
+    assert new in names, "a new approved ingredient is saved in Master > Ingredient"
+    assert sum(1 for n in names if n.lower() == "salt") == 1, "never twice (case and spaces ignored)"

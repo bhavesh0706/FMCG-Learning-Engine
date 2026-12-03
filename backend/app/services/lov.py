@@ -16,6 +16,9 @@ from app.database.models import OtherMasterData, OtherMasterName
 
 # code, name, is_system, [(data_code, data_value, extra), ...]
 DEFAULTS = [
+    # Every ingredient the organization uses: approved ingredients are chosen from it, and an
+    # ingredient added in a product is saved here automatically (services/ingredient_master.py).
+    ("INGREDIENT", "Ingredient", 0, []),
     ("USAGE_PERIOD", "Usage period", 0, [
         ("last_week", "Less than 7 days", None),
         ("last_month", "For the past 1 month", None),
@@ -150,6 +153,9 @@ def seed_lov() -> int:
                     added += 1
         added += _seed_geo(db)
         added += _seed_units(db)
+        from app.services.ingredient_master import seed_from_products
+
+        added += seed_from_products(db)
         db.commit()
     finally:
         db.close()

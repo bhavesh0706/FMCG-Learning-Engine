@@ -1,6 +1,7 @@
 // Must stay the first import: it adds the sign-in token to every API client.
 import { getSession, onSessionChange, refreshMe, signOut } from "./services/auth";
 import Breadcrumb from "./components/Breadcrumb";
+import { AllocateTeamSection } from "./components/RoleTodo";
 import { Component, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useDropzone } from "react-dropzone";
 import "./App.css";
@@ -2006,6 +2007,9 @@ function HomeDashboard({
           </span>
         </div>
       </div>
+
+      {/* Admin: the projects whose survey plans still need a team (like the Super Admin's setup list) */}
+      {!canSurvey && <AllocateTeamSection onOpenProject={(id) => navigate(`projects/${id}`)} />}
 
       <div className="home-grid">
         {/* ---------------- Products table ---------------- */}

@@ -1,7 +1,7 @@
 """Recipe plans and action plans: planning per product, several plans per round,
 team members allocated to cities (enforced), and plans carried to new recipe versions."""
 
-from conftest import attach_process_file, start_project, staff_project, recipe_change  # noqa: F401
+from conftest import PLAN_DATES, attach_process_file, recipe_change, staff_project, start_project  # noqa: F401
 from conftest import _unique, auth, day, make_user
 
 from app.database.models import ActionPlan, ProductAssignment, SurveyResponse
@@ -54,13 +54,13 @@ def test_several_action_plans_with_their_own_teams_and_cities(client, db, admin)
     plans = client.get(f"/products/{pid}/action-plans", headers=auth(org)).json()
     assert [p["name"] for p in plans["plans"]] == ["Main plan"] and plans["plans"][0]["target"] == 20, "the round starts from the recipe plan"
     main = plans["plans"][0]["id"]
-    client.put(f"/action-plans/{main}", headers=auth(org), json={"name": "Delhi team", "target": 10, "cities": ["Delhi"],
+    client.put(f"/action-plans/{main}", headers=auth(org), json={**PLAN_DATES, "name": "Delhi team", "target": 10, "cities": ["Delhi"],
                                                                 "start_date": day(1), "end_date": day(10)})
     mumbai = client.post(f"/products/{pid}/action-plans", headers=auth(org),
-                         json={"name": "Mumbai team", "target": 8, "persons_needed": 1, "cities": ["Mumbai"], "end_date": day(30)})
+                         json={**PLAN_DATES, "name": "Mumbai team", "target": 8, "persons_needed": 1, "cities": ["Mumbai"], "end_date": day(30)})
     assert mumbai.status_code == 201
     mumbai = mumbai.json()["plan"]["id"]
-    assert client.post(f"/products/{pid}/action-plans", headers=auth(admin), json={"name": "X", "target": 1}).status_code == 403
+    assert client.post(f"/products/{pid}/action-plans", headers=auth(admin), json={**PLAN_DATES, "name": "X", "target": 1}).status_code == 403
     assert client.put(f"/admin/action-plans/{main}/members", headers=auth(org), json={"members": []}).status_code == 403
     # Admin allocates: A -> Delhi, B -> Mumbai
     assert client.put(f"/admin/action-plans/{main}/members", headers=auth(admin), json={"members": [{"user_id": a.id, "cities": ["delhi"]}]}).status_code == 200
@@ -99,7 +99,7 @@ def test_a_new_recipe_version_copies_the_action_plans(client, db, admin):
     _ready(client, org, pid)
     first = client.post(f"/org/products/{pid}/rounds", headers=auth(org), json={}).json()["round"]
     plan = client.get(f"/products/{pid}/action-plans", headers=auth(org)).json()["plans"][0]["id"]
-    client.put(f"/action-plans/{plan}", headers=auth(org), json={"name": "Delhi team", "target": 5, "cities": ["Delhi"],
+    client.put(f"/action-plans/{plan}", headers=auth(org), json={**PLAN_DATES, "name": "Delhi team", "target": 5, "cities": ["Delhi"],
                                                                 "start_date": "2030-11-01", "end_date": "2030-11-15"})
     client.put(f"/admin/action-plans/{plan}/members", headers=auth(admin), json={"members": [{"user_id": a.id}]})
     started = _survey(client, a, pid, "Delhi")
@@ -118,7 +118,7 @@ def test_a_new_recipe_version_copies_the_action_plans(client, db, admin):
     assert [m["user_id"] for m in copied["members"]] == [a.id] and copied["members"][0]["cities"] == ["Delhi"]
     old = client.get(f"/products/{pid}/action-plans?round=1", headers=auth(org)).json()
     assert old["plans"][0]["recipe_version"] == first["recipe_version"] and old["plans"][0]["done"] == 1 and not old["can_edit"]
-    assert client.put(f"/action-plans/{plan}", headers=auth(org), json={"name": "X", "target": 1}).status_code == 409, "history stays"
+    assert client.put(f"/action-plans/{plan}", headers=auth(org), json={**PLAN_DATES, "name": "X", "target": 1}).status_code == 409, "history stays"
     assert db.query(ActionPlan).filter(ActionPlan.product_id == pid).count() == 2
 
 
@@ -128,8 +128,8 @@ def test_the_report_lists_each_plans_team_and_their_surveys(client, db, admin):
     _ready(client, org, pid)
     client.post(f"/org/products/{pid}/rounds", headers=auth(org), json={})
     delhi = client.get(f"/products/{pid}/action-plans", headers=auth(org)).json()["plans"][0]["id"]
-    client.put(f"/action-plans/{delhi}", headers=auth(org), json={"name": "Main plan", "target": 6, "cities": ["Delhi"]})
-    mumbai = client.post(f"/products/{pid}/action-plans", headers=auth(org), json={"name": "Mumbai team", "target": 4, "cities": ["Mumbai"]}).json()["plan"]["id"]
+    client.put(f"/action-plans/{delhi}", headers=auth(org), json={**PLAN_DATES, "name": "Main plan", "target": 6, "cities": ["Delhi"]})
+    mumbai = client.post(f"/products/{pid}/action-plans", headers=auth(org), json={**PLAN_DATES, "name": "Mumbai team", "target": 4, "cities": ["Mumbai"]}).json()["plan"]["id"]
     client.put(f"/admin/action-plans/{delhi}/members", headers=auth(admin), json={"members": [{"user_id": a.id}]})
     client.put(f"/admin/action-plans/{mumbai}/members", headers=auth(admin), json={"members": [{"user_id": b.id}]})
     assert _survey(client, a, pid, "Delhi").status_code == 201
@@ -161,8 +161,8 @@ def test_a_survey_person_can_work_in_several_plans_of_a_survey(client, db, admin
     _ready(client, org, pid)
     client.post(f"/org/products/{pid}/rounds", headers=auth(org), json={})
     main = client.get(f"/products/{pid}/action-plans", headers=auth(org)).json()["plans"][0]["id"]
-    client.put(f"/action-plans/{main}", headers=auth(org), json={"name": "Main plan", "target": 10, "cities": ["Greater Noida"]})
-    hyd = client.post(f"/products/{pid}/action-plans", headers=auth(org), json={"name": "Hyd team", "target": 5, "cities": ["Hyderabad"]}).json()["plan"]["id"]
+    client.put(f"/action-plans/{main}", headers=auth(org), json={**PLAN_DATES, "name": "Main plan", "target": 10, "cities": ["Greater Noida"]})
+    hyd = client.post(f"/products/{pid}/action-plans", headers=auth(org), json={**PLAN_DATES, "name": "Hyd team", "target": 5, "cities": ["Hyderabad"]}).json()["plan"]["id"]
     assert client.put(f"/admin/action-plans/{main}/members", headers=auth(admin), json={"members": [{"user_id": a.id}]}).status_code == 200
     both = client.put(f"/admin/action-plans/{hyd}/members", headers=auth(admin), json={"members": [{"user_id": a.id}]})
     assert both.status_code == 200, both.text
@@ -198,27 +198,27 @@ def test_survey_plans_never_add_up_to_more_than_the_projects_target(client, db):
     for bad in (5.5, -5, 0, "5.5", "+5", "abc", "1e2", True):
         r = client.put(f"/org/projects/{proj}/target", headers=auth(org), json={"total_target": bad})
         assert r.status_code == 400 and "whole number" in r.json()["detail"], (bad, r.text)
-    first = client.post(f"/org/projects/{proj}/plans", headers=auth(org), json={"name": "Delhi team", "target": 20})
+    first = client.post(f"/org/projects/{proj}/plans", headers=auth(org), json={**PLAN_DATES, "name": "Delhi team", "target": 20})
     assert first.status_code == 201 and first.json()["total_target"] == 30 and first.json()["planned"] == 20
     for bad in (5.5, -5, 0, "7.25", "x"):
-        r = client.post(f"/org/projects/{proj}/plans", headers=auth(org), json={"name": "Bad", "target": bad})
+        r = client.post(f"/org/projects/{proj}/plans", headers=auth(org), json={**PLAN_DATES, "name": "Bad", "target": bad})
         assert r.status_code == 400 and "whole number" in r.json()["detail"], (bad, r.text)
-    over = client.post(f"/org/projects/{proj}/plans", headers=auth(org), json={"name": "Hyd team", "target": 90})
+    over = client.post(f"/org/projects/{proj}/plans", headers=auth(org), json={**PLAN_DATES, "name": "Hyd team", "target": 90})
     assert over.status_code == 409 and "at most 10" in over.json()["detail"] and "raise the target first" in over.json()["detail"]
-    ok = client.post(f"/org/projects/{proj}/plans", headers=auth(org), json={"name": "Hyd team", "target": 10}).json()
+    ok = client.post(f"/org/projects/{proj}/plans", headers=auth(org), json={**PLAN_DATES, "name": "Hyd team", "target": 10}).json()
     hyd = next(p["id"] for p in ok["plans"] if p["name"] == "Hyd team")
-    assert client.put(f"/action-plans/{hyd}", headers=auth(org), json={"name": "Hyd team", "target": 11}).status_code == 409
-    assert client.put(f"/action-plans/{hyd}", headers=auth(org), json={"name": "Hyd team", "target": 8}).status_code == 200
+    assert client.put(f"/action-plans/{hyd}", headers=auth(org), json={**PLAN_DATES, "name": "Hyd team", "target": 11}).status_code == 409
+    assert client.put(f"/action-plans/{hyd}", headers=auth(org), json={**PLAN_DATES, "name": "Hyd team", "target": 8}).status_code == 200
 
     # Never below what the plans already commit (28); raising it lets a plan grow.
     low = client.put(f"/org/projects/{proj}/target", headers=auth(org), json={"total_target": 27})
     assert low.status_code == 409 and "can't go below 28" in low.json()["detail"]
     assert client.put(f"/org/projects/{proj}/target", headers=auth(org), json={"total_target": 100}).json()["total_target"] == 100
-    assert client.put(f"/action-plans/{hyd}", headers=auth(org), json={"name": "Hyd team", "target": 80}).status_code == 200
+    assert client.put(f"/action-plans/{hyd}", headers=auth(org), json={**PLAN_DATES, "name": "Hyd team", "target": 80}).status_code == 200
     started = start_project(client, db, proj, auth(org), {})
     assert started.status_code == 200 and started.json()["round"]["target"] == 100
     # While the survey runs the same cap applies; an Admin can't change the target.
-    late = client.post(f"/org/projects/{proj}/plans", headers=auth(org), json={"name": "Extra", "target": 1})
+    late = client.post(f"/org/projects/{proj}/plans", headers=auth(org), json={**PLAN_DATES, "name": "Extra", "target": 1})
     assert late.status_code == 409 and "at most 0" in late.json()["detail"]
     admin = make_user(db, role="admin")
     assert client.put(f"/org/projects/{proj}/target", headers=auth(admin), json={"total_target": 200}).status_code == 403

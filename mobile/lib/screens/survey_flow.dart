@@ -164,6 +164,10 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
   String? _autoLocationText;
 
   int _step = 0;
+  // The first screen for a survey person with projects kicked off for them: "Assigned to you".
+  // Next (or Take on a project) moves on to Choose a category / the project's product.
+  bool _assignedDone = false;
+  bool get _showAssigned => _step == 0 && !_assignedDone && widget.startProduct == null && _myPlans.isNotEmpty;
   String? _error;
   bool _submitting = false;
 
@@ -416,6 +420,11 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
 
   Future<void> _back() async {
     _hideKeyboard();
+    // Choose a category -> back to "Assigned to you" (the first screen)
+    if (_step == 0 && _assignedDone && widget.startProduct == null && _myPlans.isNotEmpty) {
+      setState(() => _assignedDone = false);
+      return;
+    }
     if (_step == 0 || (widget.startProduct != null && _step == 2)) {
       if (!_hasEntries || await _confirmLeave()) {
         if (mounted) Navigator.of(context).pop();
@@ -856,6 +865,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
      ================================================================ */
 
   String get _title {
+    if (_showAssigned) return 'Assigned to you';
     if (_step == 0) return 'Choose a category';
     if (_step == 1) return 'Choose a product';
     if (_step == 2) return 'Respondent';
@@ -877,8 +887,8 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
           backgroundColor: AppColors.bg,
           surfaceTintColor: Colors.transparent,
           leading: IconButton(
-            icon: Icon(_step == 0 ? Icons.close_rounded : Icons.arrow_back_rounded),
-            tooltip: _step == 0 ? 'Close' : 'Back',
+            icon: Icon(_step == 0 && !(_assignedDone && _myPlans.isNotEmpty && widget.startProduct == null) ? Icons.close_rounded : Icons.arrow_back_rounded),
+            tooltip: _step == 0 && !(_assignedDone && _myPlans.isNotEmpty && widget.startProduct == null) ? 'Close' : 'Back',
             onPressed: _back,
           ),
           title: Text(_title, style: const TextStyle(fontFamily: kDisplayFont, fontSize: 18, fontWeight: FontWeight.w700)),
@@ -916,6 +926,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
         action: FilledButton.icon(onPressed: _loadCatalog, icon: const Icon(Icons.refresh_rounded), label: const Text('Try again')),
       );
     }
+    if (_showAssigned) return _assignedStep();
     if (_step == 0) return _categoryStep();
     if (_step == 1) return _productStep();
     if (_step == 2) return _respondentStep();
@@ -925,6 +936,22 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
   }
 
   Widget? _bottomBar() {
+    if (!_loadingCatalog && _showAssigned) {
+      return SafeArea(
+        top: false,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+          decoration: BoxDecoration(color: AppColors.surface, border: Border(top: BorderSide(color: AppColors.line))),
+          child: SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              onPressed: () => setState(() => _assignedDone = true),
+              child: const Text('Next: choose the product'),
+            ),
+          ),
+        ),
+      );
+    }
     if (_loadingCatalog || _step < 2) return null;
     final isReview = _step == _reviewStep;
     // Keyboard open: the bar sits on top of it, so a slimmer bar and no home-indicator padding.
@@ -961,6 +988,85 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
         ),
       ),
     );
+  }
+
+  /* ---------------- 0. Assigned to you ---------------- */
+
+  /// The projects kicked off for this survey person, before choosing a category: Take opens the
+  /// project's product straight away (web: RoleTodo.jsx AssignedToYou).
+  Widget _assignedStep() {
+    int left(Json p) => intOf(p['my_target']) == 0 ? 1 : intOf(p['my_target']) - intOf(p['my_done']);
+    final plans = [..._myPlans]..sort((a, b) => (left(b) > 0 ? 1 : 0).compareTo(left(a) > 0 ? 1 : 0));
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+      children: [
+        Text('${plans.length} project${plans.length == 1 ? '' : 's'} collecting for you. Take one, or tap Next to choose the product yourself.',
+            style: TextStyle(fontSize: 13.5, color: AppColors.muted)),
+        const SizedBox(height: 12),
+        for (final p in plans) _assignedCard(p),
+      ],
+    );
+  }
+
+  Widget _assignedCard(Json p) {
+    final project = p['project'] is Map ? Map<String, dynamic>.from(p['project'] as Map) : const <String, dynamic>{};
+    final target = intOf(p['my_target']);
+    final done = intOf(p['my_done']);
+    final finished = target > 0 && done >= target;
+    final cities = (p['cities'] is List ? (p['cities'] as List) : const []).map((c) => '$c').toList();
+    final until = _shortDay(p['due_date'] ?? p['end_date']);
+    final product = _products.where((x) => x.id == intOf(p['product_id'])).firstOrNull;
+    Future<void> take() async {
+      if (product == null) return;
+      setState(() {
+        _assignedDone = true;
+        _categoryId = product.categoryId;
+      });
+      await _chooseProduct(product);
+      // The recipe version the project tests, when the product has several in fieldwork
+      final v = product.surveyVersions.where((x) => x.version == intOf(p['recipe_version'])).firstOrNull;
+      if (v != null && mounted) setState(() => _version = v);
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.line)),
+      child: Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(project.isEmpty ? '${p['product_name'] ?? ''}' : '${project['code']} · ${project['name']}',
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.ink)),
+            const SizedBox(height: 2),
+            Text(
+              [
+                '${p['product_name'] ?? ''}',
+                if (p['recipe_version'] != null) 'v${p['recipe_version']}',
+                cities.isEmpty ? 'any city' : cities.join(', '),
+                if (until.isNotEmpty) 'until $until',
+              ].join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12.5, color: AppColors.muted),
+            ),
+            const SizedBox(height: 4),
+            Text(target > 0 ? '$done of $target responses taken' : '$done responses taken',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.ink2)),
+          ]),
+        ),
+        const SizedBox(width: 8),
+        finished
+            ? Text('Done', style: TextStyle(color: AppColors.pos, fontWeight: FontWeight.w800))
+            : FilledButton(onPressed: product == null || !product.surveyReady ? null : take, child: const Text('Take')),
+      ]),
+    );
+  }
+
+  static String _shortDay(dynamic iso) {
+    final d = DateTime.tryParse('${iso ?? ''}');
+    if (d == null) return '';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${d.day} ${months[d.month - 1]} ${d.year}';
   }
 
   /* ---------------- 1. Category ---------------- */
@@ -1027,6 +1133,44 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
     );
   }
 
+  /// The chosen product (name and product code) and the project it is surveyed for, matched by the
+  /// recipe version being tested (web: ProjectDetailsBox).
+  Widget _projectDetails() {
+    final p = _product;
+    if (p == null) return const SizedBox.shrink();
+    final version = _version?.version ?? p.defaultVersion?.version;
+    Json? plan;
+    for (final x in _myPlans) {
+      if (intOf(x['product_id']) == p.id && (version == null || x['recipe_version'] == null || intOf(x['recipe_version']) == version)) {
+        plan = x;
+        break;
+      }
+    }
+    final project = plan?['project'] is Map ? Map<String, dynamic>.from(plan!['project'] as Map) : const <String, dynamic>{};
+    Widget row(String label, String value) => Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(width: 104, child: Text(label, style: TextStyle(fontSize: 12.5, color: AppColors.muted, fontWeight: FontWeight.w600))),
+            Expanded(child: Text(value, style: TextStyle(fontSize: 13.5, color: AppColors.ink, fontWeight: FontWeight.w600))),
+          ]),
+        );
+    final target = intOf(plan?['my_target']);
+    final done = intOf(plan?['my_done']);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      decoration: BoxDecoration(color: AppColors.brandSoft, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.line)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Project details', style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.ink)),
+        row('Product', p.sku.isEmpty ? p.name : '${p.name} · ${p.sku}'),
+        if (version != null) row('Recipe', 'Recipe v$version'),
+        if (project.isNotEmpty) row('Project', '${project['code']} · ${project['name']}'),
+        if (plan != null) row('Survey plan', '${plan['plan_name'] ?? ''}'),
+        if (target > 0) row('Your responses', '$done of $target taken · ${(target - done).clamp(0, target)} to go'),
+      ]),
+    );
+  }
+
   /* ---------------- 3. Respondent ---------------- */
 
   Widget _respondentStep() {
@@ -1035,7 +1179,8 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
         _banner(),
-        const _SectionLabel('Customer details'),
+        _projectDetails(),
+        const _SectionLabel('Consumer details'),
         _field(_name, 'Full name *', capitalization: TextCapitalization.words, autofill: const [AutofillHints.name]),
         _field(_mobile, 'Mobile (optional)', keyboard: TextInputType.phone, hint: '98765 43210'),
         Row(
@@ -1097,7 +1242,6 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
               style: TextStyle(fontSize: 13.5, color: AppColors.ink, height: 1.35),
             ),
           ),
-        ..._customerPlace(),
         _field(_address, 'Address (optional)', capitalization: TextCapitalization.sentences),
         for (final (key, label) in const [('respondent_type', 'Respondent type'), ('occupation', 'Occupation'), ('sec_class', 'Class (SEC)')])
           Padding(
@@ -1124,24 +1268,54 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
               }),
             ),
           ),
-        const _SectionLabel('This survey'),
+        // Where the consumer is: its own tinted box, apart from the consumer's details
+        Container(
+          margin: const EdgeInsets.only(bottom: 16),
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+          decoration: BoxDecoration(
+            color: AppColors.infoSoft,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.infoLine),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Icon(Icons.place_outlined, size: 20, color: AppColors.info),
+              const SizedBox(width: 8),
+              Text("Consumer's location", style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.ink)),
+            ]),
+            Padding(
+              padding: const EdgeInsets.only(top: 2, bottom: 10),
+              child: Text("Country, state, city and area: from this phone's location, or chosen here.",
+                  style: TextStyle(fontSize: 12.5, color: AppColors.muted)),
+            ),
+            ..._customerPlace(),
+          ]),
+        ),
+        const _SectionLabel('Survey taken by'),
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: _planAudience != null
               // Set by the survey plan: fixed (the server uses the plan's audience too)
               ? Text.rich(TextSpan(children: [
-                  TextSpan(text: _planAudience == 'internal' ? 'Internal' : 'External',
+                  TextSpan(text: _planAudience == 'internal' ? 'Internal (staff, family)' : 'External consumer',
                       style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.ink)),
-                  TextSpan(text: ' · set by the survey plan “${_myPlan?['plan_name'] ?? ''}”', style: TextStyle(color: AppColors.muted)),
+                  TextSpan(text: ' only · set by the survey plan “${_myPlan?['plan_name'] ?? ''}”', style: TextStyle(color: AppColors.muted)),
                 ]))
-              : SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'external', label: Text('External')),
-                    ButtonSegment(value: 'internal', label: Text('Internal')),
-                  ],
-                  selected: {_audience},
-                  onSelectionChanged: (s) => setState(() => _audience = s.first),
-                ),
+              : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Consumer group', style: TextStyle(fontSize: 12.5, color: AppColors.muted, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 6),
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'external', label: Text('External consumer')),
+                      ButtonSegment(value: 'internal', label: Text('Internal (staff, family)')),
+                    ],
+                    selected: {_audience},
+                    onSelectionChanged: (s) => setState(() => _audience = s.first),
+                  ),
+                  const SizedBox(height: 4),
+                  Text('External: a real consumer from the market. Internal: our own staff, their family or friends.',
+                      style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                ]),
         ),
         if (Session.user.value != null)
           Padding(
@@ -1152,7 +1326,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text.rich(TextSpan(children: [
-                    TextSpan(text: 'Surveyed by ', style: TextStyle(color: AppColors.muted)),
+                    TextSpan(text: 'Survey person: ', style: TextStyle(color: AppColors.muted)),
                     TextSpan(text: _executive.text, style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.ink)),
                   ])),
                 ),
@@ -1161,7 +1335,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
           )
         else
           _field(_executive, 'Your name (executive) *', capitalization: TextCapitalization.words),
-        _field(_surveyLocation, 'Survey location *', capitalization: TextCapitalization.words, hint: 'e.g. D-Mart, Andheri West',
+        _field(_surveyLocation, 'Where the survey is taken *', capitalization: TextCapitalization.words, hint: 'e.g. D-Mart, Andheri West',
             action: TextInputAction.done),
         const SizedBox(height: 12),
         const SizedBox(height: 16),
@@ -1257,7 +1431,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(color: AppColors.brandSoft, borderRadius: BorderRadius.circular(12), border: Border.all(color: AppColors.line)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text("Customer's place (from this phone's location)", style: TextStyle(fontSize: 12, color: AppColors.muted, fontWeight: FontWeight.w600)),
+            Text("From this phone's location", style: TextStyle(fontSize: 12, color: AppColors.muted, fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
             Text(
               where.isEmpty ? 'GPS position kept: the address is added when you are back online.' : [area, where].where((x) => x.isNotEmpty).join(', '),

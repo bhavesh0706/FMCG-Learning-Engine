@@ -56,6 +56,7 @@ class CatalogProduct {
     required this.responsesCollected,
     required this.minResponses,
     this.surveyVersions = const [],
+    this.sku = '',
   });
 
   final int id;
@@ -66,6 +67,7 @@ class CatalogProduct {
   final bool surveyReady;
   final int responsesCollected;
   final int minResponses;
+  final String sku; // the product code, e.g. PIPI-0987
   // Versions in fieldwork, oldest first. Empty for a product never surveyed (the
   // server then files the survey under its first round).
   final List<ProductVersion> surveyVersions;
@@ -88,6 +90,7 @@ class CatalogProduct {
         surveyReady: j['survey_ready'] == true,
         responsesCollected: _int(j['responses_collected']),
         minResponses: _int(j['min_responses'], 10),
+        sku: '${j['sku'] ?? ''}',
         surveyVersions: [
           for (final v in (j['survey_versions'] is List ? j['survey_versions'] as List : const []))
             if (v is Map) ProductVersion.fromJson(Map<String, dynamic>.from(v)),

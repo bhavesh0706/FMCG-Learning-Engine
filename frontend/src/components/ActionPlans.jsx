@@ -45,11 +45,15 @@ export const wholeNumberProblem = (value, label = "Consumer responses") => {
   return "";
 };
 
-export const planProblem = (form, needTarget = false) => {
+export const planProblem = (form, needTarget = false, needDates = false) => {
   if (needTarget || String(form.target ?? "").trim() !== "") {
     const p = wholeNumberProblem(form.target);
     if (p) return p;
   }
+  // A survey plan needs both dates: the last plan's end date becomes the project's survey end date.
+  if (needDates && !form.start_date && !form.end_date) return "Choose the plan's start date and end date.";
+  if (needDates && !form.start_date) return "Choose the plan's start date.";
+  if (needDates && !form.end_date) return "Choose the plan's end date.";
   if (form.start_date && form.end_date && form.end_date < form.start_date) return "The end date is before the start date.";
   return "";
 };
@@ -85,7 +89,7 @@ function AllocCity({ label, cities, options, onChange }) {
 }
 
 /* The plan form: responses, dates, cities, audience, notes. */
-export function PlanFields({ value, onChange, idPrefix = "plan", limit = null }) {
+export function PlanFields({ value, onChange, idPrefix = "plan", limit = null, missing = {} }) {
   const set = (k) => (e) => onChange({ ...value, [k]: e.target.value });
   const today = todayIso();
   const targetText = String(value.target ?? "");
@@ -116,14 +120,14 @@ export function PlanFields({ value, onChange, idPrefix = "plan", limit = null })
           <option value="external">External only</option>
         </Select>
       </label>
-      <div className="field">
-        <span className="field-label" id={`${idPrefix}-start-l`}>Start date</span>
-        <DateField id={`${idPrefix}-start`} ariaLabel="Start date" value={value.start_date} min={today}
+      <div className={`field${missing.start_date ? " has-error" : ""}`}>
+        <span className="field-label" id={`${idPrefix}-start-l`}>Start date <span className="req" aria-hidden="true">*</span></span>
+        <DateField id={`${idPrefix}-start`} ariaLabel="Start date (required)" value={value.start_date} min={today}
           onChange={(d) => onChange({ ...value, start_date: d, end_date: value.end_date && d && value.end_date < d ? "" : value.end_date })} />
       </div>
-      <div className="field">
-        <span className="field-label" id={`${idPrefix}-end-l`}>End date</span>
-        <DateField id={`${idPrefix}-end`} ariaLabel="End date" value={value.end_date}
+      <div className={`field${missing.end_date ? " has-error" : ""}`}>
+        <span className="field-label" id={`${idPrefix}-end-l`}>End date <span className="req" aria-hidden="true">*</span></span>
+        <DateField id={`${idPrefix}-end`} ariaLabel="End date (required)" value={value.end_date}
           min={value.start_date && value.start_date > today ? value.start_date : today}
           onChange={(d) => onChange({ ...value, end_date: d })} />
       </div>
@@ -150,8 +154,10 @@ export function PlanDialog({ productId, plan, onClose, onSaved, create, update, 
   const [form, setForm] = useState(planForm(plan));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [tried, setTried] = useState(false);
   const save = async () => {
-    const problem = planProblem(form, true);
+    setTried(true);
+    const problem = planProblem(form, true, true);
     if (problem) return setError(problem);
     if (limit != null && Number(form.target) > limit) {
       return setError(`This plan can have at most ${limit} consumers: the project's response target is ${total}. `
@@ -182,7 +188,8 @@ export function PlanDialog({ productId, plan, onClose, onSaved, create, update, 
       {limit != null && (
         <p className="field-hint ap-limit">Up to <strong>{limit}</strong> consumer responses for this plan (response target {total}).</p>
       )}
-      <PlanFields value={form} onChange={setForm} idPrefix="action-plan" limit={limit} />
+      <PlanFields value={form} onChange={(f) => { setForm(f); setError(""); }} idPrefix="action-plan" limit={limit}
+        missing={tried ? { start_date: !form.start_date, end_date: !form.end_date } : {}} />
       {error && <p className="form-error" role="alert">{error}</p>}
     </Modal>
   );

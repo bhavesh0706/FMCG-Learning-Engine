@@ -75,6 +75,9 @@ class AdminApi {
   /// Every product's feedback: responses, rating, sentiment, rounds, report state.
   static Future<Json> productFeedback() => _send('GET', '/product-feedback');
 
+  /// Home: projects whose survey plans still need their team allocated (GET /admin/projects/team-todo).
+  static Future<List<Json>> teamTodo() async => asJsonList((await _send('GET', '/admin/projects/team-todo'))['items']);
+
   /// The latest surveys of every survey person (newest first).
   static Future<Json> recentSurveys({int limit = 8}) => _send('GET', '/product-feedback/surveys', query: {'limit': limit});
 

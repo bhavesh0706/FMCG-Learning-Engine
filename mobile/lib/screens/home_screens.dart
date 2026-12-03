@@ -4,6 +4,7 @@ import '../main.dart';
 import '../widgets/design.dart';
 import '../services/api_service.dart';
 import '../services/session.dart';
+import '../services/offline_catalog.dart';
 import '../services/survey_queue.dart';
 import 'onboarding_screens.dart';
 import 'report_screens.dart';
@@ -246,6 +247,9 @@ class MobileHomePage extends StatelessWidget {
                 ),
               ),
 
+              // The projects kicked off for this survey person
+              const _AssignedToYou(),
+
               // Uploads waiting
               if (waiting.isNotEmpty) ...[
                 const SizedBox(height: 14),
@@ -352,6 +356,137 @@ class MobileHomePage extends StatelessWidget {
     const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
     const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     return '${days[d.weekday - 1]}, ${d.day} ${months[d.month - 1]}';
+  }
+}
+
+/// Home: "Assigned to you", the survey person's to-do like the Super Admin's "Complete your setup"
+/// (web: RoleTodo.jsx AssignedToYou). Projects kicked off with plans assigned to this person, and how
+/// many responses are still theirs to take. From the downloaded copy, so it works offline too.
+class _AssignedToYou extends StatefulWidget {
+  const _AssignedToYou();
+
+  @override
+  State<_AssignedToYou> createState() => _AssignedToYouState();
+}
+
+class _AssignedToYouState extends State<_AssignedToYou> {
+  List<Map<String, dynamic>> _plans = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final plans = await OfflineCatalog.myActionPlans();
+      if (mounted) setState(() => _plans = plans);
+    } catch (_) {
+      // nothing downloaded yet and offline: the section stays hidden
+    }
+  }
+
+  static int _int(dynamic v) => v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? 0;
+
+  static String _day(dynamic iso) {
+    final d = DateTime.tryParse('${iso ?? ''}');
+    if (d == null) return '';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${d.day} ${months[d.month - 1]} ${d.year}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_plans.isEmpty) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 24),
+      const Text('Assigned to you', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 2),
+      Text('${_plans.length} project${_plans.length == 1 ? '' : 's'} kicked off for you · take their consumer responses',
+          style: TextStyle(fontSize: 13, color: AppColors.muted)),
+      const SizedBox(height: 10),
+      for (final p in _plans) _card(context, p),
+    ]);
+  }
+
+  Widget _card(BuildContext context, Map<String, dynamic> p) {
+    final project = p['project'] is Map ? Map<String, dynamic>.from(p['project'] as Map) : const <String, dynamic>{};
+    final target = _int(p['my_target']);
+    final done = _int(p['my_done']);
+    final left = target > 0 ? (target - done).clamp(0, target) : null;
+    final finished = left == 0;
+    final cities = (p['cities'] is List ? (p['cities'] as List) : const []).map((c) => '$c').toList();
+    final until = _day(p['due_date'] ?? p['end_date']);
+    final title = project.isEmpty ? '${p['product_name'] ?? ''}' : '${project['code']} · ${project['name']}';
+    void take() => openSurvey(context,
+        product: RecentProduct(
+            id: _int(p['product_id']), name: '${p['product_name'] ?? ''}', categoryId: _int(p['category_id']), categoryName: '${p['category_name'] ?? ''}'));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: AppColors.line)),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: finished ? null : take,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.ink)),
+                    const SizedBox(height: 2),
+                    Text(
+                        [
+                          '${p['product_name'] ?? ''}',
+                          '${p['category_name'] ?? ''}',
+                          if (p['recipe_version'] != null) 'recipe v${p['recipe_version']}',
+                          '${p['plan_name'] ?? ''}',
+                        ].where((x) => x.isNotEmpty).join(' · '),
+                        style: TextStyle(fontSize: 12.5, color: AppColors.muted)),
+                  ]),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                  decoration: BoxDecoration(color: finished ? AppColors.posSoft : AppColors.warnSoft, borderRadius: BorderRadius.circular(99)),
+                  child: Text(finished ? 'Done' : 'Collecting',
+                      style: TextStyle(color: finished ? AppColors.pos : AppColors.warn, fontSize: 11.5, fontWeight: FontWeight.w700)),
+                ),
+              ]),
+              if (target > 0) ...[
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(
+                    value: done / target,
+                    minHeight: 6,
+                    backgroundColor: AppColors.line,
+                    color: AppColors.brand,
+                    semanticsLabel: '$done of $target responses taken',
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              Text(
+                [
+                  target > 0 ? '$done of $target responses taken${finished ? '' : ' · $left to go'}' : '$done responses taken',
+                  cities.isEmpty ? 'any city' : cities.join(', '),
+                  if (until.isNotEmpty) 'until $until',
+                ].join(' · '),
+                style: TextStyle(fontSize: 12.5, color: AppColors.muted),
+              ),
+              if (!finished) ...[
+                const SizedBox(height: 8),
+                Align(alignment: Alignment.centerRight, child: FilledButton(onPressed: take, child: const Text('Take responses'))),
+              ],
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 }
 

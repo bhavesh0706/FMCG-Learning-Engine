@@ -83,6 +83,10 @@ def day(offset: int) -> str:
     return (date.today() + timedelta(days=offset)).isoformat()
 
 
+# Survey plans need a start and an end date (the last plan's end is the project's survey end date).
+PLAN_DATES = {"start_date": day(0), "end_date": day(6)}
+
+
 def day_text(offset: int) -> str:
     """The same date as the app writes it in messages: "7 Dec 2026"."""
     from datetime import date, timedelta
@@ -263,13 +267,12 @@ def start_project(client, db, project_id, headers, json=None):
                    json={"total_target": (state.get("used") or 0) + state["planned"]})
     staff_project(client, db, project_id)
     body = dict(json) if json is not None else {}
-    body.setdefault("due_date", survey_end(client, headers, project_id))  # the end date is required
     return client.post(f"/org/projects/{project_id}/start", headers=headers, json=body)
 
 
 def survey_end(client, headers, project_id) -> str:
-    """The first end date Start survey accepts for this project (the day after its last plan ends)."""
-    return client.get(f"/org/projects/{project_id}/plans", headers=headers).json()["earliest_end_date"]
+    """The project's survey end date: the end date of its last survey plan (set by Kick off)."""
+    return client.get(f"/org/projects/{project_id}/plans", headers=headers).json()["survey_end_date"]
 
 
 def recipe_change(client, headers, product_id, body):

@@ -137,6 +137,9 @@ def set_approved(product_id: int, body: ApprovedIn, request: Request, db: Sessio
     # An ingredient may be removed even if the current recipe uses it (e.g. added by mistake): the
     # saved recipe stays as it is, and its next version must leave it out.
     product.approved_ingredients = names or None
+    from app.services.ingredient_master import remember
+
+    remember(db, names)  # every ingredient is kept in Master > Ingredient
     db.commit()
     audit.note(request, target_id=product.id, summary=f"Approved ingredients of {product.name}: {len(names)}")
     return {"ingredients": names}
@@ -231,6 +234,9 @@ def save_recipe(product_id: int, body: RecipeIn, request: Request, db: Session =
     recipe["updated_at"] = datetime.utcnow().isoformat()
     old = product.recipe or None
     recipe["process"] = (recipe.get("process") or "").strip() or None
+    from app.services.ingredient_master import remember
+
+    remember(db, [i["name"] for i in recipe["ingredients"]])  # every ingredient is kept in Master > Ingredient
     product.recipe = recipe if (recipe["ingredients"] or recipe.get("notes") or recipe.get("process") or recipe.get("batch_size") or recipe.get("batch_kg")) else None
     db.commit()
     who = account(request)

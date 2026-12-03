@@ -362,6 +362,7 @@ def run_migrations():
     _add_column("action_plan_members", "target", "INT NULL")
     _add_column("projects", "closed_at", "DATETIME NULL")
     _add_column("projects", "closed_by_name", "VARCHAR(150) NULL")
+    _add_column("projects", "setup_step", "INT NULL")  # Add project wizard: the step reached until created
     _add_column("notifications", "dismissed_at", "DATETIME NULL", index=True)
     project_totals()
     # Recipe codes (RCP-0001 ...): one per saved recipe version

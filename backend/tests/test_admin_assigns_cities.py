@@ -1,7 +1,7 @@
 """Survey locations are the Admin's: the Super Admin's plan has no cities; the Admin assigns each survey
 person a city in the team, and the survey person may survey only there."""
 
-from conftest import _unique, attach_process_file, auth, day, make_user, survey_end
+from conftest import PLAN_DATES, _unique, attach_process_file, auth, day, make_user, survey_end
 
 
 def _project(client, org):
@@ -19,7 +19,7 @@ def test_the_admin_assigns_cities_and_the_super_admins_edits_keep_them(client, d
     org = make_user(db, role="client")
     pid, prj = _project(client, org)
     # the Super Admin's plan: responses, dates, audience; no cities
-    plan = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={"target": 10}).json()["plans"][0]
+    plan = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={**PLAN_DATES, "target": 10}).json()["plans"][0]
     assert plan["cities"] == []
     # the Admin assigns two survey persons to two cities
     a, b = make_user(db, name=_unique("Ishaan ")), make_user(db, name=_unique("Suresh "))
@@ -30,7 +30,7 @@ def test_the_admin_assigns_cities_and_the_super_admins_edits_keep_them(client, d
     assert set(view["cities"]) == {"Greater Noida", "Chhindwara"}, "the plan shows where the Admin sent its team"
     assert {m["name"]: m["cities"] for m in view["members"]} == {a.name: ["Greater Noida"], b.name: ["Chhindwara"]}
     # the Super Admin edits the plan (no cities sent): the Admin's cities are kept
-    e = client.put(f"/action-plans/{plan['id']}", headers=auth(org), json={"target": 10, "notes": "Only modern trade stores"})
+    e = client.put(f"/action-plans/{plan['id']}", headers=auth(org), json={**PLAN_DATES, "target": 10, "notes": "Only modern trade stores"})
     assert e.status_code == 200, e.text
     view = next(p for p in client.get(f"/org/projects/{prj}/plans", headers=auth(org)).json()["plans"] if p["id"] == plan["id"])
     assert {m["name"]: m["cities"] for m in view["members"]} == {a.name: ["Greater Noida"], b.name: ["Chhindwara"]}
@@ -45,8 +45,8 @@ def test_plans_with_the_same_dates_and_audience_cant_share_a_city(client, db, ad
     org = make_user(db, role="client")
     pid, prj = _project(client, org)
     slot = {"start_date": day(10), "end_date": day(20), "audience": "external"}
-    one = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={"target": 5, **slot}).json()["plans"][0]
-    two = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={"target": 5, **slot}).json()["plans"][-1]
+    one = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={**PLAN_DATES, "target": 5, **slot}).json()["plans"][0]
+    two = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={**PLAN_DATES, "target": 5, **slot}).json()["plans"][-1]
     assert one["id"] != two["id"]
     a, b = make_user(db, name=_unique("Aryan ")), make_user(db, name=_unique("Suresh "))
     ok = client.put(f"/admin/action-plans/{one['id']}/members", headers=auth(admin),
@@ -59,9 +59,9 @@ def test_plans_with_the_same_dates_and_audience_cant_share_a_city(client, db, ad
     assert client.put(f"/admin/action-plans/{two['id']}/members", headers=auth(admin),
                       json={"members": [{"user_id": b.id, "cities": ["Pune"], "target": 5}]}).status_code == 200
     # a different audience may survey the same city ...
-    client.put(f"/action-plans/{two['id']}", headers=auth(org), json={"target": 5, **slot, "audience": "internal"})
+    client.put(f"/action-plans/{two['id']}", headers=auth(org), json={**PLAN_DATES, "target": 5, **slot, "audience": "internal"})
     assert client.put(f"/admin/action-plans/{two['id']}/members", headers=auth(admin),
                       json={"members": [{"user_id": b.id, "cities": ["Agra"], "target": 5}]}).status_code == 200
     # ... but changing it back to the same dates and audience is refused
-    back = client.put(f"/action-plans/{two['id']}", headers=auth(org), json={"target": 5, **slot})
+    back = client.put(f"/action-plans/{two['id']}", headers=auth(org), json={**PLAN_DATES, "target": 5, **slot})
     assert back.status_code == 409 and "Agra" in back.json()["detail"]

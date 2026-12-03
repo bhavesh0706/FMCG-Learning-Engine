@@ -1,4 +1,6 @@
 import { setApprovedIngredients } from "../services/catalogAdminApi";
+import Modal from "./Modal";
+import { loadLov, lovValues, useLov } from "../services/lov";
 import SectionIcon from "./SectionIcon";
 import { confirmDialog } from "./ConfirmDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -83,7 +85,7 @@ function StdBlock({ tone, icon, title, count, hint, aside, children }) {
 /* The ingredients this product's recipe may use. Once listed, the recipe editor offers only these
    (each once) and the server refuses others. Ingredients already in the recipe can't be removed. */
 function ApprovedIngredients({ productId, approved, recipeIngredients, onChanged }) {
-  const [text, setText] = useState("");
+  const [picking, setPicking] = useState(false); // the "Add approved ingredients" popup
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const key = (n) => String(n || "").trim().toLowerCase();
@@ -100,12 +102,12 @@ function ApprovedIngredients({ productId, approved, recipeIngredients, onChanged
       setBusy(false);
     }
   };
-  const add = () => {
-    const names = text.split(/[,\n]/).map((n) => n.trim()).filter(Boolean);
+  const add = async (names) => {
     const fresh = names.filter((n) => !approved.some((a) => key(a) === key(n)));
-    if (!fresh.length) return setError(names.length ? "Already in the list." : "");
-    setText("");
-    save([...approved, ...fresh]);
+    if (!fresh.length) return;
+    await save([...approved, ...fresh]);
+    loadLov(true); // new ingredients are now in Master > Ingredient
+    setPicking(false);
   };
   const missingFromList = recipeIngredients.filter((n) => !approved.some((a) => key(a) === key(n)));
   return (
@@ -137,13 +139,83 @@ function ApprovedIngredients({ productId, approved, recipeIngredients, onChanged
         </ul>
       )}
       <div className="appr-add">
-        <input className="input" placeholder="Add ingredients, e.g. Sugar, Salt, Turmeric Powder" value={text} maxLength={500}
-          onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
-        <button type="button" className="btn btn-secondary btn-sm" disabled={busy || !text.trim()} onClick={add}>Add</button>
+        <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setPicking(true)}>+ Add ingredients</button>
+        <span className="muted small">Choose from Master › Ingredient, or add a new one (it is saved there too).</span>
       </div>
+      {picking && <IngredientPicker approved={approved} busy={busy} onClose={() => setPicking(false)} onAdd={add} />}
       {error && <p className="form-error" role="alert">{error}</p>}
     </div>
     </StdBlock>
+  );
+}
+
+/* Popup: pick approved ingredients from Master › Ingredient, or add new ones (saved in the master). */
+function IngredientPicker({ approved, busy, onClose, onAdd }) {
+  useLov();
+  const key = (n) => String(n || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const taken = new Set(approved.map(key));
+  const master = (lovValues("INGREDIENT") || []).map((v) => v.label).filter((n) => !taken.has(key(n)));
+  const [q, setQ] = useState("");
+  const [chosen, setChosen] = useState([]);
+  const [fresh, setFresh] = useState("");
+  const [note, setNote] = useState("");
+  const needle = key(q);
+  const shown = master.filter((n) => !needle || key(n).includes(needle));
+  const toggle = (n) => setChosen((c) => (c.some((x) => key(x) === key(n)) ? c.filter((x) => key(x) !== key(n)) : [...c, n]));
+  const addNew = () => {
+    const name = fresh.replace(/,/g, " ").trim().replace(/\s+/g, " ");
+    if (!name) return;
+    if (taken.has(key(name))) return setNote(`${name} is already an approved ingredient.`);
+    const known = master.find((n) => key(n) === key(name));
+    if (!chosen.some((x) => key(x) === key(name))) setChosen((c) => [...c, known || name]);
+    setNote(known ? `${known} is in the master: selected.` : `${name} is new: it will be saved in Master › Ingredient.`);
+    setFresh("");
+  };
+  const isNew = (n) => !master.some((m) => key(m) === key(n));
+  return (
+    <Modal title="Add approved ingredients" subtitle="Tick ingredients from the master, or add a new one." onClose={onClose}
+      footer={<>
+        <span className="muted small ap-count">{chosen.length} selected</span>
+        <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn btn-primary" disabled={busy || !chosen.length} onClick={() => onAdd(chosen)}>
+          {busy ? "Saving…" : `Add ${chosen.length || ""} ingredient${chosen.length === 1 ? "" : "s"}`}
+        </button>
+      </>}>
+      <input className="input" type="search" placeholder="Search the ingredient master" value={q} onChange={(e) => setQ(e.target.value)}
+        aria-label="Search ingredients" autoFocus />
+      <ul className="ing-pick">
+        {shown.map((n) => {
+          const on = chosen.some((x) => key(x) === key(n));
+          return (
+            <li key={n}>
+              <label className={`ing-pick-item${on ? " is-on" : ""}`}>
+                <input type="checkbox" checked={on} onChange={() => toggle(n)} />
+                <span>{n}</span>
+              </label>
+            </li>
+          );
+        })}
+        {!shown.length && <li className="muted small ing-pick-empty">{master.length ? `No ingredient matches “${q}”: add it below.` : "The master is empty: add the first ingredient below."}</li>}
+      </ul>
+      <div className="ing-new">
+        <span className="field-label">New ingredient</span>
+        <span className="ing-new-row">
+          <input className="input" placeholder="e.g. Green Chile Powder" value={fresh} maxLength={80}
+            onChange={(e) => { setFresh(e.target.value); setNote(""); }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addNew(); } }} />
+          <button type="button" className="btn btn-secondary btn-sm" disabled={!fresh.trim()} onClick={addNew}>Add</button>
+        </span>
+        {note && <span className="muted small">{note}</span>}
+      </div>
+      {chosen.length > 0 && (
+        <div className="ing-chosen">
+          {chosen.map((n) => (
+            <span key={n} className="ap-chip">{n}{isNew(n) && <em className="ing-new-tag">new</em>}
+              <button type="button" aria-label={`Remove ${n}`} onClick={() => toggle(n)}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
+    </Modal>
   );
 }
 
@@ -238,7 +310,7 @@ export function StandardsCard({ standards, productId, readOnly = true, onChanged
           {rules.length === 0 && !adding && <p className="muted small">No rules yet.</p>}
           <ul className="std-results">
             {rules.map((r) => editing === r.id ? (
-              <li key={r.id} className="is-editing"><StandardRuleForm key={`edit-${r.id}`} productId={productId} rule={r} approved={approved || []}
+              <li key={r.id} className="is-editing"><StandardRuleForm key={`edit-${r.id}`} productId={productId} rule={r} approved={approved || []} rules={rules}
                 onSaved={changed} onCancel={closeEditor} onDirtyChange={onDirtyChange} /></li>
             ) : (
               <li key={r.id}>
@@ -251,7 +323,7 @@ export function StandardsCard({ standards, productId, readOnly = true, onChanged
             ))}
           </ul>
           {adding ? (
-            <StandardRuleForm key={`add-${editor.key}`} productId={productId} approved={approved || []}
+            <StandardRuleForm key={`add-${editor.key}`} productId={productId} approved={approved || []} rules={rules}
               onSaved={changed} onCancel={closeEditor} onDirtyChange={onDirtyChange} />
           ) : (
             <button type="button" className="btn btn-primary btn-sm std-add" onClick={startAdding}>+ Add a rule for this product</button>
@@ -263,7 +335,15 @@ export function StandardsCard({ standards, productId, readOnly = true, onChanged
   );
 }
 
-export function AttachmentsCard({ productId, attachments = [], readOnly, onChanged, required = false }) {
+/**
+ * Process files (PDF, Word or JPG, up to 10 MB each). Optional. With children (the typed process),
+ * it is the one "Production process" box: type the steps, attach files, or both.
+ */
+export function AttachmentsCard({ productId, attachments = [], readOnly, onChanged,
+  title = "Process attachments", icon = "attach", tone = "rc-attach",
+  hint = "Supporting files for the recipe process: specifications, photos, process sheets (PDF, Word or JPG, up to 10 MB each).",
+  children }) {
+  const merged = children != null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pick = async (e) => {
@@ -295,11 +375,11 @@ export function AttachmentsCard({ productId, attachments = [], readOnly, onChang
     }
   };
   return (
-    <section className="recipe-card rc-tone rc-attach" aria-labelledby="attach-title">
+    <section className={`recipe-card rc-tone ${tone}`} aria-labelledby="attach-title">
       <header className="recipe-card-head">
         <div>
-          <h3 id="attach-title"><SectionIcon name="attach" />Process attachments{required && <span className="req" title="Required: at least one file">*</span>} <span className="count-badge">{attachments.length}</span></h3>
-          <p className="muted">Supporting files for the recipe process: specifications, photos, process sheets (PDF, Word or JPG, up to 10 MB each).</p>
+          <h3 id="attach-title"><SectionIcon name={icon} />{title}{!merged && <> <span className="count-badge">{attachments.length}</span></>}</h3>
+          <p className="muted">{hint}</p>
         </div>
         {!readOnly && (
           <label className={`btn btn-secondary btn-sm${busy ? " is-busy" : ""}`}>
@@ -309,9 +389,13 @@ export function AttachmentsCard({ productId, attachments = [], readOnly, onChang
           </label>
         )}
       </header>
+      {children}
       {error && <p className="form-error" role="alert">{error}</p>}
+      {merged && attachments.length > 0 && (
+        <p className="process-files-label">Attached files <span className="count-badge">{attachments.length}</span></p>
+      )}
       {attachments.length === 0 ? (
-        <p className="muted">No files attached.</p>
+        !merged && <p className="muted">No files attached.</p>
       ) : (
         <ul className="attach-list">
           {attachments.map((a) => (

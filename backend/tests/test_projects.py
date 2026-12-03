@@ -3,7 +3,7 @@
 
 import pytest
 
-from conftest import open_round, start_project, staff_project  # noqa: F401
+from conftest import PLAN_DATES, open_round, start_project, staff_project  # noqa: F401
 from conftest import _unique, attach_process_file, auth, day, day_text, make_user, survey_end
 
 from app.database.models import Product, Project, RecipeVersion
@@ -170,7 +170,7 @@ def test_projects_follow_their_product_and_go_with_a_deleted_product(client, db)
     assert _projects(db, pid) == [] and db.query(RecipeVersion).filter_by(product_id=pid).count() == 0
 
 
-PLAN = {"name": "Delhi team", "target": 12, "persons_needed": 2, "cities": ["Delhi"], "audience": "external"}
+PLAN = {**PLAN_DATES, "name": "Delhi team", "target": 12, "persons_needed": 2, "cities": ["Delhi"], "audience": "external"}
 
 
 def test_recipe_plan_then_start_the_survey_from_the_project(client, db):
@@ -187,7 +187,7 @@ def test_recipe_plan_then_start_the_survey_from_the_project(client, db):
 
     a = client.post(f"/org/projects/{v1.id}/plans", headers=auth(org), json=PLAN)
     assert a.status_code == 201, a.text
-    b = client.post(f"/org/projects/{v1.id}/plans", headers=auth(org), json={**PLAN, "name": "Pune team", "target": 8, "cities": ["Pune"]}).json()
+    b = client.post(f"/org/projects/{v1.id}/plans", headers=auth(org), json={**PLAN_DATES, **PLAN, "name": "Pune team", "target": 8, "cities": ["Pune"]}).json()
     assert [p["name"] for p in b["plans"]] == ["Delhi team", "Pune team"] and b["target"] == 20
     assert b["can_start"] is False and "Response target" in b["start_problem"], "a response target is required"
     client.put(f"/org/projects/{v1.id}/target", headers=auth(org), json={"total_target": 20})
@@ -197,14 +197,14 @@ def test_recipe_plan_then_start_the_survey_from_the_project(client, db):
     plan_id = b["plans"][0]["id"]
     # Planned plans can be edited and deleted before the survey starts (within the response target).
     client.put(f"/org/projects/{v1.id}/target", headers=auth(org), json={"total_target": 23})
-    r = client.put(f"/action-plans/{plan_id}", headers=auth(org), json={**PLAN, "target": 15})
+    r = client.put(f"/action-plans/{plan_id}", headers=auth(org), json={**PLAN_DATES, **PLAN, "target": 15})
     assert r.status_code == 200 and r.json()["plan"]["target"] == 15 and r.json()["plan"]["round_id"] is None
     assert db.query(SurveyRound).filter_by(product_id=pid).count() == 0, "nothing starts until Start survey"
 
     started = start_project(client, db, v1.id, auth(org), {"note": "Launch"})
     assert started.status_code == 200, started.text
     body = started.json()
-    assert body["stage"] == "live" and body["started"] == {"number": 1, "target": 23} and body["round"]["target"] == 23
+    assert body["stage"] == "live" and body["started"] == {"number": 1, "target": 23, "due_date": PLAN_DATES["end_date"]} and body["round"]["target"] == 23
     assert {p["name"] for p in body["plans"]} == {"Delhi team", "Pune team"}
     db.expire_all()
     rnd = db.query(SurveyRound).filter_by(product_id=pid).one()
@@ -212,7 +212,7 @@ def test_recipe_plan_then_start_the_survey_from_the_project(client, db):
     assert {p.round_id for p in db.query(ActionPlan).filter_by(product_id=pid)} == {rnd.id}
     # While it runs, a new plan joins the live survey and raises its target (after raising the project's).
     client.put(f"/org/projects/{v1.id}/target", headers=auth(org), json={"total_target": 28})
-    more = client.post(f"/org/projects/{v1.id}/plans", headers=auth(org), json={**PLAN, "name": "Extra", "target": 5}).json()
+    more = client.post(f"/org/projects/{v1.id}/plans", headers=auth(org), json={**PLAN_DATES, **PLAN, "name": "Extra", "target": 5}).json()
     assert more["round"]["target"] == 28 and len(more["plans"]) == 3
     assert client.get(f"/org/projects/{v1.id}", headers=auth(org)).json()["status"] == "ongoing"
 
@@ -262,7 +262,7 @@ def test_deleting_the_whole_project(client, db, alice):
 
     # Once a consumer response has come in, the project is kept.
     made = _add(client, org, cid, pid, 1)
-    client.post(f"/org/projects/{made['id']}/plans", headers=auth(org), json={**PLAN, "cities": []})
+    client.post(f"/org/projects/{made['id']}/plans", headers=auth(org), json={**PLAN_DATES, **PLAN, "cities": []})
     start_project(client, db, made['id'], auth(org), {})
     assign(db, db.get(Product, pid), alice)
     rid = client.post("/surveys/respondents", headers=auth(alice), json={"name": "Customer", "consent_given": True, "location": "Sector 18"}).json()["id"]
@@ -302,7 +302,7 @@ def test_a_completed_survey_reopens_for_any_target_above_what_it_collected(clien
     _, _, pid = _setup(client, org)
     [v1] = _projects(db, pid)
     client.put(f"/org/projects/{v1.id}/target", headers=auth(org), json={"total_target": 5})
-    plan = client.post(f"/org/projects/{v1.id}/plans", headers=auth(org), json={**PLAN, "target": 5, "cities": []}).json()["plans"][0]
+    plan = client.post(f"/org/projects/{v1.id}/plans", headers=auth(org), json={**PLAN_DATES, **PLAN, "target": 5, "cities": []}).json()["plans"][0]
     client.put(f"/admin/action-plans/{plan['id']}/members", headers=auth(make_user(db, role="admin")),
                json={"members": [{"user_id": alice.id, "target": 5}]})
     assert client.post(f"/org/projects/{v1.id}/start", headers=auth(org), json={"due_date": survey_end(client, auth(org), v1.id)}).status_code == 200
@@ -320,7 +320,7 @@ def test_a_completed_survey_reopens_for_any_target_above_what_it_collected(clien
     state = client.get(f"/org/projects/{v1.id}/plans", headers=auth(org)).json()
     assert state["stage"] == "ended" and state["can_add_plans"] is False and state["can_start"] is False
     assert state["used"] == 3 and "set the response target above 3" in state["start_problem"]
-    assert client.post(f"/org/projects/{v1.id}/plans", headers=auth(org), json={**PLAN, "target": 1}).status_code == 409
+    assert client.post(f"/org/projects/{v1.id}/plans", headers=auth(org), json={**PLAN_DATES, **PLAN, "target": 1}).status_code == 409
     low = client.put(f"/org/projects/{v1.id}/target", headers=auth(org), json={"total_target": 2})
     assert low.status_code == 409 and "can't go below 3" in low.json()["detail"]
 
@@ -392,7 +392,7 @@ def test_admins_see_projects_read_only_and_allocate_the_team_there(client, db, a
         r = getattr(client, method)(path, headers=auth(admin), **({"json": body} if body is not None else {}))
         assert r.status_code == 403, (method, path)
 
-    plan_id = client.post(f"/org/projects/{proj}/plans", headers=auth(org), json={**PLAN, "cities": []}).json()["plans"][0]["id"]
+    plan_id = client.post(f"/org/projects/{proj}/plans", headers=auth(org), json={**PLAN_DATES, **PLAN, "cities": []}).json()["plans"][0]["id"]
     plans = client.get(f"/admin/projects/{proj}/plans", headers=auth(admin)).json()
     assert plans["can_allocate"] is True and plans["can_edit"] is False and plans["can_start"] is False
     r = client.put(f"/admin/action-plans/{plan_id}/members", headers=auth(admin), json={"members": [{"user_id": alice.id}]})
@@ -413,7 +413,7 @@ def test_plan_dates_cant_be_in_the_past_and_standards_lock_while_collecting(clie
     _, _, pid = _setup(client, org)
     [v1] = _projects(db, pid)
     past = (date.today() - timedelta(days=1)).isoformat()
-    r = client.post(f"/org/projects/{v1.id}/plans", headers=auth(org), json={**PLAN, "start_date": past, "end_date": None})
+    r = client.post(f"/org/projects/{v1.id}/plans", headers=auth(org), json={**PLAN, "start_date": past, "end_date": day(3)})
     assert r.status_code == 400 and "can't be in the past" in r.json()["detail"]
     today = date.today().isoformat()
     assert client.post(f"/org/projects/{v1.id}/plans", headers=auth(org),
@@ -443,7 +443,7 @@ def test_the_admin_shares_the_target_among_the_team_and_nobody_exceeds_their_sha
     cid, _, pid = _setup(client, org, project=False)
     proj = client.post("/org/projects", headers=auth(org), json={"project_name": "Mint", "category_id": cid, "product_id": pid,
                                                                  "total_target": 4}).json()["id"]
-    plan = client.post(f"/org/projects/{proj}/plans", headers=auth(org), json={**PLAN, "target": 3, "cities": []}).json()["plans"][0]
+    plan = client.post(f"/org/projects/{proj}/plans", headers=auth(org), json={**PLAN_DATES, **PLAN, "target": 3, "cities": []}).json()["plans"][0]
     ishaan, suresh = make_user(db, name=_unique("Ishaan ")), make_user(db, name=_unique("Suresh "))
     url = f"/admin/action-plans/{plan['id']}/members"
 
@@ -456,7 +456,7 @@ def test_the_admin_shares_the_target_among_the_team_and_nobody_exceeds_their_sha
     client.put(url, headers=auth(admin), json={"members": [{"user_id": ishaan.id, "target": 2}, {"user_id": suresh.id, "target": 1}]})
     state = client.get(f"/org/projects/{proj}/plans", headers=auth(org)).json()
     assert state["can_start"] is True and state["planned"] == 3, "fewer planned than the total (4) may start"
-    client.put(f"/action-plans/{plan['id']}", headers=auth(org), json={**PLAN, "target": 4, "cities": []})
+    client.put(f"/action-plans/{plan['id']}", headers=auth(org), json={**PLAN_DATES, **PLAN, "target": 4, "cities": []})
     assert db.query(Notification).filter_by(user_id=admin.id, kind="allocation_needed").count() >= 1, "Admin told to reallocate"
     client.put(url, headers=auth(admin), json={"members": [{"user_id": ishaan.id, "target": 3}, {"user_id": suresh.id, "target": 1}]})
     assert client.post(f"/org/projects/{proj}/start", headers=auth(org), json={"due_date": survey_end(client, auth(org), proj)}).status_code == 200
@@ -499,7 +499,7 @@ def test_ending_a_project_ends_its_survey_and_survey_persons_are_told_their_shar
     _, _, pid = _setup(client, org)
     [v1] = _projects(db, pid)
     client.put(f"/org/projects/{v1.id}/target", headers=auth(org), json={"total_target": 4})
-    plan = client.post(f"/org/projects/{v1.id}/plans", headers=auth(org), json={**PLAN, "target": 4, "cities": []}).json()["plans"][0]
+    plan = client.post(f"/org/projects/{v1.id}/plans", headers=auth(org), json={**PLAN_DATES, **PLAN, "target": 4, "cities": []}).json()["plans"][0]
     for _ in range(2):  # saving the same share twice notifies once
         client.put(f"/admin/action-plans/{plan['id']}/members", headers=auth(admin), json={"members": [{"user_id": alice.id, "target": 4}]})
     notes = db.query(Notification).filter_by(user_id=alice.id, kind="plan_assigned").all()
@@ -538,46 +538,58 @@ def test_surveys_are_compared_as_separate_surveys_never_with_themselves(client, 
     many = client.get(f"/org/products/{pid}/compare?surveys=1,2,3", headers=auth(org)).json()
     assert [s["number"] for s in many["surveys"]] == [1, 2, 3]
 
-def test_the_survey_end_date_is_after_the_last_plans_end(client, db):
-    """Start survey: the end date must be strictly AFTER the day the last survey plan ends (its end day
-    and every earlier day are refused by the API, whatever the client sends)."""
+def test_kick_off_ends_the_survey_on_the_last_plans_end_date(client, db):
+    """Kick off: no date to choose. The survey's end date is the end date of the project's LAST survey
+    plan (whatever a client sends), and the plan page shows it before kick off."""
+    from app.database.models import SurveyRound
+
     org = make_user(db, role="client")
     cid, _, pid = _setup(client, org)
     prj = next(p for p in _projects(db, pid))
     assert client.put(f"/org/projects/{prj.id}/target", headers=auth(org), json={"total_target": 10}).status_code == 200
-    client.post(f"/org/projects/{prj.id}/plans", headers=auth(org), json={"target": 5, "start_date": day(1), "end_date": day(3)})
     client.post(f"/org/projects/{prj.id}/plans", headers=auth(org), json={"target": 5, "start_date": day(1), "end_date": day(7)})
-    # The plan page tells the apps the first allowed day: the day after the LAST plan ends (not the first one).
+    client.post(f"/org/projects/{prj.id}/plans", headers=auth(org), json={"target": 5, "start_date": day(1), "end_date": day(3)})
     state = client.get(f"/org/projects/{prj.id}/plans", headers=auth(org)).json()
-    assert state["earliest_end_date"] == day(8)
-    # Before the last plan's end, and the end day itself: refused, with the dates in the message
-    for refused in (day(5), day(7)):
-        r = client.post(f"/org/projects/{prj.id}/start", headers=auth(org), json={"due_date": refused})
-        assert r.status_code == 409, r.text
-        assert day_text(7) in r.json()["detail"] and day_text(8) in r.json()["detail"]
-    # Not a date: refused (never compared as text)
-    assert client.post(f"/org/projects/{prj.id}/start", headers=auth(org), json={"due_date": "2026-13-45"}).status_code == 400
-    assert _projects(db, pid)[0] and client.get(f"/org/projects/{prj.id}/plans", headers=auth(org)).json()["stage"] == "draft", \
-        "nothing started by a refused date"
-    # The day after the last plan ends: accepted
-    ok = client.post(f"/org/projects/{prj.id}/start", headers=auth(org), json={"due_date": day(8)})
+    assert state["survey_end_date"] == day(7) and state["survey_end_plan"] == "PLA001", "the plan that ends last"
+    ok = start_project(client, db, prj.id, auth(org), {"due_date": day(2)})  # a date sent by an older client is ignored
     assert ok.status_code == 200, ok.text
+    assert ok.json()["started"]["due_date"] == day(7)
+    db.expire_all()
+    assert db.query(SurveyRound).filter_by(product_id=pid).one().due_date.isoformat() == day(7)
 
 
-def test_the_survey_end_date_is_required(client, db):
-    """Start survey needs an end date: without one (or an empty one) the API refuses (400) and starts nothing.
-    Plans without end dates: the end date may be any day from today."""
+def test_kick_off_waits_while_the_last_plan_has_already_ended(client, db):
+    """A plan made earlier whose end date has passed would end the survey in the past: no kick off."""
+    from datetime import date, timedelta
+
+    from app.database.models import ActionPlan
+
     org = make_user(db, role="client")
     cid, _, pid = _setup(client, org)
     prj = next(p for p in _projects(db, pid))
-    assert client.put(f"/org/projects/{prj.id}/target", headers=auth(org), json={"total_target": 5}).status_code == 200
-    client.post(f"/org/projects/{prj.id}/plans", headers=auth(org), json={"target": 5})
-    assert client.get(f"/org/projects/{prj.id}/plans", headers=auth(org)).json()["earliest_end_date"] == day(0)
-    for body in ({}, {"due_date": None}, {"due_date": ""}):
-        r = client.post(f"/org/projects/{prj.id}/start", headers=auth(org), json=body)
-        assert r.status_code == 400 and "Choose the survey end date" in r.json()["detail"], r.text
-    assert client.get(f"/org/projects/{prj.id}/plans", headers=auth(org)).json()["stage"] == "draft", "nothing started"
-    assert client.post(f"/org/projects/{prj.id}/start", headers=auth(org), json={"due_date": day(0)}).status_code == 200
+    client.put(f"/org/projects/{prj.id}/target", headers=auth(org), json={"total_target": 5})
+    plan = client.post(f"/org/projects/{prj.id}/plans", headers=auth(org), json={**PLAN_DATES, "target": 5}).json()["plans"][0]
+    row = db.get(ActionPlan, plan["id"])
+    row.start_date = row.end_date = date.today() - timedelta(days=1)
+    db.commit()
+    state = client.get(f"/org/projects/{prj.id}/plans", headers=auth(org)).json()
+    assert not state["can_start"] and "move its end date to today or later" in state["start_problem"]
+    assert client.post(f"/org/projects/{prj.id}/start", headers=auth(org), json={}).status_code == 409
+
+
+def test_survey_plans_need_a_start_and_an_end_date(client, db):
+    """A survey plan can't be added or saved without both dates (its end date can become the survey's)."""
+    org = make_user(db, role="client")
+    cid, _, pid = _setup(client, org)
+    prj = next(p for p in _projects(db, pid))
+    for body, message in (({"target": 5}, "start date and end date"),
+                          ({"target": 5, "start_date": day(1)}, "end date"),
+                          ({"target": 5, "end_date": day(3)}, "start date")):
+        r = client.post(f"/org/projects/{prj.id}/plans", headers=auth(org), json=body)
+        assert r.status_code == 400 and message in r.json()["detail"], r.text
+    plan = client.post(f"/org/projects/{prj.id}/plans", headers=auth(org), json={**PLAN_DATES, "target": 5}).json()["plans"][0]
+    r = client.put(f"/action-plans/{plan['id']}", headers=auth(org), json={"target": 5, "start_date": day(1), "end_date": ""})
+    assert r.status_code == 400 and "end date" in r.json()["detail"]
 
 
 def test_a_round_started_without_a_project_checks_its_plans_end_too(client, db):

@@ -4,6 +4,8 @@ import { getCategories, getProducts, getProductQuestions, reverseGeocode } from 
 import { CATALOG_CHANGED, DATA_CHANGED } from "../services/appEvents";
 import { getSession } from "../services/auth";
 import { myActionPlans } from "../services/orgApi";
+import { AssignedToYou } from "./RoleTodo";
+import { dayLabel } from "../services/surveyDates";
 import { getMasters } from "../services/nextApi";
 import { fillArray, lovChildren, lovMatch, lovValues, onLovLoaded } from "../services/lov";
 import { API_BASE_URL } from "../config";
@@ -140,6 +142,40 @@ function Field({ label, required, hint, children, wide }) {
   );
 }
 
+// The consumer group of a survey (stored as "external" / "internal")
+const AUDIENCE_LABEL = { external: "External consumer", internal: "Internal (staff, family)" };
+
+/* Product step: the chosen product (name and product code) and the project it is surveyed for,
+   matched by the recipe version being tested: project, survey plan, the person's share and dates. */
+function ProjectDetailsBox({ product, version, round, plans = [], surveyPerson = false }) {
+  const mine = plans.filter((p) => String(p.product_id) === String(product.id));
+  const plan = mine.find((p) => version != null && Number(p.recipe_version) === Number(version)) || (version == null ? mine[0] : null) || null;
+  const v = plan?.recipe_version ?? version;
+  const left = plan?.my_target ? Math.max(0, plan.my_target - (plan.my_done || 0)) : null;
+  const rows = [
+    ["Product", <><strong>{product.name}</strong>{product.sku ? <span className="pd-code">{product.sku}</span> : null}</>],
+    ["Recipe", v != null ? `Recipe v${v}${round ? ` · Survey ${round}` : plan?.round ? ` · Survey ${plan.round}` : ""}` : "—"],
+  ];
+  if (plan?.project) rows.push(["Project", <><strong>{plan.project.code}</strong> · {plan.project.name}</>]);
+  if (plan) {
+    rows.push(["Survey plan", plan.plan_name]);
+    if (plan.my_target) rows.push(["Your responses", `${plan.my_done || 0} of ${plan.my_target} taken · ${left} to go`]);
+    rows.push(["Cities", plan.cities?.length ? plan.cities.join(", ") : "Any city"]);
+    if (plan.due_date || plan.end_date) rows.push(["Until", dayLabel(plan.due_date || plan.end_date)]);
+  }
+  return (
+    <section className="project-details-box" aria-labelledby="pd-title">
+      <h3 id="pd-title">Project details</h3>
+      <dl className="pd-grid">
+        {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+      </dl>
+      {surveyPerson && !plan && (
+        <p className="muted small pd-none">No project of this recipe is assigned to you: ask your Admin before surveying it.</p>
+      )}
+    </section>
+  );
+}
+
 /* The customer's place: Country -> State -> City from the LOV lists COUNTRY / STATE / CITY
    (each list inside the previous one), then the current location, which the address
    lookup (GPS + geocoder) can fill in together with the country, state and city.
@@ -262,7 +298,7 @@ function CustomerPlace({ respondent, setRespondent, onLocated }) {
   if (placed && !manual) {
     return (
       <div className="field is-wide">
-        <span className="field-label">Customer's place (from this device's location)</span>
+        <span className="field-label">From this device's location</span>
         <div className="place-summary">
           <span className="place-pin" aria-hidden="true">📍</span>
           <span className="place-text">
@@ -394,6 +430,17 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
     myActionPlans().then((r) => setMyPlans(r.plans || [])).catch(() => setMyPlans([]));
   }, []);
   const [executiveName, setExecutiveName] = useState(() => signedInName || readExecutive());
+  // On a phone the survey person first sees "Assigned to you" on its own screen; Next (or Take on a
+  // project) moves on to choosing the category and product. Wider screens show both together.
+  const [isPhone, setIsPhone] = useState(() => typeof window !== "undefined" && window.matchMedia?.("(max-width: 640px)").matches);
+  useEffect(() => {
+    const mq = window.matchMedia?.("(max-width: 640px)");
+    if (!mq) return undefined;
+    const on = (e) => setIsPhone(e.matches);
+    mq.addEventListener?.("change", on);
+    return () => mq.removeEventListener?.("change", on);
+  }, []);
+  const [assignedDone, setAssignedDone] = useState(Boolean(initialContext?.productId));
   const usagePeriod = initialContext?.usagePeriod ?? ""; // no longer asked (kept for the next-respondent context)
   // Internal (staff, family) or External (real customers) survey
   const [audience, setAudience] = useState(initialContext?.audience ?? "external");
@@ -422,6 +469,9 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
 
   const product = useMemo(() => products.find((p) => String(p.id) === String(productId)) || null, [products, productId]);
   const myPlan = myPlans.find((p) => String(p.product_id) === String(productId)) || null;
+  // Phone, step 1: "Assigned to you" has its own screen before the category and product
+  const phoneAssigned = isPhone && myPlans.length > 0 && !locked;
+  const assignedScreen = step === 0 && phoneAssigned && !assignedDone;
   const myCities = myPlan?.cities || [];
   // Occupations of the chosen respondent type (Master lists: an occupation lists its respondent types; none = all)
   const fitsType = (occupation, type) => {
@@ -670,6 +720,11 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
 
   function next() {
     setError("");
+    if (assignedScreen) {
+      setAssignedDone(true); // Assigned to you -> choose the category and product
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
     if (locked) {
       // Already saved: just move through the read-only steps.
       if (step < 2) setStep((s) => s + 1);
@@ -691,6 +746,11 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
 
   function back() {
     setError("");
+    if (step === 0 && phoneAssigned) {
+      setAssignedDone(false); // back to Assigned to you
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
     setStep((s) => Math.max(0, s - 1));
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -811,7 +871,17 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
         {/* ---------------- 1. Product ---------------- */}
         {step === 0 && (
           <>
-            <h2 className="survey-step-title">Which product did the customer use?</h2>
+            {/* Survey person: the projects kicked off for them; Take picks the product */}
+            {(!isPhone || assignedScreen) && <AssignedToYou plans={myPlans} limit={assignedScreen ? 0 : 3} disabled={locked || catalogLoading} onTake={(p) => {
+              setAssignedDone(true);
+              setCatalogNote("");
+              setCategoryId(String(p.category_id ?? products.find((x) => String(x.id) === String(p.product_id))?.category_id ?? ""));
+              setProductId(String(p.product_id));
+              setVersionChoice(p.recipe_version != null ? String(p.recipe_version) : "");
+              requestAnimationFrame(() => document.getElementById("survey-product-title")?.scrollIntoView?.({ block: "start", behavior: "smooth" }));
+            }} />}
+            {!assignedScreen && (<>
+            <h2 className="survey-step-title" id="survey-product-title">Which product did the consumer use?</h2>
 
             {catalogNote && (
               <p className="survey-catalog-note" role="status">{catalogNote}</p>
@@ -891,6 +961,10 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
               </div>
             </fieldset>
 
+            {/* The chosen product and the project it belongs to (from its recipe version) */}
+            {product && <ProjectDetailsBox product={product} version={chosenVersion?.version ?? liveForChoice?.recipe_version ?? null}
+              round={liveForChoice?.number ?? null} plans={myPlans} surveyPerson={getSession()?.user?.role === "executive"} />}
+
             {categoryId && !catalogLoading && categoryProducts.length === 0 && (
               <p className="field-hint catalog-hint">No active products in this category yet.</p>
             )}
@@ -899,6 +973,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
             {product && !product.survey_ready && (
               <p className="field-hint catalog-hint">{product.name} needs 5–10 survey questions before it can be surveyed.</p>
             )}
+            </>)}
           </>
         )}
 
@@ -910,7 +985,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
 
             <div className="respondent-layout">
               <fieldset className="form-section" disabled={locked}>
-                <legend>Customer details</legend>
+                <legend>Consumer details</legend>
                 <div className="form-grid cols-2">
                   <Field label="Full name" required>
                     {(id) => (
@@ -952,21 +1027,6 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                       You survey in <strong>{myCities.join(", ")}</strong> only · action plan “{myPlan.plan_name}”
                     </p>
                   )}
-                  <CustomerPlace respondent={respondent} setRespondent={setRespondent}
-                    onLocated={(found, place) => {
-                      // The survey usually happens where the customer is: fill the survey's GPS too, if empty.
-                      if (!coords) setCoords(found);
-                      // Offline (no address): the position stands in for the survey location.
-                      // Detecting the current location sets the survey location to the same place, always:
-                      // the survey person is where the customer is.
-                      const text = place?.label || (place ? "" : placeholderFor(found));
-                      if (text) {
-                        setSurveyLocation(text);
-                        setSurveyPlace(place || null);
-                        setCoords(found);
-                        setAutoFilled(true);
-                      }
-                    }} />
                   <Field label="Address (optional)">
                     {(id) => (
                       <input id={id} className="input" value={respondent.address}
@@ -990,31 +1050,68 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                     </Field>
                   ))}
                 </div>
+
+                {/* Where the consumer is: its own box, so it reads apart from the consumer's details */}
+                <section className="consumer-place" aria-labelledby="consumer-place-title">
+                  <header className="consumer-place-head">
+                    <span className="consumer-place-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0113 0c0 5.4-6.5 11-6.5 11z" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" /><circle cx="12" cy="10" r="2.3" fill="none" stroke="currentColor" strokeWidth="1.9" /></svg>
+                    </span>
+                    <div>
+                      <h3 id="consumer-place-title">Consumer's location</h3>
+                      <p className="muted small">Country, state, city and area: found from this device's location, or chosen here.</p>
+                    </div>
+                  </header>
+                  <div className="form-grid cols-2">
+                    <CustomerPlace respondent={respondent} setRespondent={setRespondent}
+                      onLocated={(found, place) => {
+                        // The survey usually happens where the consumer is: fill the survey's GPS too, if empty.
+                        if (!coords) setCoords(found);
+                        // Offline (no address): the position stands in for the survey location.
+                        // Detecting the current location sets the survey location to the same place, always:
+                        // the survey person is where the consumer is.
+                        const text = place?.label || (place ? "" : placeholderFor(found));
+                        if (text) {
+                          setSurveyLocation(text);
+                          setSurveyPlace(place || null);
+                          setCoords(found);
+                          setAutoFilled(true);
+                        }
+                      }} />
+                  </div>
+                </section>
               </fieldset>
 
-              <fieldset className="form-section" disabled={locked}>
-                <legend>This survey</legend>
+              <fieldset className="form-section survey-by" disabled={locked}>
+                <legend>Survey taken by</legend>
+                {signedInName && (
+                  <div className="survey-by-person">
+                    <span className="survey-by-avatar" aria-hidden="true">{signedInName.trim().charAt(0).toUpperCase()}</span>
+                    <span>
+                      <strong>{signedInName}</strong>
+                      <span className="muted small">takes this survey{myPlan?.project ? ` for ${myPlan.project.code} · ${myPlan.project.name}` : ""}</span>
+                    </span>
+                  </div>
+                )}
                 <div className="field">
-                  <span className="field-label" id="audience-label">Internal / External</span>
+                  <span className="field-label" id="audience-label">Consumer group</span>
                   {planAudience ? (
                     // Set by the survey plan: the survey person can't change it (the server uses the plan's too).
                     <p className="ap-note audience-fixed" role="note">
-                      <strong>{planAudience === "internal" ? "Internal" : "External"}</strong> · set by the survey plan “{myPlan.plan_name}”
+                      <strong>{AUDIENCE_LABEL[planAudience]}</strong> only · set by the survey plan “{myPlan.plan_name}”
                     </p>
                   ) : (
-                    <ChoiceGroup label="Internal / External" options={["External", "Internal"]} compact
-                      value={audience === "internal" ? "Internal" : "External"} onChange={(v) => setAudience(v.toLowerCase())} />
+                    <ChoiceGroup label="Consumer group" options={[AUDIENCE_LABEL.external, AUDIENCE_LABEL.internal]} compact
+                      value={AUDIENCE_LABEL[audience === "internal" ? "internal" : "external"]}
+                      onChange={(v) => setAudience(v === AUDIENCE_LABEL.internal ? "internal" : "external")} />
                   )}
+                  <span className="field-hint">
+                    External: a real consumer from the market. Internal: our own staff, their family or friends.
+                  </span>
                 </div>
                 <div className="form-grid cols-2">
-                  {signedInName ? (
-                    <Field label="Surveyed by">
-                      {(id) => (
-                        <input id={id} className="input input-readonly" value={signedInName} readOnly
-                          title="The signed-in account. Sign out to survey as someone else." />
-                      )}
-                    </Field>
-                  ) : (
+                  {/* Signed in: the survey person is shown above; otherwise their name is asked */}
+                  {!signedInName && (
                     <Field label="Your name (executive)" required>
                       {(id) => (
                         <input id={id} className="input" value={executiveName} title="Remembered on this device"
@@ -1022,7 +1119,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                       )}
                     </Field>
                   )}
-                  <Field label="Survey location" required>
+                  <Field label="Where the survey is taken" required wide={Boolean(signedInName)}>
                     {(id) => (
                       <input id={id} className="input" placeholder="e.g. D-Mart, Andheri West, or use GPS below" value={surveyLocation}
                         onChange={(e) => {
@@ -1110,7 +1207,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
 
       {/* Navigation: Back is always available */}
       <div className="survey-actions">
-        {step > 0 && (
+        {(step > 0 || (step === 0 && phoneAssigned && !assignedScreen)) && (
           <button type="button" className="btn btn-secondary" onClick={back}>
             Back
           </button>
@@ -1121,7 +1218,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
           onClick={next}
           disabled={step === 0 && catalogLoading}
         >
-          {step < 2 ? "Continue" : locked ? "Back to the analysis" : "Continue to feedback"}
+          {assignedScreen ? "Next: choose the product" : step < 2 ? "Continue" : locked ? "Back to the analysis" : "Continue to feedback"}
         </button>
       </div>
     </section>

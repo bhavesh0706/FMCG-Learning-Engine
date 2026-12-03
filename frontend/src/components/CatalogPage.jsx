@@ -3,6 +3,7 @@ import MoreText from "./MoreText";
 import { getSession } from "../services/auth";
 import Breadcrumb from "./Breadcrumb";
 import { idAfter, navigate, replacePath, useCurrentPath } from "../services/navHistory";
+import ColorLegend from "./ColorLegend";
 import { WordCounter, overWords } from "./WordLimit";
 import { CostComparison, RecommendationsPanel } from "./RecipeEconomics";
 import { ActionPlansSection } from "./ActionPlans";
@@ -727,6 +728,11 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
                   {category ? `${countIn(category.id)} active products` : `${activeProducts.length} active products in ${categories.filter((c) => c.is_active).length} categories`}
                 </p>
               )}
+              <ColorLegend items={[
+                { swatch: <span className="version-chip is-latest">v2</span>, label: "Current version" },
+                { swatch: <span className="version-chip">v1</span>, label: "Earlier version" },
+                { swatch: <span className="round-chip is-live">Survey</span>, label: "Collecting now" },
+              ]} />
             </div>
             {category && canManage && (
               <div className="catalog-main-actions">
@@ -1543,11 +1549,10 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
     }
   };
   // Required for a complete recipe (the survey can't start without them; checked on the server too).
-  const fileCount = ((snapshot ? snapshot.attachments : extras?.attachments) || []).length;
+  // The production process (typed steps and / or files) is optional.
   const missing = [
     !batchKgOf(recipe) && "the batch weight (kg)",
     !String(recipe.batch_size || "").trim() && "the batch description",
-    !fileCount && "a process attachment",
   ].filter(Boolean);
   const discard = () => {
     setNewVersion(false);
@@ -1837,7 +1842,6 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
       {/* ---- production process ---- */}
       {/* Requirements points 1-3 and 6: costing, standards, process attachments; no Steps in new versions */}
       {readOnlyProp && !snapshot && <StandardsCard standards={extras?.standards} productId={product.id} readOnly onChanged={reloadExtras} />}
-      {/* The process: typed in here, attached as files below, or both */}
       {newVersion && (
         <CostComparison productId={product.id} recipe={recipe} fromVersion={extras?.latest_version}
           approve={approve} onApprove={setApprove} />
@@ -1845,23 +1849,20 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
       {!newVersion && !snapshot && extras?.latest_cost_comparison && (
         <CostComparison productId={product.id} saved={extras.latest_cost_comparison} fromVersion={(extras?.latest_version || 1) - 1} />
       )}
-      <section className="recipe-card rc-tone rc-process">
-        <header className="recipe-card-head">
-          <div>
-            <h3><SectionIcon name="process" />Production process</h3>
-            <p className="muted">Write the process step by step here, attach process files below, or both.</p>
-          </div>
-        </header>
+      {/* One "Production process" box: type the steps, attach process files, or both (all optional).
+          An earlier survey shows the process and files of the recipe it tested (view / download only). */}
+      <AttachmentsCard productId={product.id} attachments={(snapshot ? snapshot.attachments : extras?.attachments) || []}
+        readOnly={readOnly} onChanged={reloadExtras} title="Production process" icon="process" tone="rc-process"
+        hint="Type the steps, attach process files (PDF, Word or JPG, up to 10 MB each), or both. Optional.">
         {readOnly ? (
           <p className={recipe.process ? "recipe-notes-text recipe-process-text" : "muted"}>{recipe.process || "No process written yet."}</p>
         ) : (
           <textarea className="input recipe-process" rows={6} value={recipe.process || ""} maxLength={10000}
+            aria-label="Production process steps"
             placeholder={"e.g.\n1. Roast peanuts at 160 °C for 12 minutes.\n2. Mix besan, rice flour and spices into a batter.\n3. Coat the peanuts and fry at 180 °C for 4 minutes.\n4. Cool, then pack in nitrogen-flushed pouches."}
             onChange={(e) => setRecipe({ ...recipe, process: e.target.value })} />
         )}
-      </section>
-      {/* An earlier survey shows the process files of the recipe it tested (view / download only). */}
-      <AttachmentsCard required productId={product.id} attachments={(snapshot ? snapshot.attachments : extras?.attachments) || []} readOnly={readOnly} onChanged={reloadExtras} />
+      </AttachmentsCard>
       <LegacyStepsCard legacy={extras?.legacy_steps} />
 
       {/* ---- notes ---- */}
