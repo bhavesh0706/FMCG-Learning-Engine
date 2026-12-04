@@ -88,3 +88,18 @@ def test_a_recipe_saves_its_whole_kg_batch_weight(client, db):
     assert saved["batch_kg"] == 100 and saved["batch_size"].startswith("100 kg batch")
     short = client.put(f"/products/{pid}/recipe", headers=auth(org), json={**body, "batch_kg": 120})
     assert short.status_code == 400 and "less than the 120 kg batch" in short.json()["detail"]
+
+
+def test_the_batch_size_can_be_in_any_master_unit(client, db):
+    """batch_qty + batch_unit (Other Master > Measurement unit): the server works out batch_kg."""
+    org = make_user(db, role="client")
+    cid = client.post("/categories", headers=auth(org), json={"name": _unique("Drinks ")}).json()["id"]
+    pid = client.post("/products", headers=auth(org), json={"category_id": cid, "name": _unique("Lemonade ")}).json()["id"]
+    body = {"batch_qty": 500, "batch_unit": "g", "batch_size": "500 g trial batch",
+            "ingredients": [{"name": "Water", "quantity": "400", "unit": "g"}, {"name": "Lemon", "quantity": "100", "unit": "g"}]}
+    r = client.put(f"/products/{pid}/recipe", headers=auth(org), json=body)
+    assert r.status_code == 200, r.text
+    saved = client.get(f"/products/{pid}/recipe", headers=auth(org)).json()["recipe"]
+    assert saved["batch_qty"] == 500 and saved["batch_unit"] == "g" and saved["batch_kg"] == 0.5
+    bad = client.put(f"/products/{pid}/recipe", headers=auth(org), json={**body, "batch_unit": "parsec"})
+    assert bad.status_code == 400

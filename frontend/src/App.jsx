@@ -2010,7 +2010,8 @@ function HomeDashboard({
       </div>
 
       {/* Admin: the projects whose survey plans still need a team (like the Super Admin's setup list) */}
-      {!canSurvey && <AllocateTeamSection onOpenProject={(id) => navigate(`projects/${id}`)} />}
+      {!canSurvey && <AllocateTeamSection onOpenProject={(id) => navigate(`projects/${id}`)}
+        onOpenPlan={(id, planId) => navigate(`projects/${id}${planId ? `?plan=${planId}` : ""}`)} />}
 
       <div className="home-grid">
         {/* ---------------- Products table ---------------- */}
@@ -2892,8 +2893,46 @@ function MySurveysPage(props) {
   );
 }
 
+/* My surveys' filters: product, category, rating, version and date. */
+const NO_SURVEY_FILTER = { product: "", category: "", rating: "", version: "", date: "" };
+const RATING_FILTERS = [["4", "4 stars and above"], ["3", "3 to 4 stars"], ["low", "Below 3 stars"], ["none", "Not rated yet"]];
+const DATE_FILTERS = [["today", "Today"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 3 months"], ["older", "Older than 3 months"]];
+const versionKey = (sv) => (sv.round || sv.recipe_version ? `${sv.recipe_version || ""}|${sv.round || ""}` : "");
+const versionText = (key) => {
+  const [v, r] = key.split("|");
+  return [v && `Recipe v${v}`, r && `Survey ${r}`].filter(Boolean).join(" · ");
+};
+
+function matchesSurveyFilter(sv, f) {
+  if (f.product && sv.product_name !== f.product) return false;
+  if (f.category && sv.category_name !== f.category) return false;
+  if (f.version && versionKey(sv) !== f.version) return false;
+  if (f.rating) {
+    const r = Number(sv.feedback?.overall_rating) || 0;
+    if (f.rating === "none" ? r > 0 : f.rating === "4" ? r < 4 : f.rating === "3" ? r < 3 || r >= 4 : r <= 0 || r >= 3) return false;
+  }
+  if (f.date) {
+    const d = parseDate(sv.created_at);
+    if (!d) return false;
+    if (f.date === "today") return d.toDateString() === new Date().toDateString();
+    const days = (Date.now() - d.getTime()) / 86400000;
+    if (f.date === "older" ? days <= 90 : days > Number(f.date)) return false;
+  }
+  return true;
+}
+
+function FilterGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+      <path d="M3 5h18l-7 8.5V19l-4 2v-7.5L3 5z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 function MySurveys({ user, onTakeSurvey }) {
   const [data, setData] = useState(() => pageCache.mySurveys || { loading: true, error: "", items: [], canView: false });
+  const [filter, setFilter] = useState(NO_SURVEY_FILTER);
+  const [showFilters, setShowFilters] = useState(false);
   // The survey being viewed lives in the address (#/my-surveys/12): Back, refresh and links keep it.
   const openId = useRouteId("my-surveys");
 
@@ -2926,6 +2965,23 @@ function MySurveys({ user, onTakeSurvey }) {
   const analyzed = data.items.filter((x) => x.feedback).length;
   const inProgress = data.items.filter((x) => !x.feedback && ["queued", "processing"].includes(x.analysis?.status)).length;
 
+  const uniq = (list) => [...new Set(list.filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
+  const categories = uniq(data.items.map((x) => x.category_name));
+  const products = uniq(data.items.filter((x) => !filter.category || x.category_name === filter.category).map((x) => x.product_name));
+  const versions = uniq(data.items.filter((x) => !filter.product || x.product_name === filter.product).map(versionKey));
+  const activeFilters = Object.values(filter).filter(Boolean).length;
+  const rows = activeFilters ? data.items.filter((sv) => matchesSurveyFilter(sv, filter)) : data.items;
+  const setOne = (key) => (e) => {
+    const value = e.target.value;
+    setFilter((f) => {
+      const next = { ...f, [key]: value };
+      // A product or version from another category / product no longer fits
+      if (key === "category" && value && f.product && !data.items.some((x) => x.category_name === value && x.product_name === f.product)) next.product = "";
+      if ((key === "category" || key === "product") && next.version && !data.items.some((x) => (!next.product || x.product_name === next.product) && (!next.category || x.category_name === next.category) && versionKey(x) === next.version)) next.version = "";
+      return next;
+    });
+  };
+
   if (openId) {
     return (
       <MySurveyDetail
@@ -2951,8 +3007,62 @@ function MySurveys({ user, onTakeSurvey }) {
               : "Every survey you've taken and whether it has been analyzed."}
           </p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={onTakeSurvey}>Take a survey</button>
+        <div className="head-actions">
+          {data.items.length > 0 && (
+            <button type="button" className={`btn btn-secondary filter-toggle${showFilters || activeFilters ? " is-on" : ""}`}
+              aria-expanded={showFilters} aria-controls="my-survey-filters" onClick={() => setShowFilters((v) => !v)}>
+              <FilterGlyph /> Filter{activeFilters > 0 && <span className="filter-count">{activeFilters}</span>}
+            </button>
+          )}
+          <button type="button" className="btn btn-primary" onClick={onTakeSurvey}>Take a survey</button>
+        </div>
       </header>
+
+      {showFilters && data.items.length > 0 && (
+        <div className="panel survey-filters" id="my-survey-filters" role="group" aria-label="Filter your surveys">
+          <label className="field">
+            <span>Category</span>
+            <Select className="input" value={filter.category} onChange={setOne("category")}>
+              <option value="">All categories</option>
+              {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+            </Select>
+          </label>
+          <label className="field">
+            <span>Product</span>
+            <Select className="input" value={filter.product} onChange={setOne("product")}>
+              <option value="">All products</option>
+              {products.map((p) => <option key={p} value={p}>{p}</option>)}
+            </Select>
+          </label>
+          <label className="field">
+            <span>Version</span>
+            <Select className="input" value={filter.version} onChange={setOne("version")}>
+              <option value="">All versions</option>
+              {versions.map((v) => <option key={v} value={v}>{versionText(v)}</option>)}
+            </Select>
+          </label>
+          {data.canView && (
+            <label className="field">
+              <span>Rating</span>
+              <Select className="input" value={filter.rating} onChange={setOne("rating")}>
+                <option value="">Any rating</option>
+                {RATING_FILTERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </Select>
+            </label>
+          )}
+          <label className="field">
+            <span>Date</span>
+            <Select className="input" value={filter.date} onChange={setOne("date")}>
+              <option value="">Any date</option>
+              {DATE_FILTERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </Select>
+          </label>
+          <div className="survey-filters-foot">
+            <span className="muted" aria-live="polite">{activeFilters ? `${formatCount(rows.length)} of ${formatCount(data.items.length)} surveys` : `${formatCount(data.items.length)} surveys`}</span>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={!activeFilters} onClick={() => setFilter(NO_SURVEY_FILTER)}>Clear filters</button>
+          </div>
+        </div>
+      )}
 
       <div className="home-stats">
         <div className="h-stat kpi-card tone-brand">
@@ -3007,7 +3117,12 @@ function MySurveys({ user, onTakeSurvey }) {
                 </tr>
               </thead>
               <tbody>
-                {data.items.map((sv) => {
+                {!rows.length && (
+                  <tr><td colSpan={data.canView ? 8 : 6} className="muted table-empty">
+                    No surveys match these filters. <button type="button" className="link-btn" onClick={() => setFilter(NO_SURVEY_FILTER)}>Clear filters</button>
+                  </td></tr>
+                )}
+                {rows.map((sv) => {
                   const st = surveyStatus(sv);
                   const fb = sv.feedback;
                   return (

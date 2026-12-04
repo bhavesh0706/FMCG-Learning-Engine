@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { adminTeamTodo } from "../services/orgApi";
 import { dayLabel } from "../services/surveyDates";
+import StepTrack from "./StepTrack";
 
 /*
   What each role has to do next, in the same style as the Super Admin's "Complete your setup":
@@ -12,17 +13,9 @@ import { dayLabel } from "../services/surveyDates";
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-function Progress({ done, total, label }) {
-  const pct = total ? Math.min(100, Math.round((100 * done) / total)) : 0;
-  return (
-    <div className="wf-progress" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} aria-label={label}>
-      <span style={{ width: `${pct}%` }} />
-    </div>
-  );
-}
-
 /** Admin dashboard: allocate the team of every survey plan the Super Admin added. */
-export function AllocateTeamSection({ onOpenProject }) {
+// A plan of the list opens its project with that plan's team dialog (#/projects/12?plan=5).
+export function AllocateTeamSection({ onOpenProject, onOpenPlan = (projectId) => onOpenProject(projectId) }) {
   const [state, setState] = useState({ loading: true, items: [], error: "" });
   const [open, setOpen] = useState(null);
   useEffect(() => {
@@ -55,7 +48,8 @@ export function AllocateTeamSection({ onOpenProject }) {
               </div>
               <span className={`status-chip ${it.kicked_off ? "is-live" : "is-warn"}`}>{it.status}</span>
             </div>
-            <Progress done={it.done} total={it.total} label={`${it.done} of ${it.total} survey plans staffed`} />
+            <StepTrack steps={it.steps} nextKey={it.next?.key} label={`Survey plans of ${it.project.code}`}
+              pathOf={(s) => (s.plan_id ? String(s.plan_id) : null)} onOpen={(_, s) => onOpenPlan(it.project.id, s.plan_id)} />
             <div className="wf-next">
               <span className="muted small">
                 {it.done} of {plural(it.total, "plan")} staffed{it.next ? ` · next: ${it.next.label}. ${it.next.detail}` : ""}
@@ -70,13 +64,18 @@ export function AllocateTeamSection({ onOpenProject }) {
             {open === it.key && (
               <ol className="wf-steps">
                 {it.steps.map((s) => (
-                  <li key={s.key} className={`wf-step ${s.done ? "is-done" : "is-todo"}`}>
+                  <li key={s.key} className={`wf-step is-clickable ${s.done ? "is-done" : "is-todo"}${s.key === it.next?.key ? " is-next" : ""}`}
+                    onClick={() => onOpenPlan(it.project.id, s.plan_id)}>
                     <span className="wf-dot" aria-hidden="true">{s.done ? "✓" : ""}</span>
                     <div>
-                      <strong>{s.label}</strong>
+                      <strong>{s.key !== s.label ? <span className="plan-code">{s.key}</span> : null}{s.label}</strong>
+                      {!s.done && <span className="wf-pending-tag">{s.key === it.next?.key ? "Next" : "Remaining"}</span>}
                       <span className="visually-hidden">{s.done ? " staffed" : " to staff"}</span>
                       <p className="muted small">{s.detail}</p>
                     </div>
+                    <button type="button" className="link-btn" onClick={(e) => { e.stopPropagation(); onOpenPlan(it.project.id, s.plan_id); }}>
+                      {s.done ? "View team" : "Allocate team"}
+                    </button>
                   </li>
                 ))}
               </ol>

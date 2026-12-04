@@ -1244,7 +1244,8 @@ export function QuestionsTab({ product, onChanged = () => {}, onNotice, readOnly
               <li key={q.id}>
                 <span className="question-num">{i + 1}</span>
                 <div className="question-admin-text">
-                  <strong>{q.text}</strong>
+                  {/* A red star marks a mandatory question; optional ones have none (and the Optional tag) */}
+                  <strong>{q.text}{q.required && <span className="req" title="Mandatory"> *<span className="visually-hidden"> (mandatory)</span></span>}</strong>
                   <span className="question-meta">
                     <span className={`qtype qtype-${q.question_type}`}>{TYPES[q.type_code] || TYPES[q.question_type] || q.type_code || q.question_type}</span>
                     {!q.required && <span className="qtag">Optional</span>}
@@ -1289,12 +1290,34 @@ const TOLERANCE_ABOVE = 0.8;
 
 const kgText = (v) => String(Math.round(v * 1000) / 1000);
 
-// Batch weight: a whole number of kg (1, 2, 3 …). Recipes saved before it have only the
-// description, whose first weight counts ("100 kg batch = …"), as on the server.
+// Batch size: a whole number in a unit of Other Master > Measurement unit (batch_qty + batch_unit:
+// "100 kg", "2 MT", "500 L"), worked out in kg for the checks (1 L counts as 1 kg). Recipes saved
+// before the unit have batch_kg (whole kg); older ones only the description, whose first weight
+// counts ("100 kg batch = …"), as on the server.
 export const batchKgOf = (r) => {
+  const unit = String(r?.batch_unit || "").trim();
+  const q = Number(r?.batch_qty);
+  if (unit && q > 0) {
+    const f = toKg(unit);
+    return f ? Math.round(q * f * 1000) / 1000 : null;
+  }
   const n = Number(r?.batch_kg);
   return Number.isInteger(n) && n > 0 ? n : null;
 };
+/** "100 kg", "2 MT": the batch size in its own unit. */
+const batchAmount = (r) => {
+  const unit = String(r?.batch_unit || "").trim();
+  const q = Number(r?.batch_qty);
+  if (unit && q > 0) return `${q} ${unit}`;
+  return batchKgOf(r) ? `${batchKgOf(r)} kg` : "";
+};
+// The editor's batch fields from a saved recipe: its unit, or kg for recipes saved before units.
+function batchFields(r, fallback = {}) {
+  if (r?.batch_unit && Number(r?.batch_qty) > 0) return { batch_qty: String(r.batch_qty), batch_unit: r.batch_unit };
+  const legacy = batchFromText(r?.batch_size);
+  const kg = batchKgOf(r) || (Number.isInteger(legacy) && legacy > 0 ? legacy : null);
+  return kg ? { batch_qty: String(kg), batch_unit: "kg" } : { batch_qty: fallback.batch_qty || "", batch_unit: fallback.batch_unit || "kg" };
+}
 function batchFromText(text, units = unitTable()) {
   for (const m of String(text || "").toLowerCase().replace(/,/g, "").matchAll(/(\d+(?:\.\d+)?)\s*(\p{L}+)/gu)) {
     const f = toKg(m[2], units);
@@ -1303,7 +1326,7 @@ function batchFromText(text, units = unitTable()) {
   return null;
 }
 /** "100 kg · 100 kg batch = 200 packets of 500 ml" (either part may be missing). */
-export const batchLabel = (r) => [batchKgOf(r) ? `${batchKgOf(r)} kg` : "", String(r?.batch_size || "").trim()].filter(Boolean).join(" · ");
+export const batchLabel = (r) => [batchAmount(r), String(r?.batch_size || "").trim()].filter(Boolean).join(" · ");
 // The unsaved recipe of a product, kept until it is saved, discarded or the person signs out.
 // localStorage (per signed-in person), so it works the same in every browser and every tab: a tab's
 // sessionStorage is copied into new tabs by Chrome only, not by Safari or Firefox.
@@ -1420,10 +1443,9 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
         if (!alive) return;
         setExtras(d);
         const r = d?.recipe || {};
-        // Older recipes have only the text: its weight fills the kg box when it is a whole number.
-        const legacy = batchFromText(r.batch_size);
+        // Older recipes have only kg, or only the text: its weight fills the box (in kg) when it is a whole number.
         const loaded = {
-          batch_kg: String(r.batch_kg ?? (Number.isInteger(legacy) && legacy > 0 ? legacy : "")),
+          ...batchFields(r),
           batch_size: r.batch_size || "",
           ingredients: (r.ingredients || []).map((i) => ({ ...blankIngredient(), ...i })),
           steps: (r.steps || []).map((x) => ({ ...blankStep(), ...x })),
@@ -1477,7 +1499,7 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
     const r = src.recipe || {};
     setRecipe((cur) => ({
       ...cur,
-      batch_kg: String(batchKgOf(r) || batchFromText(r.batch_size) || cur.batch_kg || ""),
+      ...batchFields(r, cur),
       batch_size: r.batch_size || cur.batch_size,
       ingredients: (r.ingredients || []).map((x) => ({ ...blankIngredient(), ...x })),
       process: r.process || cur.process,
@@ -1504,7 +1526,7 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
     setBusy(true);
     try {
       const clean = {
-        batch_kg: batchKgOf(recipe),
+        batch_qty: Number(recipe.batch_qty) || null, batch_unit: recipe.batch_unit || null, batch_kg: null,
         batch_size: recipe.batch_size.trim() || null,
         ingredients: recipe.ingredients.filter((i) => i.name.trim()).map((i) => ({
           ...i,
@@ -1551,7 +1573,7 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
   // Required for a complete recipe (the survey can't start without them; checked on the server too).
   // The production process (typed steps and / or files) is optional.
   const missing = [
-    !batchKgOf(recipe) && "the batch weight (kg)",
+    !batchKgOf(recipe) && "the batch size and its unit",
     !String(recipe.batch_size || "").trim() && "the batch description",
   ].filter(Boolean);
   const discard = () => {
@@ -1666,15 +1688,23 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
         {editing.batch ? (
           <div className="batch-fields">
             <label className="field recipe-field">
-              <span className="field-label">Batch weight (kg) <span className="req" aria-hidden="true">*</span></span>
-              <span className="batch-kg">
-                <input className="input" value={recipe.batch_kg} autoFocus inputMode="numeric" pattern="[0-9]*" maxLength={7}
-                  placeholder="e.g. 100" aria-describedby="batch-kg-hint"
-                  // Whole kg only: digits, no leading zero (no decimals, signs or fractions)
-                  onChange={(e) => setRecipe({ ...recipe, batch_kg: e.target.value.replace(/\D/g, "").replace(/^0+/, "") })} />
-                <span className="batch-kg-unit">kg</span>
+              <span className="field-label">Batch size <span className="req" aria-hidden="true">*</span></span>
+              <span className="batch-qty">
+                <input className="input" value={recipe.batch_qty} autoFocus inputMode="numeric" pattern="[0-9]*" maxLength={7}
+                  placeholder="e.g. 100" aria-label="Batch size" aria-describedby="batch-kg-hint"
+                  // Whole numbers only: digits, no leading zero (no decimals, signs or fractions)
+                  onChange={(e) => setRecipe({ ...recipe, batch_qty: e.target.value.replace(/\D/g, "").replace(/^0+/, "") })} />
+                {/* The unit: Other Master > Measurement unit (Weight/Mass, Volume) */}
+                <Select className="input" aria-label="Unit of the batch size" value={unitCode(recipe.batch_unit, units) || "kg"}
+                  onChange={(e) => setRecipe({ ...recipe, batch_unit: e.target.value })}>
+                  {units.flatMap(([cat, us]) => us.map(([code, label]) => (
+                    <option key={`${cat}-${code}`} value={code} title={cat}>{code} · {label}</option>
+                  )))}
+                </Select>
               </span>
-              <span className="field-hint" id="batch-kg-hint">Whole kilograms: 100, 200 …</span>
+              <span className="field-hint" id="batch-kg-hint">
+                Whole numbers: 100, 200 …{recipe.batch_unit && recipe.batch_unit.toLowerCase() !== "kg" && batchKgOf(recipe) ? ` (= ${batchKgOf(recipe)} kg)` : ""}
+              </span>
             </label>
             <label className="field recipe-field">
               <span className="field-label">Batch description <span className="req" aria-hidden="true">*</span></span>

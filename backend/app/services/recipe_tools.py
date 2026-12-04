@@ -67,6 +67,14 @@ def batch_weight_kg(batch_size) -> Optional[float]:
     return None
 
 
+def batch_amount(recipe: Optional[dict]) -> str:
+    """The batch size in its own unit ("100 kg", "2 MT", "500 L"); recipes saved before units: kg."""
+    recipe = recipe or {}
+    if recipe.get("batch_qty") and recipe.get("batch_unit"):
+        return f"{recipe['batch_qty']} {recipe['batch_unit']}"
+    return f"{recipe['batch_kg']} kg" if recipe.get("batch_kg") else ""
+
+
 _QTY_WITH_UNIT = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*([a-zA-Z%]+)\s*$")
 
 

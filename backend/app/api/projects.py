@@ -583,7 +583,7 @@ def recipe_steps(db: Session, product: Product, version: Optional[int]) -> list:
     from app.services.recipe_tools import batch_weight_kg
     recipe = (saved.recipe if saved else None) or {}
     batch_ok = bool(recipe.get("batch_kg") or batch_weight_kg(recipe.get("batch_size"))) and bool(str(recipe.get("batch_size") or "").strip())
-    missing = [m for m, ok in (("the batch size (weight in kg and description)", batch_ok),) if not ok]
+    missing = [m for m, ok in (("the batch size (amount, unit and description)", batch_ok),) if not ok]
     recipe_detail = (f"Recipe v{version} · {saved.recipe_code or ''} · {len(ingredients)} ingredient{'s' if len(ingredients) != 1 else ''}".replace(" ·  ·", " ·")
                      if ingredients else "No recipe saved yet: add its ingredients (the recipe code is given when it is saved).")
     if ingredients and missing:
@@ -613,9 +613,6 @@ def _project_checks(db: Session, project: Project, product: Optional[Product], d
     project_action = {"kind": "project", "project_id": project.id}
     steps += [
         _step("project", "Project", True, f"{project.project_code} · {project.project_name}"),
-        _step("questions", "Survey questions", MIN_QUESTIONS <= asked <= MAX_QUESTIONS,
-              f"{asked} question{'s' if asked != 1 else ''} (a survey needs {MIN_QUESTIONS}-{MAX_QUESTIONS}).",
-              {"kind": "edit_project", "project_id": project.id}),
         _step("target", "Response target", bool(project.total_target),
               f"{project.total_target} consumer responses." if project.total_target else "Set the total consumer responses.",
               {"kind": "edit_project", "project_id": project.id}),
@@ -627,6 +624,10 @@ def _project_checks(db: Session, project: Project, product: Optional[Product], d
         _step("plans_cover", "Plans cover the target", bool(drafts) and available is not None and planned >= available,
               f"The plans add up to {planned} of the {available} responses (more plans can be added later)." if available is not None
               else "Set the response target first.", project_action, optional=True),
+        # Survey questions: after the survey plan, before the team allocation and Kick off
+        _step("questions", "Survey questions", MIN_QUESTIONS <= asked <= MAX_QUESTIONS,
+              f"{asked} question{'s' if asked != 1 else ''} (a survey needs {MIN_QUESTIONS}-{MAX_QUESTIONS}).",
+              {"kind": "edit_project", "project_id": project.id, "section": "questions"}),
         _step("allocation", "Team allocated", bool(drafts) and not unallocated,
               "Every plan's responses are shared among its survey persons." if drafts and not unallocated else
               ("The Admin allocates the team of " + ", ".join(f"“{p.name}”" for p in unallocated) + " (also after the survey starts)."

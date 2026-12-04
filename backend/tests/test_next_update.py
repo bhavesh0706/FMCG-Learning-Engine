@@ -211,8 +211,7 @@ def test_report_review_chain_and_super_admin_visibility(client, db, admin, produ
     assert client.post(f"/org/surveys/{sid}/review", headers=auth(org)).status_code == 409  # not forwarded yet
     queue = client.get("/admin/report-reviews", headers=auth(admin)).json()
     assert any(r["response_id"] == sid for r in queue["reports"])
-    assert client.post(f"/admin/report-reviews/{sid}/return", headers=auth(admin), json={"note": "Add the city"}).json()["report_status"] == "returned"
-    assert client.post(f"/surveys/responses/{sid}/report/submit", headers=auth(person)).json()["report_status"] == "pending_admin"
+    assert client.post(f"/surveys/responses/{sid}/report/submit", headers=auth(person)).status_code == 409  # submitted once only
     fwd = client.post(f"/admin/report-reviews/{sid}/approve", headers=auth(admin), json={})
     assert fwd.json()["report_status"] == "forwarded"
     listed = client.get("/org/surveys", headers=auth(org)).json()
@@ -223,9 +222,18 @@ def test_report_review_chain_and_super_admin_visibility(client, db, admin, produ
     done = client.post(f"/org/surveys/{sid}/review", headers=auth(org), json={"note": "Seen"})
     assert done.json()["report_status"] == "reviewed"
     steps = [h["to"] for h in done.json()["history"]]
-    assert steps == ["pending_admin", "returned", "pending_admin", "forwarded", "reviewed"]
+    assert steps == ["pending_admin", "forwarded", "reviewed"]
     assert client.get("/org/surveys", headers=auth(person)).status_code == 403
     assert client.get(f"/surveys/responses/{sid}/report/history", headers=auth(person)).json()["report_status"] == "reviewed"
+
+
+def test_a_returned_report_cannot_be_submitted_again(client, db, admin, product):
+    person = make_user(db)
+    sid = start_survey(client, person, product)["response_id"]
+    save_feedback_record("r.m4a", __file__, 30, 1, 3.5, "Fine.", "It was fine.", [], response_id=sid)
+    assert client.post(f"/surveys/responses/{sid}/report/submit", headers=auth(person)).status_code == 200
+    client.post(f"/admin/report-reviews/{sid}/return", headers=auth(admin), json={"note": "Add the city"})
+    assert client.post(f"/surveys/responses/{sid}/report/submit", headers=auth(person)).status_code == 409
 
 
 def test_downloads_open_with_a_token_link_for_the_mobile_app(client, db, admin, product):

@@ -53,8 +53,10 @@ def changes_between(old: Optional[dict], new: Optional[dict]) -> list[str]:
     if old and not new:
         return ["Recipe removed"]
 
-    if old.get("batch_kg") != new.get("batch_kg") and (old.get("batch_kg") or new.get("batch_kg")):
-        out.append(f"Batch weight: {old.get('batch_kg') or '—'} kg → {new.get('batch_kg') or '—'} kg")
+    from app.services.recipe_tools import batch_amount
+
+    if batch_amount(old) != batch_amount(new):
+        out.append(f"Batch weight: {batch_amount(old) or '—'} → {batch_amount(new) or '—'}")
     if (old.get("batch_size") or "") != (new.get("batch_size") or ""):
         out.append(f"Batch size: {old.get('batch_size') or '—'} → {new.get('batch_size') or '—'}")
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { navigate, useRouteId } from "../services/navHistory";
+import { navigate, replacePath, useRouteId } from "../services/navHistory";
 import Breadcrumb from "./Breadcrumb";
 import MoreText from "./MoreText";
 import { AllocateDialog, PlanCard } from "./ActionPlans";
@@ -145,6 +145,16 @@ function AdminProjectPage({ projectId, onBack }) {
   const [state, reload] = useLoad(() => Promise.all([adminProject(projectId), adminProjectPlans(projectId)]), projectId);
   const [dialog, setDialog] = useState(null);
   const [notice, setNotice] = useState("");
+  // #/projects/12?plan=5 (a plan clicked on the dashboard): that plan's team dialog opens at once.
+  const plans = state.data?.[1];
+  useEffect(() => {
+    const wanted = new URLSearchParams((window.location.hash.split("?")[1] || "")).get("plan");
+    if (!wanted || !plans) return;
+    replacePath(`projects/${projectId}`); // once: Back and refresh don't reopen it
+    const p = plans.plans?.find((x) => String(x.id) === wanted);
+    if (p && plans.can_allocate) setDialog({ plan: p });
+    else if (p) document.getElementById(`plan-${p.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [plans, projectId]);
   if (state.loading) {
     return (
       <section>
@@ -206,7 +216,9 @@ function AdminProjectPage({ projectId, onBack }) {
         </div>
         <div className="ap-grid">
           {plan.plans.map((p) => (
-            <PlanCard key={p.id} p={p} canEdit={false} canAllocate={plan.can_allocate} onTeam={() => setDialog({ plan: p })} />
+            <div key={p.id} id={`plan-${p.id}`} className="plan-anchor">
+              <PlanCard p={p} canEdit={false} canAllocate={plan.can_allocate} onTeam={() => setDialog({ plan: p })} />
+            </div>
           ))}
         </div>
         {!plan.can_allocate && plan.plans.length > 0 && (

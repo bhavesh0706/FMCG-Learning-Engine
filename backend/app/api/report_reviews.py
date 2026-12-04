@@ -5,7 +5,7 @@ Super Admin's view of every survey.
 Statuses (survey_responses.report_status), every change kept in report_review_events:
   generated      the analysis is ready (set when the analysis finishes)
   pending_admin  the survey person submitted it for review
-  returned       the admin sent it back with a note (the survey person can submit again)
+  returned       the admin sent it back with a note (a report is submitted only once)
   forwarded      approved by the admin and forwarded to the Super Admin
   reviewed       the Super Admin reviewed it
 
@@ -125,8 +125,11 @@ def submit_report(response_id: int, request: Request, body: NoteIn = NoteIn(), d
         raise HTTPException(status_code=403, detail="You can submit only your own surveys.")
     if r.status != "analyzed":
         raise HTTPException(status_code=400, detail="The report isn't ready: the survey must be analyzed first.")
-    if (r.report_status or "generated") not in ("generated", "returned"):
+    if (r.report_status or "generated") != "generated":
         raise HTTPException(status_code=409, detail=f"Already {LABELS.get(r.report_status, r.report_status).lower()}.")
+    if db.query(ReportReviewEvent).filter(ReportReviewEvent.response_id == r.id,
+                                          ReportReviewEvent.to_status == "pending_admin").first():
+        raise HTTPException(status_code=409, detail="This report was already submitted to the Admin.")
     set_status(db, r, "pending_admin", me, body.note)
     db.commit()
     _notify(db, _role_ids(db, "admin"), f"Report to review: survey #{r.id}",

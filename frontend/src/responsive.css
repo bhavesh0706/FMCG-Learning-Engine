@@ -944,3 +944,11 @@ body {
     width: 100%;
   }
 }
+
+/* Setup / team steps (StepTrack): up to a dozen dots, so they wrap onto more rows on phones */
+@media (max-width: 760px) {
+  .stepper.is-track { flex-wrap: wrap; }
+  .stepper.is-track li { padding: 0; }
+  .stepper.is-track .stepper-btn { padding: 6px; }
+  .stepper.is-track li.is-current .stepper-btn { padding-right: 14px; }
+}

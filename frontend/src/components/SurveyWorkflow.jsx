@@ -153,10 +153,10 @@ function ProjectDetailsBox({ product, version, round, plans = [], surveyPerson =
   const v = plan?.recipe_version ?? version;
   const left = plan?.my_target ? Math.max(0, plan.my_target - (plan.my_done || 0)) : null;
   const rows = [
-    ["Product", <><strong>{product.name}</strong>{product.sku ? <span className="pd-code">{product.sku}</span> : null}</>],
+    ["Product", <>{product.name}{product.sku ? <span className="pd-code">{product.sku}</span> : null}</>],
     ["Recipe", v != null ? `Recipe v${v}${round ? ` · Survey ${round}` : plan?.round ? ` · Survey ${plan.round}` : ""}` : "—"],
   ];
-  if (plan?.project) rows.push(["Project", <><strong>{plan.project.code}</strong> · {plan.project.name}</>]);
+  if (plan?.project) rows.push(["Project", `${plan.project.code} · ${plan.project.name}`]);
   if (plan) {
     rows.push(["Survey plan", plan.plan_name]);
     if (plan.my_target) rows.push(["Your responses", `${plan.my_done || 0} of ${plan.my_target} taken · ${left} to go`]);
@@ -167,7 +167,8 @@ function ProjectDetailsBox({ product, version, round, plans = [], surveyPerson =
     <section className="project-details-box" aria-labelledby="pd-title">
       <h3 id="pd-title">Project details</h3>
       <dl className="pd-grid">
-        {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+        {/* Shown as "PRODUCT : Ghana Breezer BRZ-0987-GHN": the label dark, its value lighter */}
+        {rows.map(([label, value]) => <div key={label}><dt>{label}<span aria-hidden="true"> :</span></dt><dd>{value}</dd></div>)}
       </dl>
       {surveyPerson && !plan && (
         <p className="muted small pd-none">No project of this recipe is assigned to you: ask your Admin before surveying it.</p>

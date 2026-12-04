@@ -83,14 +83,22 @@ export function UseTemplateDialog({ product, currentCount, onClose, onApplied })
             <>
               <ol>
                 {preview.map((q, i) => (
-                  <li key={i}><span>{q.text}</span> <span className="status-chip is-neutral">{lovLabel("QUESTION_TYPE", q.type_code || q.question_type, TYPE[q.question_type] || q.question_type)}</span>
+                  <li key={i}><span>{q.text}{q.required !== false && q.required !== 0 && <span className="req" title="Mandatory"> *</span>}</span> <span className="status-chip is-neutral">{lovLabel("QUESTION_TYPE", q.type_code || q.question_type, TYPE[q.question_type] || q.question_type)}</span>
                     {Array.isArray(q.options) && q.options.length > 0 && <span className="muted small"> · {q.options.join(" / ")}</span>}
                   </li>
                 ))}
               </ol>
+              {/* Kept apart from the questions above: how the chosen questions are used */}
               <fieldset className="qt-mode">
-                <label><input type="radio" checked={replace} onChange={() => setReplace(true)} /> Replace the current questions{currentCount ? ` (${currentCount})` : ""}</label>
-                <label><input type="radio" checked={!replace} onChange={() => setReplace(false)} disabled={!currentCount} /> Add to the current questions</label>
+                <legend>How to use these questions</legend>
+                <label className={`qt-mode-opt${replace ? " is-on" : ""}`}>
+                  <input type="radio" name="qt-mode" checked={replace} onChange={() => setReplace(true)} />
+                  <span>Replace the current questions{currentCount ? ` (${currentCount})` : ""}</span>
+                </label>
+                <label className={`qt-mode-opt${!replace ? " is-on" : ""}${!currentCount ? " is-off" : ""}`}>
+                  <input type="radio" name="qt-mode" checked={!replace} onChange={() => setReplace(false)} disabled={!currentCount} />
+                  <span>Add to the current questions</span>
+                </label>
               </fieldset>
               {total > 10 && <p className="form-error">That makes {total} questions: a product can have at most 10. Choose Replace.</p>}
             </>

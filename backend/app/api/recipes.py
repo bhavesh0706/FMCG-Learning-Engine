@@ -60,6 +60,10 @@ class RecipeIn(BaseModel):
     # ("100 kg batch = 200 packets of 500 ml"). Recipes saved before batch_kg keep only the text,
     # whose first weight still counts (services/recipe_tools.batch_weight_kg).
     batch_kg: Optional[int] = Field(default=None, ge=1, le=1_000_000, strict=True)
+    # The batch size in a unit of Other Master > Measurement unit ("2" + "MT", "500" + "L"), a whole
+    # number; the server works out batch_kg from it with the master's factor (1 L counts as 1 kg).
+    batch_qty: Optional[int] = Field(default=None, ge=1, le=1_000_000, strict=True)
+    batch_unit: Optional[str] = Field(default=None, max_length=20)
     batch_size: Optional[str] = Field(default=None, max_length=120)  # "10 kg batch = 100 cups of 100 g"
     ingredients: List[Ingredient] = Field(default_factory=list, max_length=60)
     # Steps are no longer part of a recipe (the process is described with notes and
@@ -194,6 +198,7 @@ def save_recipe(product_id: int, body: RecipeIn, request: Request, db: Session =
     recipe = body.model_dump()
     for extra in ("new_version", "approve_financials", "recommendation_decisions"):
         recipe.pop(extra, None)
+    _batch_from_unit(recipe)
     from app.services.recipe_tools import normalize_ingredients
 
     # "65 kg" typed in Quantity -> 65 + kg; a number without a unit is kg
@@ -343,9 +348,25 @@ def save_targets(product_id: int, body: TargetsIn, request: Request, db: Session
     return targets_of(product)
 
 
+def _batch_from_unit(recipe: dict) -> None:
+    """batch_qty + batch_unit -> batch_kg (the kg the checks use). A unit not in the Measurement unit
+    master is refused; without a unit, batch_kg is kept as sent (whole kg)."""
+    from app.services.units import TO_KG
+
+    unit = (recipe.get("batch_unit") or "").strip()
+    if not (recipe.get("batch_qty") and unit):
+        recipe["batch_qty"] = recipe["batch_unit"] = None
+        return
+    factor = TO_KG.get(unit.lower())
+    if factor is None:
+        raise HTTPException(status_code=400, detail=f"Unknown batch unit \"{unit}\": choose one from the list.")
+    kg = round(recipe["batch_qty"] * factor, 3)
+    recipe["batch_unit"], recipe["batch_kg"] = unit, int(kg) if kg == int(kg) else kg
+
+
 class StandardsCheckIn(BaseModel):
     ingredients: List[Ingredient] = Field(default_factory=list, max_length=60)
-    batch_kg: Optional[int] = None
+    batch_kg: Optional[float] = None
     batch_size: Optional[str] = Field(default=None, max_length=120)
 
 

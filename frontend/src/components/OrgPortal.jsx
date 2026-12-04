@@ -15,6 +15,7 @@ import AnalyticsPage from "./AnalyticsPage";
 import OrgSurveys from "./OrgSurveys";
 import RecipeMaster from "./RecipeMaster";
 import Sidebar from "./Sidebar";
+import StepTrack from "./StepTrack";
 import { useSidebarCollapsed, useWideScreen } from "../services/sidebarState";
 import ReportDownloads from "./ReportDownloads";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -395,7 +396,7 @@ function PortalShell({ user, ReportView }) {
   else if (page === "projects" && parts[1] === "new") {
     body = <AddProjectPage key={parts.slice(2).join("/")} prefill={parts[2] ? { productId: Number(parts[2]), version: parts[3] ? Number(parts[3]) : null } : null} />;
   }
-  else if (page === "projects" && parts[1] && parts[2] === "edit") body = <EditProjectPage key={parts[1]} projectId={Number(parts[1])} />;
+  else if (page === "projects" && parts[1] && parts[2] === "edit") body = <EditProjectPage key={parts[1]} projectId={Number(parts[1])} focus={parts[3] || null} />;
   // A project still being created: the Add project wizard continues at the step it was left
   else if (page === "projects" && parts[1] && parts[2] === "setup") body = <AddProjectPage key={`setup-${parts[1]}`} resumeId={Number(parts[1])} />;
   else if (page === "projects" && parts[1]) {
@@ -723,7 +724,7 @@ const setupPath = (a) => {
   if (a.kind === "product_tab") return `products/${a.product_id}/${a.tab}`;
   if (a.kind === "add_project") return `projects/new/${a.product_id}${a.version ? `/${a.version}` : ""}`;
   if (a.kind === "project") return `projects/${a.project_id}`;
-  if (a.kind === "edit_project") return `projects/${a.project_id}/edit`;
+  if (a.kind === "edit_project") return `projects/${a.project_id}/edit${a.section ? `/${a.section}` : ""}`;
   if (a.kind === "categories") return "catalog";
   return null;
 };
@@ -733,22 +734,31 @@ const SETUP_ACTION = {
   plans_cover: "Complete the survey plan", allocation: "Open the project", start: "Open the project to kick off",
 };
 
-function SetupSteps({ steps, here = null }) {
+// The whole row of a step opens the page where it is completed (also a done one, to look at it).
+function SetupSteps({ steps, here = null, nextKey = null }) {
   return (
     <ol className="wf-steps">
-      {steps.map((s) => (
-        <li key={s.key} className={`wf-step ${s.done ? "is-done" : "is-todo"}${s.optional ? " is-optional" : ""}`}>
-          <span className="wf-dot" aria-hidden="true">{s.done ? "✓" : ""}</span>
-          <div>
-            <strong>{s.label}</strong>{s.optional && <span className="muted small"> (optional)</span>}
-            <span className="visually-hidden">{s.done ? " done" : " pending"}</span>
-            <p className="muted small">{s.detail}</p>
-          </div>
-          {!s.done && setupPath(s.action) && setupPath(s.action) !== here && (
-            <button type="button" className="link-btn" onClick={() => go(setupPath(s.action))}>{SETUP_ACTION[s.key] || "Complete"}</button>
-          )}
-        </li>
-      ))}
+      {steps.map((s) => {
+        const path = setupPath(s.action);
+        const open = path && path !== here ? () => go(path) : null;
+        return (
+          <li key={s.key} className={`wf-step ${s.done ? "is-done" : "is-todo"}${s.optional ? " is-optional" : ""}${s.key === nextKey ? " is-next" : ""}${open ? " is-clickable" : ""}`}
+            onClick={open || undefined}>
+            <span className="wf-dot" aria-hidden="true">{s.done ? "✓" : ""}</span>
+            <div>
+              <strong>{s.label}</strong>{s.optional && <span className="muted small"> (optional)</span>}
+              {!s.done && <span className="wf-pending-tag">{s.key === nextKey ? "Next" : "Remaining"}</span>}
+              <span className="visually-hidden">{s.done ? " done" : " pending"}</span>
+              <p className="muted small">{s.detail}</p>
+            </div>
+            {open && (
+              <button type="button" className="link-btn" onClick={(e) => { e.stopPropagation(); open(); }}>
+                {s.done ? "View" : SETUP_ACTION[s.key] || "Complete"}
+              </button>
+            )}
+          </li>
+        );
+      })}
     </ol>
   );
 }
@@ -773,7 +783,6 @@ function SetupSection() {
       </div>
       <ul className="wf-list">
         {items.map((it) => {
-          const pct = it.total ? Math.round((100 * it.done) / it.total) : 0;
           return (
             <li key={it.key} className="wf-item">
               <div className="wf-item-head">
@@ -783,10 +792,7 @@ function SetupSection() {
                 </div>
                 <span className={`status-chip ${it.status === "Ready to kick off" ? "is-ok" : "is-warn"}`}>{it.status}</span>
               </div>
-              <div className="wf-progress" role="progressbar" aria-valuemin={0} aria-valuemax={it.total} aria-valuenow={it.done}
-                aria-label={`${it.done} of ${it.total} setup steps done`}>
-                <span style={{ width: `${pct}%` }} />
-              </div>
+              <StepTrack steps={it.steps} nextKey={it.next?.key} pathOf={(s) => setupPath(s.action)} onOpen={go} label={`Setup steps of ${it.product.name}`} />
               <div className="wf-next">
                 <span className="muted small">{it.done} of {it.total} steps done{it.next ? ` · next: ${it.next.label}. ${it.next.detail}` : ""}</span>
                 <span className="wf-next-actions">
@@ -800,7 +806,7 @@ function SetupSection() {
                   )}
                 </span>
               </div>
-              {open === it.key && <SetupSteps steps={it.steps} />}
+              {open === it.key && <SetupSteps steps={it.steps} nextKey={it.next?.key} />}
             </li>
           );
         })}
@@ -845,13 +851,7 @@ function ProductSetupBar({ product, refreshKey }) {
           title={ready ? undefined : "Save the recipe and meet its recipe standards first."}
           onClick={() => go(`projects/new/${product.id}/${item.version}`)}>Continue to project creation</button>
       </div>
-      <ol className="wf-stepper">
-        {item.steps.map((s) => (
-          <li key={s.key} className={s.done ? "is-done" : "is-todo"} title={s.detail}>
-            <span className="wf-dot" aria-hidden="true">{s.done ? "✓" : ""}</span>{s.label}
-          </li>
-        ))}
-      </ol>
+      <StepTrack steps={item.steps} nextKey={item.next?.key} pathOf={(s) => setupPath(s.action)} onOpen={go} label={`Setup steps of ${product.name}`} />
     </section>
   );
 }
@@ -1936,7 +1936,8 @@ function ProductOverview({ summary, chosen }) {
 
 /* Edit project: the same page and layout as Add project. Only the name and description change;
    the project code, category, product and recipe are shown but fixed (a new recipe gets its own project). */
-function EditProjectPage({ projectId }) {
+function EditProjectPage({ projectId, focus = null }) {
+  const questionsRef = useRef(null);
   const [project, setProject] = useState(null);
   const [form, setForm] = useState({ project_name: "", description: "", total: "" });
   const [summary, setSummary] = useState({ loading: true, data: null, error: "" });
@@ -1953,6 +1954,12 @@ function EditProjectPage({ projectId }) {
       loadSummary(p);
     }).catch((e) => setError(orgError(e, "The project couldn't be loaded.")));
   }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loaded = Boolean(project);
+  useEffect(() => {
+    if (!loaded || focus !== "questions") return undefined;
+    const t = setTimeout(() => questionsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
+    return () => clearTimeout(t);
+  }, [loaded, focus]);
   if (!project) return error ? <ErrorPanel text={error} /> : <Loading />;
   const submit = async () => {
     if (form.project_name.trim().length < 2) return setError("Enter the project name (at least 2 characters).");
@@ -2027,8 +2034,11 @@ function EditProjectPage({ projectId }) {
         <ProductOverview summary={summary} chosen />
       </div>
       <Notice notice={notice} onClose={() => setNotice(null)} />
-      <ProjectQuestionsStep product={{ id: project.product.id, name: project.product.name }} onNotice={setNotice}
-        onChanged={() => loadSummary(project)} readOnly={project.closed || project.status === "ongoing"} />
+      {/* #/projects/12/edit/questions (the setup step "Survey questions") scrolls here */}
+      <div ref={questionsRef} className="scroll-target">
+        <ProjectQuestionsStep product={{ id: project.product.id, name: project.product.name }} onNotice={setNotice}
+          onChanged={() => loadSummary(project)} readOnly={project.closed || project.status === "ongoing"} />
+      </div>
       {project.status === "ongoing" && !project.closed && (
         <p className="recipe-lock-bar" role="note">🔒 The survey is collecting responses, so its questions are locked (like the recipe and standards). They unlock when the survey ends.</p>
       )}

@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { errorText, REPORT_LABELS, REPORT_TONES, reportHistory, submitReport } from "../services/nextApi";
 
 /* The survey person's view of their report's review (requirements point 9):
-   status, the admin's note if returned, and "Submit for Admin review". */
+   status, the admin's note if returned, and "Submit for Admin review".
+   A report is submitted once: after that the button is gone for good, whatever the admin decides. */
 export default function ReportStatus({ responseId, status: initial, analyzed }) {
   const [state, setState] = useState({ status: initial, history: [] });
   const [busy, setBusy] = useState(false);
@@ -13,6 +14,8 @@ export default function ReportStatus({ responseId, status: initial, analyzed }) 
   }, [responseId]);
   const status = state.status;
   const returned = [...state.history].reverse().find((h) => h.to === "returned");
+  const submittedBefore = state.history.some((h) => h.to === "pending_admin");
+  const canSubmit = (status === "generated" || !status) && analyzed && !submittedBefore;
   const submit = async () => {
     setBusy(true);
     setError("");
@@ -30,11 +33,12 @@ export default function ReportStatus({ responseId, status: initial, analyzed }) 
     <div className="report-status">
       <span className={`status-chip is-${REPORT_TONES[status] || "neutral"}`}>{REPORT_LABELS[status] || "Report not ready yet"}</span>
       {status === "returned" && returned?.note && <span className="muted">Admin's note: “{returned.note}”</span>}
-      {(status === "generated" || status === "returned") && (
+      {canSubmit && (
         <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={submit}>
-          {busy ? "Submitting…" : status === "returned" ? "Submit again" : "Submit for Admin review"}
+          {busy ? "Submitting…" : "Submit for Admin review"}
         </button>
       )}
+      {submittedBefore && status !== "generated" && <span className="muted">Submitted to the Admin</span>}
       {error && <span className="form-error" role="alert">{error}</span>}
     </div>
   );

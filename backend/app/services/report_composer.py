@@ -45,6 +45,7 @@ def _cut(text, n) -> str:
 
 def _recipe(db, product, rounds) -> Optional[dict]:
     from app.database.models import RecipeVersion
+    from app.services.recipe_tools import batch_amount
 
     version = rounds[-1].recipe_version if rounds else None
     row = (db.query(RecipeVersion).filter(RecipeVersion.product_id == product.id, RecipeVersion.version == version).first()
@@ -54,7 +55,7 @@ def _recipe(db, product, rounds) -> Optional[dict]:
         return None
     return {
         "version": version,
-        "batch": " ".join(str(x) for x in (recipe.get("batch_kg") and f"{recipe['batch_kg']} kg", recipe.get("batch_size")) if x),
+        "batch": " ".join(str(x) for x in (batch_amount(recipe), recipe.get("batch_size")) if x),
         "ingredients": [f"{i.get('name')} {i.get('quantity') or ''} {i.get('unit') or ''}".strip()
                         for i in (recipe.get("ingredients") or [])[:20] if (i.get("name") or "").strip()],
     }
