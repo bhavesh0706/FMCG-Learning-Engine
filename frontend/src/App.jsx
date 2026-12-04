@@ -3,7 +3,6 @@ import { getSession, onSessionChange, refreshMe, signOut } from "./services/auth
 import Breadcrumb from "./components/Breadcrumb";
 import { AllocateTeamSection } from "./components/RoleTodo";
 import { Component, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useDropzone } from "react-dropzone";
 import "./App.css";
 import {
   API_BASE_URL,
@@ -35,8 +34,9 @@ import {
   generateConsolidatedReport,
   getUnlinkedFeedback,
   getRecentSurveys,
-  deleteSurvey,
+  restoreSurvey,
 } from "./services/productFeedbackApi";
+import RejectSurveyDialog from "./components/RejectSurveyDialog";
 import { deleteTeamMember, getTeam, signOutMember, updateTeamMember } from "./services/teamApi";
 import ActivityLog from "./components/ActivityLog";
 import CatalogPage from "./components/CatalogPage";
@@ -44,6 +44,8 @@ import AdminProjects from "./components/AdminProjects";
 import OrgPortal, { CompareSection } from "./components/OrgPortal";
 import LoginPage from "./components/LoginPage";
 import NotificationBell from "./components/NotificationBell";
+import Sidebar from "./components/Sidebar";
+import { useSidebarCollapsed, useWideScreen } from "./services/sidebarState";
 import OtherMasters from "./components/OtherMasters";
 import { buildClientSections, clientHeadline, downloadConsolidatedPdf, normalizeNarrative } from "./services/consolidatedReportPdf";
 import axios from "axios";
@@ -63,7 +65,6 @@ import { startAnalysis, waitForAnalysis, announceDataChanged, DATA_CHANGED } fro
 import Select from "./components/Select";
 import { currentPath, navigate, replacePath, setHomePath, useRouteId } from "./services/navHistory";
 import ProtectedRecording from "./components/ProtectedRecording";
-import { AdminPasskeyPanel } from "./components/PasskeyPanels";
 import { canSeal, sealRecording } from "./services/recordingCrypto";
 
 
@@ -1314,7 +1315,7 @@ export function FeedbackDetail({ record, onBack, onRecordUpdated, readOnly = fal
       <div className="results-grid">
         <div className="col-main">
           <article className="panel video-panel">
-            {/* Encrypted: plays only after the product passkey (components/ProtectedRecording.jsx) */}
+            {/* Encrypted at rest: played through components/ProtectedRecording.jsx (no passkey) */}
             <ProtectedRecording feedbackId={record.id} isVideo={!isAudioName(record.filename)}>
               {(src) => (
                 <>
@@ -2515,7 +2516,7 @@ const TEAM_FILTERS = {
 };
 
 function TeamPage() {
-  const [tab, setTab] = useState("members"); // "members" | "admins" | "passkey" | "activity"
+  const [tab, setTab] = useState("members"); // "members" | "admins" | "activity"
   const [data, setData] = useState({ loading: true, error: "", users: [] });
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState("all");
@@ -2656,7 +2657,6 @@ function TeamPage() {
   const TABS = [
     ["members", "Survey persons", people.length],
     ["admins", "Admins", admins.length],
-    ["passkey", "Recording passkey", null],
     ["activity", "Activity log", null],
   ];
   const icon = (d) => <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d={d} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
@@ -2692,7 +2692,6 @@ function TeamPage() {
       )}
 
       {tab === "activity" && <ActivityLog />}
-      {tab === "passkey" && <AdminPasskeyPanel />}
       {tab === "admins" && !data.loading && (
         <AdminsPanel users={data.users} meId={getSession()?.user?.id} onChanged={load} onNotice={setNotice}
           onCredentials={(member, password) => setDialog({ type: "credentials", member, password, reset: true })}
@@ -2855,6 +2854,7 @@ function TeamPage() {
 const SURVEY_STATUS = {
   needs_review: { tone: "warn", label: "Product to verify" },
   invalid: { tone: "neg", label: "Marked invalid" },
+  rejected: { tone: "neg", label: "Rejected" },
   analyzed: { tone: "ok", label: "Analyzed" },
   processing: { tone: "act", label: "Analyzing…" },
   queued: { tone: "neutral", label: "In queue" },
@@ -2868,6 +2868,8 @@ function surveyStatus(sv) {
   // another product; kept out of the reports until an admin reviews it.
   if (sv.status === "needs_review") return { ...SURVEY_STATUS.needs_review };
   if (sv.status === "invalid") return { ...SURVEY_STATUS.invalid };
+  // Rejected by an Admin: out of every report (and maybe to be taken again)
+  if (sv.status === "rejected") return { ...SURVEY_STATUS.rejected, label: sv.rejection?.retake ? "Rejected · take again" : "Rejected" };
   if (sv.feedback) return { ...SURVEY_STATUS.analyzed };
   const st = sv.analysis?.status;
   if (st === "processing") return { ...SURVEY_STATUS.processing, spin: true };
@@ -3053,7 +3055,13 @@ function MySurveys({ user, onTakeSurvey }) {
                         <td>{fb?.overall_rating ? <RatingStars rating={fb.overall_rating} compact /> : <span className="muted">—</span>}</td>
                       )}
                       {data.canView && (
-                        <td className="col-summary"><span className="summary-clip">{fb?.summary || "—"}</span></td>
+                        <td className="col-summary">
+                          <span className="summary-clip">
+                            {sv.status === "rejected" && sv.rejection?.reason
+                              ? <><strong>{sv.rejection.retake ? "Take this feedback again" : "Rejected"}:</strong> {sv.rejection.reason}</>
+                              : fb?.summary || "—"}
+                          </span>
+                        </td>
                       )}
                       <td className="cell-action">
                         <button
@@ -3292,7 +3300,7 @@ function MySurveyDetail({ responseId, onBack }) {
 
   const sv = state.data;
   const fb = sv.feedback;
-  const st = surveyStatus({ feedback: fb, analysis: null });
+  const st = surveyStatus({ status: sv.status, rejection: sv.rejection, feedback: fb, analysis: null });
   const full = Boolean(fb && sv.can_view_history && fb.parts !== undefined);
   const A = full ? analyseFeedback(fb) : null;
   const english = transcriptRows(fb?.transcript);
@@ -3306,11 +3314,11 @@ function MySurveyDetail({ responseId, onBack }) {
       <h2 className="my-card-title" id="rec-title">Recording</h2>
       {fb ? (
         <>
-          {/* Encrypted: the survey person plays it only with the passkey their Admin sent them */}
+          {/* Encrypted at rest: the survey person plays their own survey's recording (no passkey) */}
           <ProtectedRecording feedbackId={fb.id} isVideo={Boolean(fb.is_video)}>
             {(src) => (fb.is_video
-              ? <video className="my-media" src={src} controls autoPlay controlsList="nodownload" onContextMenu={(e) => e.preventDefault()} />
-              : <audio className="my-media" src={src} controls autoPlay controlsList="nodownload" onContextMenu={(e) => e.preventDefault()} />)}
+              ? <video className="my-media" src={src} controls preload="metadata" controlsList="nodownload" onContextMenu={(e) => e.preventDefault()} />
+              : <audio className="my-media" src={src} controls preload="metadata" controlsList="nodownload" onContextMenu={(e) => e.preventDefault()} />)}
           </ProtectedRecording>
           <p className="muted my-media-meta">
             {fb.duration_seconds ? formatDuration(fb.duration_seconds) : ""}
@@ -3360,6 +3368,15 @@ function MySurveyDetail({ responseId, onBack }) {
         <ReportStatus responseId={sv.id ?? responseId} status={sv.report_status} analyzed={sv.status === "analyzed"} />
       </header>
 
+      {sv.status === "rejected" && sv.rejection && (
+        <div className="panel state-card is-rejected" role="note">
+          <strong>{sv.rejection.retake ? "Take this consumer's feedback again" : "This feedback was rejected"}</strong>
+          <span>
+            {sv.rejection.by || "Your Admin"} rejected it{sv.rejection.at ? ` on ${formatDateTime(sv.rejection.at)}` : ""}: {sv.rejection.reason}
+          </span>
+          <span className="muted">It isn't counted and isn't in any report.{sv.rejection.retake ? " Take a new survey with this consumer from Take survey." : ""}</span>
+        </div>
+      )}
       {!fb && (
         <div className="panel state-card">
           <strong>No analysis for this survey</strong>
@@ -3533,11 +3550,13 @@ function MySurveyDetail({ responseId, onBack }) {
 
 const SURVEY_TONES = {
   all: { label: "All", test: () => true },
-  positive: { label: "Positive", test: (s) => s.feedback?.tone === "positive" },
-  mixed: { label: "Mixed", test: (s) => s.feedback?.tone === "mixed" },
-  negative: { label: "Negative", test: (s) => s.feedback?.tone === "negative" },
-  analyzing: { label: "Analyzing", test: (s) => !s.feedback && ["queued", "processing"].includes(s.analysis?.status) },
-  none: { label: "No recording", test: (s) => !s.feedback && !["queued", "processing"].includes(s.analysis?.status) },
+  positive: { label: "Positive", test: (s) => s.status !== "rejected" && s.feedback?.tone === "positive" },
+  mixed: { label: "Mixed", test: (s) => s.status !== "rejected" && s.feedback?.tone === "mixed" },
+  negative: { label: "Negative", test: (s) => s.status !== "rejected" && s.feedback?.tone === "negative" },
+  analyzing: { label: "Analyzing", test: (s) => s.status !== "rejected" && !s.feedback && ["queued", "processing"].includes(s.analysis?.status) },
+  none: { label: "No recording", test: (s) => s.status !== "rejected" && !s.feedback && !["queued", "processing"].includes(s.analysis?.status) },
+  // Rejected by an Admin: kept, but out of every count and report
+  rejected: { label: "Rejected", test: (s) => s.status === "rejected" },
 };
 
 const SURVEY_SORTS = {
@@ -3602,22 +3621,23 @@ function AllSurveysList({ onOpenFeedback }) {
   const rows = useMemo(() => scoped.filter(SURVEY_TONES[tone].test).sort(SURVEY_SORTS[sort].fn), [scoped, tone, sort]);
   const { pages, current, pageRows, from, to } = paginate(rows, page, pageSize);
 
-  const removeSurvey = async (sv) => {
+  // Admin: reject a survey's feedback (kept, but out of every count and report) instead of deleting it
+  const [rejecting, setRejecting] = useState(null);
+  const restore = async (sv) => {
     const ok = await confirmDialog({
-      title: `Delete ${sv.respondent_label}'s survey?`,
-      message: `${sv.product_name} · ${formatDateTime(sv.created_at)}. Its answers, analysis and recording are deleted permanently and every count updates. This can't be undone.`,
-      confirmLabel: "Delete survey",
-      cancelLabel: "Keep",
-      danger: true,
+      title: `Restore ${sv.respondent_label}'s feedback?`,
+      message: `${sv.product_name} · ${formatDateTime(sv.created_at)}. It counts again and comes back into the reports, the consolidated report too.`,
+      confirmLabel: "Restore feedback",
+      cancelLabel: "Cancel",
     });
     if (!ok) return;
     try {
-      await deleteSurvey(sv.response_id);
-      setData((d) => ({ ...d, items: d.items.filter((x) => x.response_id !== sv.response_id) }));
+      const out = await restoreSurvey(sv.response_id);
+      setData((d) => ({ ...d, items: d.items.map((x) => (x.response_id === sv.response_id ? { ...x, status: out.status, rejection: null } : x)) }));
       announceDataChanged();
     } catch (err) {
       const detail = err?.response?.data?.detail;
-      setData((d) => ({ ...d, error: typeof detail === "string" ? detail : "The survey couldn't be deleted. Try again." }));
+      setData((d) => ({ ...d, error: typeof detail === "string" ? detail : "The feedback couldn't be restored. Try again." }));
     }
   };
 
@@ -3707,7 +3727,11 @@ function AllSurveysList({ onOpenFeedback }) {
                       </td>
                       <td>{fb && toRating(fb.overall_rating) ? <RatingStars rating={fb.overall_rating} compact /> : <span className="muted">—</span>}</td>
                       <td>
-                        {fb ? (
+                        {s.status === "rejected" ? (
+                          <span className="status-chip is-neg" title={s.rejection?.reason || ""}>
+                            Rejected{s.rejection?.retake ? " · retake asked" : ""}
+                          </span>
+                        ) : fb ? (
                           <SentimentPill sentiment={TONE_SENTIMENT[fb.tone] || SENTIMENTS.neutral} small />
                         ) : s.analysis?.status === "processing" ? (
                           <span className="status-chip is-act analyzing-chip">
@@ -3722,22 +3746,27 @@ function AllSurveysList({ onOpenFeedback }) {
                           <span className="status-chip is-warn">No recording</span>
                         )}
                       </td>
-                      <td className="col-summary"><span className="summary-clip">{fb?.summary || "—"}</span></td>
+                      <td className="col-summary">
+                        <span className="summary-clip">
+                          {s.status === "rejected" && s.rejection?.reason
+                            ? <><strong>Rejected by {s.rejection.by || "an Admin"}:</strong> {s.rejection.reason}</>
+                            : fb?.summary || "—"}
+                        </span>
+                      </td>
                       <td className="cell-action">
-                        <button
-                          type="button"
-                          className="icon-btn danger"
-                          aria-label={`Delete the survey of ${s.respondent_label}`}
-                          title="Delete survey"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            removeSurvey(s);
-                          }}
-                        >
-                          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                            <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                          </svg>
-                        </button>
+                        {s.status === "rejected" ? (
+                          <button type="button" className="btn btn-secondary btn-sm"
+                            title={s.rejection?.reason ? `Rejected: ${s.rejection.reason}` : "Rejected"}
+                            onClick={(e) => { e.stopPropagation(); restore(s); }}>
+                            Restore
+                          </button>
+                        ) : s.status !== "draft" ? (
+                          <button type="button" className="btn btn-danger-ghost btn-sm"
+                            aria-label={`Reject the feedback of ${s.respondent_label}`}
+                            onClick={(e) => { e.stopPropagation(); setRejecting(s); }}>
+                            Reject
+                          </button>
+                        ) : null}
                       </td>
                     </tr>
                   );
@@ -3758,6 +3787,18 @@ function AllSurveysList({ onOpenFeedback }) {
             note={data.total > data.items.length ? ` (latest ${formatCount(data.items.length)} of ${formatCount(data.total)})` : ""}
           />
         </>
+      )}
+      {rejecting && (
+        <RejectSurveyDialog survey={rejecting} onClose={() => setRejecting(null)}
+          onRejected={(out) => {
+            const id = rejecting.response_id;
+            setRejecting(null);
+            setData((d) => ({ ...d, items: d.items.map((x) => (x.response_id === id ? {
+              ...x, status: "rejected",
+              rejection: { at: out.rejected_at, by: out.rejected_by_name, reason: out.reject_reason, retake: out.retake_requested },
+            } : x)) }));
+            announceDataChanged();
+          }} />
       )}
     </section>
   );
@@ -4637,6 +4678,8 @@ const ROLE_PAGES = {
 const ROLE_START = { admin: "home", executive: "survey" };
 const PAGE_SLUG = { home: "home", survey: "take-survey", analyze: "record", mine: "my-surveys", history: "survey-history", projects: "projects", catalog: "catalog", team: "team", masters: "other-masters" };
 const SLUG_PAGE = Object.fromEntries(Object.entries(PAGE_SLUG).map(([k, v]) => [v, k]));
+// The current page's icon in the desktop header (components/NavIcon.jsx)
+const PAGE_ICON = { home: "home", survey: "survey", analyze: "survey", mine: "mine", history: "history", projects: "projects", catalog: "catalog", team: "team", masters: "masters" };
 const PAGE_NAME = { home: "Home", survey: "Take survey", analyze: "Record feedback", mine: "My surveys", history: "Survey history", projects: "Projects", catalog: "Categories", team: "Team", masters: "Master" };
 
 const roleOf = (user) => (user?.role === "admin" ? "admin" : user?.role === "client" ? "client" : "executive");
@@ -4713,6 +4756,9 @@ function UserMenu({ user }) {
 }
 
 function AppContent({ user }) {
+  // Desktop: the main navigation is a left sidebar (collapsible); phones keep the top bar + bottom tabs
+  const wide = useWideScreen();
+  const [sidebarCollapsed, toggleSidebar] = useSidebarCollapsed();
   const role = roleOf(user);
   const isAdminUser = role === "admin";
   const allowedPages = ROLE_PAGES[role];
@@ -4772,8 +4818,7 @@ function AppContent({ user }) {
 
   const busy = stage === "uploading" || stage === "processing";
 
-  // Upload a file or record on the spot
-  const [inputMode, setInputMode] = useState("upload"); // upload | record
+  // The consumer's feedback is recorded on the spot (no file upload)
   const [online, setOnline] = useState(typeof navigator === "undefined" ? true : navigator.onLine);
   const [savedRecordings, setSavedRecordings] = useState([]);
   const [failedFile, setFailedFile] = useState(null); // a fresh recording whose upload failed
@@ -5257,7 +5302,6 @@ function AppContent({ user }) {
     }
   };
 
-  const onDrop = (accepted) => analyzeFile(accepted[0]);
 
   const analyzeSaved = (item) => {
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -5276,24 +5320,6 @@ function AppContent({ user }) {
     setFailedFile(null);
     setError("Saved on this device. Analyze it from \"Saved recordings\" when the connection is better.");
   };
-
-  const { getRootProps, getInputProps, isDragActive, fileRejections, open } = useDropzone({
-    onDrop,
-    multiple: false,
-    disabled: busy,
-    accept: {
-      "video/mp4": [".mp4"],
-      "video/quicktime": [".mov"],
-      "video/x-msvideo": [".avi"],
-      "video/x-matroska": [".mkv"],
-      "video/webm": [".webm"],
-      "audio/mpeg": [".mp3"],
-      "audio/wav": [".wav"],
-      "audio/mp4": [".m4a"],
-      "audio/ogg": [".ogg"],
-      "audio/webm": [".weba"],
-    },
-  });
 
   const segments = useMemo(() => {
     const raw = Array.isArray(data?.transcript) ? data.transcript : [];
@@ -5389,7 +5415,7 @@ function AppContent({ user }) {
   };
 
   useEffect(() => {
-    const base = "FMCG Video Learning Engine";
+    const base = "ShelfVoice";
     let page = "Record feedback";
     if (view === "history") page = selectedFeedback ? selectedFeedback.filename || "Feedback" : "Survey history";
     else if (view === "survey") page = "Take survey";
@@ -5409,8 +5435,7 @@ function AppContent({ user }) {
   const selectedLabel = selectedPart ? partLabel(selectedPart) : "";
 
   return (
-    <div className="app">
-      <input {...getInputProps()} />
+    <div className={`app${wide ? ` has-sidebar${sidebarCollapsed ? " sb-is-collapsed" : ""}` : ""}`}>
       <ConfirmHost />
       {job && view !== "analyze" && (
         <div className="bg-job" role="status" aria-live="polite">
@@ -5430,12 +5455,50 @@ function AppContent({ user }) {
 
       <a className="skip-link" href="#main">Skip to content</a>
 
+      {wide && (
+        <Sidebar
+          collapsed={sidebarCollapsed}
+          onToggle={toggleSidebar}
+          brand={{
+            mark: <img className="brand-logo" src="/logo.svg" alt="" width="30" height="30" />,
+            name: "ShelfVoice",
+          }}
+          groups={[
+            { label: "Surveys", items: [
+              allowedPages.includes("survey") && { key: "survey", label: "Take survey", icon: "survey", active: view === "survey" || view === "analyze", onClick: goSurvey },
+              allowedPages.includes("mine") && { key: "mine", label: "My surveys", icon: "mine", active: view === "mine", onClick: goMine },
+            ].filter(Boolean) },
+            { label: "Field work", items: [
+              allowedPages.includes("home") && { key: "home", label: "Home", icon: "home", active: view === "home", onClick: goHome },
+              allowedPages.includes("history") && { key: "history", label: "Survey history", icon: "history", active: view === "history", onClick: goHistory },
+              allowedPages.includes("projects") && { key: "projects", label: "Projects", icon: "projects", active: view === "projects", onClick: () => goProjects() },
+              allowedPages.includes("catalog") && { key: "catalog", label: "Categories", icon: "catalog", active: view === "catalog", onClick: goCatalog },
+            ].filter(Boolean) },
+            { label: "Settings", items: [
+              allowedPages.includes("team") && { key: "team", label: "Team", icon: "team", active: view === "team", onClick: goTeam },
+              allowedPages.includes("masters") && { key: "masters", label: "Master", icon: "masters", active: view === "masters",
+                onClick: () => { setView("masters"); setSelectedFeedback(null); window.scrollTo({ top: 0 }); } },
+            ].filter(Boolean) },
+          ]}
+        />
+      )}
+
       <header className="topbar">
         <div className="topbar-inner">
-          <button type="button" className="brand" onClick={goStart} aria-label="FMCG Video Learning Engine, go to the start page">
-            <img className="brand-mark brand-logo" src="/fmcg-logo.svg" alt="" aria-hidden="true" width="32" height="32" />
-            <span className="brand-name">FMCG Video Learning Engine</span>
-          </button>
+          {wide ? (
+            // Desktop: the pages are in the sidebar (its logo opens / closes it); the header shows the current page
+            <div className="topbar-lead">
+              <span className="topbar-page">
+                <NavIcon name={PAGE_ICON[view] || "home"} />
+                {PAGE_NAME[view] || "Home"}
+              </span>
+            </div>
+          ) : (
+            <button type="button" className="brand" onClick={goStart} aria-label="ShelfVoice, go to the start page">
+              <img className="brand-mark brand-logo" src="/logo.svg" alt="" aria-hidden="true" width="32" height="32" />
+              <span className="brand-name">ShelfVoice</span>
+            </button>
+          )}
 
           <div className="topbar-right">
             {view === "analyze" && stage === "done" && !surveyDraft && (
@@ -5443,7 +5506,7 @@ function AppContent({ user }) {
                 Analyze another video
               </button>
             )}
-            <nav className="topnav" aria-label="Main">
+            {!wide && <nav className="topnav" aria-label="Main">
               {allowedPages.includes("home") && (
                 <button
                   type="button"
@@ -5534,7 +5597,7 @@ function AppContent({ user }) {
                   Master
                 </button>
               )}
-            </nav>
+            </nav>}
             <NotificationBell
               onOpenHistory={isAdminUser ? goHistory : undefined}
               onOpenSurvey={allowedPages.includes("survey")
@@ -5793,61 +5856,13 @@ function AppContent({ user }) {
                         </ol>
                       </div>
                     ) : (
-                      <>
-                      <div className="input-tabs" role="tablist" aria-label="How to add feedback">
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={inputMode === "upload"}
-                          className={inputMode === "upload" ? "is-on" : ""}
-                          onClick={() => setInputMode("upload")}
-                        >
-                          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 16V4m0 0l-4.5 4.5M12 4l4.5 4.5M4 16v2.5A1.5 1.5 0 005.5 20h13a1.5 1.5 0 001.5-1.5V16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                          Upload a file
-                        </button>
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={inputMode === "record"}
-                          className={inputMode === "record" ? "is-on" : ""}
-                          onClick={() => setInputMode("record")}
-                        >
-                          <span className="tab-rec-dot" aria-hidden="true" />
-                          Record now
-                        </button>
-                      </div>
-
-                      {inputMode === "record" ? (
-                        <Recorder
-                          online={online}
-                          onAnalyze={(f) => analyzeFile(f, { fromRecorder: true })}
-                          onSave={handleSaveRecording}
-                        />
-                      ) : (
-                      <div {...getRootProps({ className: `dropzone${isDragActive ? " is-dragging" : ""}` })}>
-                        <div className="dropzone-icon" aria-hidden="true">
-                          <svg viewBox="0 0 24 24" width="24" height="24">
-                            <path
-                              d="M12 16V4m0 0l-4.5 4.5M12 4l4.5 4.5M4 16v2.5A1.5 1.5 0 005.5 20h13a1.5 1.5 0 001.5-1.5V16"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="1.8"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            />
-                          </svg>
-                        </div>
-                        <p className="dropzone-title">{isDragActive ? "Drop the video to start" : "Drag a video here"}</p>
-                        <p className="dropzone-sub">MP4, MOV, AVI, MKV, WebM, MP3, WAV or M4A, from 30 seconds to 35 minutes</p>
-                        <span className="btn btn-primary">Choose a file</span>
-                      </div>
-                      )}
-                      </>
+                      <Recorder
+                        online={online}
+                        onAnalyze={(f) => analyzeFile(f, { fromRecorder: true })}
+                        onSave={handleSaveRecording}
+                      />
                     )}
 
-                    {fileRejections.length > 0 && !busy && (
-                      <p className="alert alert-error">That file type isn't supported. Upload a video or audio file.</p>
-                    )}
                     {error && (
                       <div className="alert alert-error alert-row">
                         <span>{error}</span>

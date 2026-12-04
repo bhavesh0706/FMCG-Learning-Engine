@@ -360,9 +360,9 @@ export default function LoginPage({ apiBase, onSignedIn }) {
       <aside className="login-brand" aria-hidden={false}>
         <div className="login-brand-top">
           <span className="login-logo has-logo" aria-hidden="true">
-            <img src="/fmcg-logo.svg" alt="" width="40" height="40" />
+            <img src="/logo.svg" alt="" width="40" height="40" />
           </span>
-          <span className="login-brand-name">FMCG Video Learning Engine</span>
+          <span className="login-brand-name">ShelfVoice</span>
         </div>
         <div className="login-brand-body" aria-live="polite">
           <h2>{brand.headline}</h2>

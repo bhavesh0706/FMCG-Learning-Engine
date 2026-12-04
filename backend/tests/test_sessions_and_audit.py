@@ -76,7 +76,7 @@ def test_signed_out_token_cannot_play_recordings(client, db, alice, product, tmp
     token = _login(client, alice)
     ids = start_survey(client, alice, product)
     record = _feedback_for(db, ids["response_id"], tmp_path)
-    # Signed in, the survey person still can't play it (passkey-protected); signed out, not even that far.
+    # The old endpoint never serves the file (recordings play through /recordings/...); signed out, not even that far.
     assert client.get(f"/feedback/{record.id}/video?token={token}").status_code == 403
     client.post("/auth/logout", headers=_bearer(token))
     assert client.get(f"/feedback/{record.id}/video?token={token}").status_code == 401

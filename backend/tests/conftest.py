@@ -220,8 +220,8 @@ def _no_leftover_recipe_standards():
 
 
 def playback_token(db, user, feedback_id: int) -> str:
-    """A playback token as POST /recordings/{id}/authorise issues after the passkey check
-    (for tests about streaming itself; the passkey rules are in test_recording_security.py)."""
+    """A playback token as POST /recordings/{id}/authorise issues it (for tests about streaming
+    itself; who may play is in test_recording_security.py)."""
     import hashlib
     import secrets
     from datetime import datetime, timedelta

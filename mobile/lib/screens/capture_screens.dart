@@ -155,7 +155,7 @@ class _RecordAudioScreenState extends State<RecordAudioScreen> {
     try {
       if (!await _recorder.hasPermission()) {
         setState(() => _error =
-            'Microphone access is off. Turn it on in Settings > Apps > FMCG Learning Engine > Permissions.');
+            'Microphone access is off. Turn it on in Settings > Apps > ShelfVoice > Permissions.');
         return;
       }
       final dir = await getTemporaryDirectory();
@@ -422,11 +422,11 @@ class _RecordVideoScreenState extends State<RecordVideoScreen> with WidgetsBindi
       case 'CameraAccessDenied':
       case 'CameraAccessDeniedWithoutPrompt':
       case 'CameraAccessRestricted':
-        return 'Camera access is off. Turn it on in Settings > Apps > FMCG Learning Engine > Permissions.';
+        return 'Camera access is off. Turn it on in Settings > Apps > ShelfVoice > Permissions.';
       case 'AudioAccessDenied':
       case 'AudioAccessDeniedWithoutPrompt':
       case 'AudioAccessRestricted':
-        return 'Microphone access is off. Turn it on in Settings > Apps > FMCG Learning Engine > Permissions.';
+        return 'Microphone access is off. Turn it on in Settings > Apps > ShelfVoice > Permissions.';
       default:
         return "The camera couldn't start: ${e.description ?? e.code}";
     }

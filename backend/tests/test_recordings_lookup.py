@@ -61,7 +61,7 @@ def test_the_app_streams_a_recording_stored_with_a_windows_path(client, db, uplo
     admin = make_user(db, role="admin")
     (uploads / "videos" / "30_Bengali.mp3").write_bytes(b"ID3fake-mp3")
     rec = _record(db, r"C:\Users\iONE IT\Documents\FMCG-Learning-Engine\uploads\videos\30_Bengali.mp3")
-    # An older (plaintext) recording streams after the passkey check, like an encrypted one.
+    # An older (plaintext) recording streams through a playback token, like an encrypted one.
     r = client.get(f"/recordings/{rec.id}/stream?pt={playback_token(db, admin, rec.id)}")
     assert r.status_code == 200 and r.content == b"ID3fake-mp3"
     assert r.headers["content-type"].startswith("audio/mpeg")

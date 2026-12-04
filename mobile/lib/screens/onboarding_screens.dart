@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -9,19 +11,21 @@ import 'admin_screens.dart';
 import 'change_password_screen.dart';
 import 'org_screens.dart';
 import '../services/name_input.dart';
+import '../widgets/brand_mark.dart';
 
 /*
-  First launch:  Splash -> Welcome -> Log in -> Permissions -> Home
+  First launch:  Splash -> Welcome slides (once) -> Log in -> Permissions -> Home
   (Accounts are created by the admin on the web Team page.)
   Later:         Splash -> Home  (or the step still missing)
 */
 
-const appName = 'FMCG Field Survey';
+const appName = 'ShelfVoice';
 const appTagline = 'Customer feedback, captured in the field';
 
 /// Where to go after the splash (or after signing in).
 Widget nextScreen() {
-  if (!Session.signedIn) return const WelcomeScreen();
+  // The welcome slides show once after installing; later, straight to Log in.
+  if (!Session.signedIn) return AppProfile.introSeen ? const AuthScreen(signup: false) : const WelcomeScreen();
   // The server refuses everything until a required new password is chosen.
   if (Session.mustChangePassword) return const ChangePasswordScreen();
   // The organization doesn't record surveys: no microphone/camera step.
@@ -68,13 +72,16 @@ class AppLogo extends StatelessWidget {
           BoxShadow(color: AppColors.navy900.withValues(alpha: 0.30), blurRadius: size * 0.35, offset: Offset(0, size * 0.10)),
         ],
       ),
-      child: Image.asset('assets/logo.png', width: size, height: size, semanticLabel: 'FMCG Video Learning Engine'),
+      child: Image.asset('assets/logo.png', width: size, height: size, semanticLabel: 'ShelfVoice'),
     );
   }
 }
 
 /* ================================================================
-   1. Splash: animated logo and name
+   1. Splash: the animated ShelfVoice logo (about 1.6 s; a tap skips it)
+      tile springs in -> bubble pops out of its tail -> the sound wave moves
+      like a live voice -> the shelf draws left to right -> name and tagline.
+      With "reduce motion" on, the still logo shows briefly instead.
    ================================================================ */
 
 class SplashScreen extends StatefulWidget {
@@ -85,23 +92,29 @@ class SplashScreen extends StatefulWidget {
 }
 
 class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600));
-  late final Animation<double> _logoScale =
-      CurvedAnimation(parent: _c, curve: const Interval(0, 0.55, curve: Curves.easeOutBack));
-  late final Animation<double> _logoFade = CurvedAnimation(parent: _c, curve: const Interval(0, 0.35, curve: Curves.easeOut));
-  late final Animation<double> _nameFade = CurvedAnimation(parent: _c, curve: const Interval(0.35, 0.75, curve: Curves.easeOut));
-  late final Animation<double> _tagFade = CurvedAnimation(parent: _c, curve: const Interval(0.6, 1, curve: Curves.easeOut));
+  static const _total = Duration(milliseconds: 1600);
+  late final AnimationController _c = AnimationController(vsync: this, duration: _total);
+  bool _left = false;
+
+  double _part(double from, double to, [Curve curve = Curves.easeOut]) =>
+      curve.transform(((_c.value - from) / (to - from)).clamp(0.0, 1.0));
 
   @override
-  void initState() {
-    super.initState();
-    _start();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_c.isAnimating || _c.value > 0) return;
+    if (MediaQuery.of(context).disableAnimations) {
+      _c.value = 1;
+      Future.delayed(const Duration(milliseconds: 500), _leave);
+    } else {
+      _c.forward().whenComplete(() => Future.delayed(const Duration(milliseconds: 120), _leave));
+    }
   }
 
-  Future<void> _start() async {
-    await _c.forward();
-    await Future.delayed(const Duration(milliseconds: 350));
-    if (mounted) Navigator.of(context).pushReplacement(_fadeTo(nextScreen()));
+  void _leave() {
+    if (_left || !mounted) return;
+    _left = true;
+    Navigator.of(context).pushReplacement(_fadeTo(nextScreen()));
   }
 
   @override
@@ -115,43 +128,83 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
       child: Scaffold(
-        body: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [AppColors.navy900, AppColors.navy],
-            ),
-          ),
-          child: Center(
-            child: AnimatedBuilder(
-              animation: _c,
-              builder: (context, _) => Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Opacity(
-                    opacity: _logoFade.value,
-                    child: Transform.scale(scale: 0.6 + 0.4 * _logoScale.value, child: const AppLogo(size: 104)),
-                  ),
-                  const SizedBox(height: 26),
-                  Opacity(
-                    opacity: _nameFade.value,
-                    child: Transform.translate(
-                      offset: Offset(0, 16 * (1 - _nameFade.value)),
-                      child: const Text(
-                        appName,
-                        style: TextStyle(color: Colors.white, fontFamily: kDisplayFont, fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -0.5),
+        backgroundColor: kBrandNavy,
+        body: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _leave, // tap to skip
+          child: AnimatedBuilder(
+            animation: _c,
+            builder: (context, _) {
+              final t = _c.value * _total.inMilliseconds / 1000; // seconds
+              final tileIn = _part(0, 0.32, Curves.easeOutBack);
+              final bubble = _part(0.14, 0.42, Curves.easeOutBack);
+              // live voice while it plays, settling to the logo at the end
+              final settle = _part(0.78, 0.98, Curves.easeInOut);
+              final bars = voiceWave(t, strength: (1 - settle) * _part(0.3, 0.45));
+              final shelf = _part(0.4, 0.7, Curves.easeInOutCubic);
+              final name = _part(0.52, 0.8);
+              final tag = _part(0.68, 0.95);
+              final glow = _part(0.1, 0.6);
+              return Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [kBrandNavy, Color(0xFF062B52)]),
+                ),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // a soft amber glow behind the logo
+                    Positioned.fill(
+                      child: Opacity(
+                        opacity: 0.55 * glow,
+                        child: const DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: RadialGradient(
+                              center: Alignment(0, -0.18),
+                              radius: 0.6,
+                              colors: [Color(0x40F5A623), Color(0x000A4174)],
+                            ),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Opacity(
-                    opacity: _tagFade.value,
-                    child: const Text(appTagline, style: TextStyle(color: AppColors.mist, fontSize: 15)),
-                  ),
-                ],
-              ),
-            ),
+                    Center(child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Opacity(
+                          opacity: tileIn.clamp(0.0, 1.0),
+                          child: Transform.scale(
+                            scale: 0.55 + 0.45 * tileIn,
+                            child: ShelfVoiceMark(size: 132, bubble: bubble, shelf: shelf, bars: bars),
+                          ),
+                        ),
+                        const SizedBox(height: 28),
+                        Opacity(
+                          opacity: name,
+                          child: Transform.translate(
+                            offset: Offset(0, 18 * (1 - name)),
+                            child: const Text.rich(
+                              TextSpan(children: [
+                                TextSpan(text: 'Shelf', style: TextStyle(color: Colors.white)),
+                                TextSpan(text: 'Voice', style: TextStyle(color: kBrandAmber)),
+                              ]),
+                              style: TextStyle(fontFamily: kDisplayFont, fontSize: 34, fontWeight: FontWeight.w800, letterSpacing: -0.5),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Opacity(
+                          opacity: tag,
+                          child: Transform.translate(
+                            offset: Offset(0, 10 * (1 - tag)),
+                            child: const Text(appTagline, style: TextStyle(color: AppColors.mist, fontSize: 15, fontWeight: FontWeight.w500)),
+                          ),
+                        ),
+                      ],
+                    )),
+                  ],
+                ),
+              );
+            },
           ),
         ),
       ),
@@ -242,58 +295,377 @@ class _SheetScaffold extends StatelessWidget {
 }
 
 /* ================================================================
-   2. Welcome
+   2. Welcome: three slides, shown once after installing
+      Record -> Analyse -> Improve, each with a small animated picture.
+      Later sign-ins go straight to Log in (AppProfile.introSeen).
    ================================================================ */
 
-class WelcomeScreen extends StatelessWidget {
+class _Slide {
+  const _Slide(this.title, this.text, this.art);
+  final String title;
+  final String text;
+  final int art; // 0 record, 1 analyse, 2 improve
+}
+
+const _slides = [
+  _Slide("Record the consumer's voice",
+      'Pick the product, ask the questions and record what the consumer says, right where they are. It works offline too.', 0),
+  _Slide('AI turns it into insight',
+      'Every recording is transcribed and analysed, in any Indian language: ratings, what they liked, what to fix.', 1),
+  _Slide('Improve every recipe',
+      'Reports show what to keep and what to change, product by product, so every new version gets better.', 2),
+];
+
+class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});
 
   @override
+  State<WelcomeScreen> createState() => _WelcomeScreenState();
+}
+
+class _WelcomeScreenState extends State<WelcomeScreen> with SingleTickerProviderStateMixin {
+  final _pages = PageController();
+  late final AnimationController _loop = AnimationController(vsync: this, duration: const Duration(milliseconds: 2400))..repeat();
+  int _page = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.of(context).disableAnimations) {
+      _loop.stop();
+      _loop.value = 0.75;
+    }
+  }
+
+  @override
+  void dispose() {
+    _loop.dispose();
+    _pages.dispose();
+    super.dispose();
+  }
+
+  Future<void> _start() async {
+    AppProfile.introSeen = true;
+    await AppProfile.save();
+    if (!mounted) return;
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AuthScreen(signup: false)));
+  }
+
+  void _next() {
+    if (_page == _slides.length - 1) {
+      _start();
+    } else {
+      _pages.nextPage(duration: const Duration(milliseconds: 380), curve: Curves.easeOutCubic);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return _SheetScaffold(
-      title: "Let's get started",
-      subtitle: 'Collect customer feedback in the field: product, customer details, answers and their voice or video.',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final f in [
-            (Icons.checklist_rounded, 'Quick surveys', 'Product, customer and questions in a few taps'),
-            (Icons.mic_rounded, 'Voice or video feedback', 'Analyzed automatically, in any Indian language'),
-            (Icons.cloud_off_rounded, 'Works offline', 'Surveys upload by themselves when you\'re back online'),
-          ])
-            Padding(
-              padding: const EdgeInsets.only(bottom: 14),
-              child: Row(
-                children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(color: AppColors.brandSoft, borderRadius: BorderRadius.circular(12)),
-                    child: Icon(f.$1, color: AppColors.brand),
+    final last = _page == _slides.length - 1;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: kBrandNavy,
+        body: Column(
+          children: [
+            // the picture, on navy
+            Expanded(
+              flex: 11,
+              child: Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [kBrandNavy, Color(0xFF0A3A69)]),
+                ),
+                child: SafeArea(
+                  bottom: false,
+                  child: Stack(
+                    children: [
+                      PageView.builder(
+                        controller: _pages,
+                        itemCount: _slides.length,
+                        onPageChanged: (i) => setState(() => _page = i),
+                        itemBuilder: (_, i) => Center(
+                          child: AnimatedBuilder(animation: _loop, builder: (_, _) => _SlideArt(kind: _slides[i].art, t: _loop.value)),
+                        ),
+                      ),
+                      Positioned(
+                        left: 20,
+                        top: 12,
+                        child: Row(children: [
+                          const ShelfVoiceMark(size: 30, shadow: false),
+                          const SizedBox(width: 9),
+                          const Text.rich(TextSpan(children: [
+                            TextSpan(text: 'Shelf', style: TextStyle(color: Colors.white)),
+                            TextSpan(text: 'Voice', style: TextStyle(color: kBrandAmber)),
+                          ]), style: TextStyle(fontFamily: kDisplayFont, fontSize: 18, fontWeight: FontWeight.w800)),
+                        ]),
+                      ),
+                      if (!last)
+                        Positioned(
+                          right: 8,
+                          top: 4,
+                          child: TextButton(
+                            onPressed: _start,
+                            style: TextButton.styleFrom(foregroundColor: Colors.white70),
+                            child: const Text('Skip', style: TextStyle(fontWeight: FontWeight.w700)),
+                          ),
+                        ),
+                    ],
                   ),
-                  const SizedBox(width: 14),
-                  Expanded(
+                ),
+              ),
+            ),
+            // the words and buttons, on a white sheet
+            Expanded(
+              flex: 9,
+              child: Container(
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: const BorderRadius.only(topLeft: Radius.circular(32), topRight: Radius.circular(32)),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(26, 28, 26, 16),
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(f.$2, style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: AppColors.ink)),
-                        Text(f.$3, style: TextStyle(fontSize: 13.5, color: AppColors.muted)),
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 280),
+                          transitionBuilder: (child, a) => FadeTransition(
+                            opacity: a,
+                            child: SlideTransition(position: Tween(begin: const Offset(0, 0.12), end: Offset.zero).animate(a), child: child),
+                          ),
+                          child: Column(
+                            key: ValueKey(_page),
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(_slides[_page].title,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(fontFamily: kDisplayFont, fontSize: 26, height: 1.15, fontWeight: FontWeight.w800, color: AppColors.ink)),
+                              const SizedBox(height: 10),
+                              Text(_slides[_page].text,
+                                  textAlign: TextAlign.center, style: TextStyle(fontSize: 15, height: 1.5, color: AppColors.muted)),
+                            ],
+                          ),
+                        ),
+                        const Spacer(),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            for (var i = 0; i < _slides.length; i++)
+                              AnimatedContainer(
+                                duration: const Duration(milliseconds: 250),
+                                margin: const EdgeInsets.symmetric(horizontal: 4),
+                                width: i == _page ? 26 : 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: i == _page ? kBrandBlue : AppColors.line,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 18),
+                        FilledButton(
+                          onPressed: _next,
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Text(last ? 'Get started' : 'Next'),
+                            const SizedBox(width: 8),
+                            const Icon(Icons.arrow_forward_rounded, size: 20),
+                          ]),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'No account yet? Your admin creates it and gives you your login details.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12.5, height: 1.4, color: AppColors.muted),
+                        ),
                       ],
                     ),
                   ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The small animated picture of a welcome slide; [t] loops 0..1.
+class _SlideArt extends StatelessWidget {
+  const _SlideArt({required this.kind, required this.t});
+  final int kind;
+  final double t;
+
+  @override
+  Widget build(BuildContext context) {
+    switch (kind) {
+      case 0:
+        return _record();
+      case 1:
+        return _analyse();
+      default:
+        return _improve();
+    }
+  }
+
+  // Record: a microphone with ripples going out, and the live sound wave
+  Widget _record() {
+    return SizedBox(
+      width: 250,
+      height: 250,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          for (var i = 0; i < 3; i++)
+            Builder(builder: (_) {
+              final p = (t + i / 3) % 1;
+              return Container(
+                width: 110 + 140 * p,
+                height: 110 + 140 * p,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: kBrandAmber.withValues(alpha: 0.55 * (1 - p)), width: 2),
+                ),
+              );
+            }),
+          ShelfVoiceMark(size: 118, bars: voiceWave(t * 2.4)),
+        ],
+      ),
+    );
+  }
+
+  // Analyse: the recording becomes a transcript, a rating and a sparkle of AI
+  Widget _analyse() {
+    final stars = (t * 6).clamp(0.0, 4.4); // fills to 4.4 then holds
+    return SizedBox(
+      width: 280,
+      height: 230,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(left: 0, top: 18, child: ShelfVoiceMark(size: 92, bars: voiceWave(t * 2.4))),
+          Positioned(
+            right: 0,
+            top: 64,
+            child: Container(
+              width: 186,
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.25), blurRadius: 24, offset: const Offset(0, 12))],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final w in [0.95, 0.8, 0.6])
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 7),
+                      height: 7,
+                      width: 158 * w * (0.25 + 0.75 * ((t * 3).clamp(0.0, 1.0))),
+                      decoration: BoxDecoration(color: const Color(0xFFDBE4EC), borderRadius: BorderRadius.circular(4)),
+                    ),
+                  const SizedBox(height: 4),
+                  Row(children: [
+                    for (var i = 0; i < 5; i++)
+                      Icon(
+                        stars >= i + 0.75 ? Icons.star_rounded : (stars > i + 0.25 ? Icons.star_half_rounded : Icons.star_outline_rounded),
+                        size: 22,
+                        color: kBrandAmber,
+                      ),
+                    const SizedBox(width: 6),
+                    Text(stars.toStringAsFixed(1),
+                        style: const TextStyle(fontWeight: FontWeight.w800, color: kBrandNavy, fontSize: 15)),
+                  ]),
                 ],
               ),
             ),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AuthScreen(signup: false))),
-            child: const Text('Log in'),
           ),
-          const SizedBox(height: 12),
-          Text(
-            'No account yet? Your admin creates it and gives you your login details.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13.5, height: 1.4, color: AppColors.muted),
+          Positioned(
+            right: 14,
+            top: 28,
+            child: Transform.scale(
+              scale: 0.85 + 0.25 * (0.5 + 0.5 * math.sin(t * 2 * math.pi * 2)),
+              child: const Icon(Icons.auto_awesome_rounded, color: kBrandAmber, size: 34),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // Improve: a recipe card whose chart rises, then a check mark and the next version
+  Widget _improve() {
+    final grow = Curves.easeOutCubic.transform((t * 1.6).clamp(0.0, 1.0));
+    final done = Curves.easeOutBack.transform(((t - 0.55) * 4).clamp(0.0, 1.0));
+    return SizedBox(
+      width: 270,
+      height: 230,
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.center,
+        children: [
+          Container(
+            width: 220,
+            height: 176,
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.25), blurRadius: 24, offset: const Offset(0, 12))],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  const Text('Recipe', style: TextStyle(fontWeight: FontWeight.w800, color: kBrandNavy, fontSize: 15)),
+                  const Spacer(),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(color: const Color(0xFFE4EFF7), borderRadius: BorderRadius.circular(999)),
+                    child: Text(done > 0.5 ? 'v2' : 'v1',
+                        style: const TextStyle(fontWeight: FontWeight.w800, color: kBrandBlue, fontSize: 12)),
+                  ),
+                ]),
+                const Spacer(),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    for (final (i, h) in [(0, 0.38), (1, 0.52), (2, 0.7), (3, 1.0)])
+                      Container(
+                        width: 30,
+                        height: 96 * h * grow + 6,
+                        decoration: BoxDecoration(
+                          color: i == 3 ? kBrandAmber : kBrandBlue.withValues(alpha: 0.35 + 0.18 * i),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Positioned(
+            right: 8,
+            top: 6,
+            child: Transform.scale(
+              scale: done,
+              child: Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1E8A5A),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 3),
+                ),
+                child: const Icon(Icons.check_rounded, color: Colors.white, size: 30),
+              ),
+            ),
           ),
         ],
       ),
@@ -468,7 +840,7 @@ class _AuthScreenState extends State<AuthScreen> {
     return _SheetScaffold(
       title: _signup ? 'Create account' : _signInTitle,
       subtitle: _signup ? 'Your name is added to every survey you do.' : _signInSub,
-      onBack: () => Navigator.of(context).maybePop(),
+      onBack: Navigator.of(context).canPop() ? () => Navigator.of(context).maybePop() : null,
       // Accounts are created by the admin (web Team page) or the research team; self sign-up is off.
       footer: Text(
         _signup ? 'No account yet? Ask your admin to add you.' : _signInFoot,

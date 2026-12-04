@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1480 400">
+  <g transform="translate(24,24) scale(0.34375)"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0E4C86"/><stop offset="1" stop-color="#001D39"/></linearGradient></defs><rect width="1024" height="1024" rx="232" fill="url(#bg)"/><g transform="translate(0,-24)">
+    <path d="M316 224h392a112 112 0 0 1 112 112v232a112 112 0 0 1-112 112H486L370 790V680h-54a112 112 0 0 1-112-112V336a112 112 0 0 1 112-112z" fill="#fff"/>
+    <g fill="#0A4174">
+      <rect x="340" y="400" width="52" height="104" rx="26"/>
+      <rect x="418" y="360" width="52" height="184" rx="26"/>
+      <rect x="496" y="318" width="52" height="268" rx="26" fill="#F5A623"/>
+      <rect x="574" y="360" width="52" height="184" rx="26"/>
+      <rect x="652" y="400" width="52" height="104" rx="26"/>
+    </g>
+    <rect x="204" y="812" width="616" height="52" rx="26" fill="#F5A623"/>
+  </g></g>
+  <text x="428" y="228" font-family="Bricolage Grotesque, Segoe UI, sans-serif" font-weight="800" font-size="168" letter-spacing="0" fill="#001D39">Shelf<tspan fill="#0A4174">Voice</tspan></text>
+  <text x="434" y="312" font-family="Figtree, Segoe UI, sans-serif" font-weight="600" font-size="52" fill="#566A7E">Consumer feedback, captured in the field</text>
+</svg>

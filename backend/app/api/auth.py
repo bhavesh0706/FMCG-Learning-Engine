@@ -891,6 +891,10 @@ def my_survey(response_id: int, user: User = Depends(current_user), db: Session 
         "round": survey_round.number if survey_round else None,
         "recipe_version": survey_round.recipe_version if survey_round else None,
         "status": survey.status,
+        "rejection": None if survey.status != "rejected" else {
+            "at": survey.rejected_at.isoformat() + "Z" if survey.rejected_at else None,
+            "by": survey.rejected_by_name, "reason": survey.reject_reason, "retake": bool(survey.retake_requested),
+        },
         "created_at": survey.created_at.isoformat() if survey.created_at else None,
         "product_name": product.name if product else None,
         "category_name": category.name if category else None,

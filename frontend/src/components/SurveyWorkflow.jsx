@@ -420,6 +420,13 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
 
   // Respondent and survey context
   const [respondent, setRespondent] = useState(EMPTY_RESPONDENT);
+  // The survey is taken where the consumer is, always: the survey location is the consumer's
+  // location (area, city, state, country), never typed separately.
+  const surveyPlace = { city: respondent.city || "", state: respondent.state || "", country: respondent.country || "" };
+  const surveyLocation = !((respondent.location || "").trim() || (respondent.city || "").trim()) ? "" : [respondent.location, respondent.city, respondent.state, respondent.country]
+    .map((v) => (v || "").trim()).filter(Boolean)
+    .filter((v, i, all) => all.findIndex((x) => x.toLowerCase() === v.toLowerCase()) === i)
+    .join(", ");
   // Signed in: the executive is the signed-in person, always (never a name remembered
   // from someone else who used this browser before).
   const signedInName = getSession()?.user?.name || "";
@@ -449,7 +456,6 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
   useEffect(() => {
     getMasters().then(setMasters).catch(() => {});
   }, []);
-  const [surveyLocation, setSurveyLocation] = useState(initialContext?.surveyLocation ?? "");
   // GPS fix of this survey: { latitude, longitude, accuracy, captured_at, source } (services/gps.js).
   // Kept in this browser until the survey is saved, so a reload or lost connection keeps it.
   const [coords, setCoordsState] = useState(() => initialContext?.coords ?? keptFix());
@@ -459,9 +465,6 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
   };
   const [gpsState, setGpsState] = useState("idle"); // idle | locating | resolving | error
   const [, setGpsMessage] = useState("");
-  // The Survey location text came from GPS (so a new GPS reading may replace it, but typed text never is).
-  const [autoFilled, setAutoFilled] = useState(false);
-  const [surveyPlace, setSurveyPlace] = useState(null); // the address looked up from the GPS (country, state, city)
 
   const [answers, setAnswers] = useState({});
   const [error, setError] = useState("");
@@ -646,7 +649,6 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
     }
     if (!respondent.location.trim()) return "Enter the customer's current location (area or locality), or use the location button.";
     if (!executiveName.trim()) return "Enter your name as the survey executive.";
-    if (!surveyLocation.trim()) return "Enter where this survey is taking place.";
     // Respondent type, occupation and class (SEC) are required (when their list has values in Master)
     for (const [key, label] of [["respondent_type", "respondent type"], ["occupation", "occupation"], ["sec_class", "class (SEC)"]]) {
       if ((masters[key] || []).length && !respondent[key]) return `Choose the customer's ${label}.`;
@@ -757,41 +759,14 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
 
   /* ---------- GPS ---------- */
 
-  // Coordinates -> address for "Survey location" (needs the server).
-  async function resolveSurveyPlace(fix) {
-    if (navigator.onLine === false) {
-      // No address offline: the position is the survey location for now (unless one was typed).
-      if (!surveyLocation.trim() || autoFilled || isPlaceholder(surveyLocation)) {
-        setSurveyLocation(placeholderFor(fix));
-        setAutoFilled(true);
-      }
-      setGpsState("idle");
-      setGpsMessage("Offline: the position is used as the survey location. It becomes the address when you're back online.");
-      return;
-    }
-    setGpsState("resolving");
-    try {
-      const place = await reverseGeocode(fix.latitude, fix.longitude);
-      setSurveyPlace(place || null);
-      if (place?.label && (!surveyLocation.trim() || autoFilled)) {
-        setSurveyLocation(place.label);
-        setAutoFilled(true);
-      }
-      setGpsState("idle");
-      setGpsMessage("");
-    } catch (err) {
-      setGpsState("idle"); // the position itself is kept
-      setGpsMessage(err?.response?.data?.detail || "Couldn't find the address right now. Type the survey location.");
-    }
-  }
-
   async function captureLocation() {
     setGpsMessage("");
     setGpsState("locating");
     try {
+      // The survey's own GPS position (kept with the survey); the place shown is the consumer's location.
       const fix = { ...(await captureFix()), offline: navigator.onLine === false };
       setCoords(fix);
-      await resolveSurveyPlace(fix);
+      setGpsState("idle");
     } catch (err) {
       setGpsState("error");
       setGpsMessage(err.message);
@@ -810,8 +785,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
   // Back online with a position taken offline and no address yet: look it up now.
   useEffect(() => {
     const onOnline = () => {
-      if (coords && (!surveyLocation.trim() || isPlaceholder(surveyLocation))) resolveSurveyPlace(coords);
-      else setGpsMessage((m) => (m.startsWith("Offline:") ? "" : m));
+      setGpsMessage((m) => (m.startsWith("Offline:") ? "" : m));
     };
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
@@ -1015,18 +989,6 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                         value={respondent.age} onChange={(e) => setRespondent({ ...respondent, age: e.target.value })} />
                     )}
                   </Field>
-                  {myPlan?.my_target ? (
-                    <p className={`ap-note${myPlan.my_done >= myPlan.my_target ? " is-full" : ""}`} role="note">
-                      Assigned responses <strong>{myPlan.my_target}</strong> · Submitted <strong>{myPlan.my_done}</strong> ·
-                      Remaining <strong>{Math.max(myPlan.my_target - myPlan.my_done, 0)}</strong>
-                      {myPlan.my_done >= myPlan.my_target ? " · all done (ask your Admin if more are needed)" : ""}
-                    </p>
-                  ) : null}
-                  {myCities.length > 0 && (
-                    <p className="ap-note" role="note">
-                      You survey in <strong>{myCities.join(", ")}</strong> only · action plan “{myPlan.plan_name}”
-                    </p>
-                  )}
                   <Field label="Address (optional)">
                     {(id) => (
                       <input id={id} className="input" value={respondent.address}
@@ -1051,6 +1013,24 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                   ))}
                 </div>
 
+                {/* The survey person's assignment, just above where the consumer (and so the survey) is */}
+                {(myPlan?.my_target || myCities.length > 0) && (
+                  <div className="ap-notes">
+                    {myPlan?.my_target ? (
+                      <p className={`ap-note${myPlan.my_done >= myPlan.my_target ? " is-full" : ""}`} role="note">
+                        Assigned responses <strong>{myPlan.my_target}</strong> · Submitted <strong>{myPlan.my_done}</strong> ·
+                        Remaining <strong>{Math.max(myPlan.my_target - myPlan.my_done, 0)}</strong>
+                        {myPlan.my_done >= myPlan.my_target ? " · all done (ask your Admin if more are needed)" : ""}
+                      </p>
+                    ) : null}
+                    {myCities.length > 0 && (
+                      <p className="ap-note" role="note">
+                        You survey in <strong>{myCities.join(", ")}</strong> only · action plan “{myPlan.plan_name}”
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 {/* Where the consumer is: its own box, so it reads apart from the consumer's details */}
                 <section className="consumer-place" aria-labelledby="consumer-place-title">
                   <header className="consumer-place-head">
@@ -1064,19 +1044,9 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                   </header>
                   <div className="form-grid cols-2">
                     <CustomerPlace respondent={respondent} setRespondent={setRespondent}
-                      onLocated={(found, place) => {
-                        // The survey usually happens where the consumer is: fill the survey's GPS too, if empty.
-                        if (!coords) setCoords(found);
-                        // Offline (no address): the position stands in for the survey location.
-                        // Detecting the current location sets the survey location to the same place, always:
-                        // the survey person is where the consumer is.
-                        const text = place?.label || (place ? "" : placeholderFor(found));
-                        if (text) {
-                          setSurveyLocation(text);
-                          setSurveyPlace(place || null);
-                          setCoords(found);
-                          setAutoFilled(true);
-                        }
+                      onLocated={(found) => {
+                        // The survey person is where the consumer is: the same GPS position for the survey.
+                        setCoords(found);
                       }} />
                   </div>
                 </section>
@@ -1119,15 +1089,15 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                       )}
                     </Field>
                   )}
-                  <Field label="Where the survey is taken" required wide={Boolean(signedInName)}>
-                    {(id) => (
-                      <input id={id} className="input" placeholder="e.g. D-Mart, Andheri West, or use GPS below" value={surveyLocation}
-                        onChange={(e) => {
-                          setAutoFilled(false); // typed by hand: GPS won't overwrite it
-                          setSurveyLocation(e.target.value);
-                        }} />
-                    )}
-                  </Field>
+                  <div className={`field${signedInName ? " is-wide" : ""}`}>
+                    <span className="field-label">Where the survey is taken</span>
+                    <p className="ap-note survey-place-same" role="note">
+                      {surveyLocation
+                        ? <><strong>{surveyLocation}</strong><span className="muted small"> · the consumer's location</span></>
+                        : <span className="muted">The consumer's location, once it's found or chosen.</span>}
+                    </p>
+                    <span className="field-hint">The survey is always taken where the consumer is. Change it in the consumer's location.</span>
+                  </div>
                 </div>
               </fieldset>
             </div>

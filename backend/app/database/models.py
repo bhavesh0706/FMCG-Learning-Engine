@@ -317,7 +317,7 @@ class SurveyResponse(AuditMixin, Base):
     location_captured_at = Column(DateTime, nullable=True)
     location_source = Column(String(20), nullable=True)
 
-    # draft -> submitted -> analyzed (or failed)
+    # draft -> submitted -> analyzed (or failed); rejected = an Admin took it out of every report
     status = Column(String(30), nullable=False, default="draft", index=True)
     # Internal / External survey (point 4): who the respondent is to the company.
     audience = Column(String(20), nullable=True, index=True)
@@ -336,6 +336,13 @@ class SurveyResponse(AuditMixin, Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     submitted_at = Column(DateTime, nullable=True)
     analyzed_at = Column(DateTime, nullable=True)
+
+    # Rejected by an Admin (status "rejected"): kept, with its recording, but out of every count and
+    # report. retake_requested: the survey person was asked to take this feedback again.
+    rejected_at = Column(DateTime, nullable=True)
+    rejected_by_name = Column(String(150), nullable=True)
+    reject_reason = Column(String(1000), nullable=True)
+    retake_requested = Column(Integer, nullable=False, default=0)
 
 
 class SurveyAnswer(AuditMixin, Base):

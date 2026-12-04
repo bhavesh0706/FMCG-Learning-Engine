@@ -1,7 +1,7 @@
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'package:file_picker/file_picker.dart';
 
 import 'screens/capture_screens.dart';
 import 'screens/home_screens.dart';
@@ -11,6 +11,7 @@ import 'screens/onboarding_screens.dart';
 import 'screens/sync_screen.dart';
 import 'widgets/design.dart';
 import 'widgets/protected_recording.dart';
+import 'widgets/reject_feedback.dart';
 import 'services/api_service.dart';
 import 'services/connectivity_service.dart';
 import 'services/offline_catalog.dart';
@@ -203,7 +204,19 @@ ThemeData buildAppTheme(bool dark) {
         ),
       ),
     ),
-    dialogTheme: DialogThemeData(backgroundColor: AppColors.surface),
+    // Screen changes: the platform's own feel (iOS slide; Android's fade-forward), the same everywhere.
+    pageTransitionsTheme: const PageTransitionsTheme(builders: {
+      TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+      TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+    }),
+    // Popups: a bold title and readable text at first glance; wider on the phone (less side margin).
+    dialogTheme: DialogThemeData(
+      backgroundColor: AppColors.surface,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      titleTextStyle: TextStyle(fontFamily: kDisplayFont, fontSize: 21, height: 1.25, fontWeight: FontWeight.w800, color: AppColors.ink),
+      contentTextStyle: TextStyle(fontSize: 15, height: 1.45, fontWeight: FontWeight.w500, color: AppColors.ink2),
+    ),
     bottomSheetTheme: BottomSheetThemeData(backgroundColor: AppColors.surface),
     snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
   );
@@ -264,7 +277,7 @@ class _FmcgLearningAppState extends State<FmcgLearningApp> with WidgetsBindingOb
 
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'FMCG Field Survey',
+      title: 'ShelfVoice',
       theme: _light,
       darkTheme: _dark,
       themeMode: mode,
@@ -287,7 +300,9 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
-  int _tab = 0; // 0 = Home, 1 = History (Survey opens as its own screen)
+  // 0 = Home, 1 = History, 2 = Settings (Survey opens as its own screen). The bottom bar shows
+  // Home · Survey · History · Settings, or Home · Survey · Settings when an admin turned History off.
+  int _tab = 0;
 
   @override
   void initState() {
@@ -365,17 +380,20 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       return;
     }
     setState(() {
-      if (!Session.canViewHistory) _tab = 0; // History was switched off
+      if (!Session.canViewHistory && _tab == 1) _tab = 0; // History was switched off
     });
   }
 
+  // Bottom bar index -> tab. Bar: Home(0) · Survey(1) · [History(2)] · Settings(last).
   void _select(int index) {
     if (index == 1) {
       openSurvey(context); // the big middle button
       return;
     }
-    if (index == 2) ServerHistory.refresh(); // fresh list each time History opens
-    setState(() => _tab = index == 2 ? 1 : 0);
+    final allowed = Session.canViewHistory;
+    final tab = index == 0 ? 0 : (allowed && index == 2 ? 1 : 2);
+    if (tab == 1) ServerHistory.refresh(); // fresh list each time History opens
+    setState(() => _tab = tab);
   }
 
   @override
@@ -396,7 +414,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             const SizedBox(width: 12),
             const Flexible(
               child: Text(
-                'FMCG Field Survey',
+                'ShelfVoice',
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontFamily: kDisplayFont, fontSize: 18, fontWeight: FontWeight.w800, letterSpacing: -0.2, color: Colors.white),
               ),
@@ -415,19 +433,17 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           const OfflineBanner(),
           Expanded(
             child: IndexedStack(
-              index: allowed ? _tab : 0,
+              index: !allowed && _tab == 1 ? 0 : _tab,
               children: [
           MobileHomePage(
             onOpenHistory: () {
               ServerHistory.refresh();
               setState(() => _tab = 1);
             },
-            onOpenSettings: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const MobileSettingsPage()),
-            ),
           ),
           // History only for executives an admin has allowed.
           if (allowed) const MobileHistoryPage() else const SizedBox.shrink(),
+          const MobileSettingsPage(asTab: true),
               ],
             ),
           ),
@@ -448,8 +464,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             tooltip: 'Start a survey',
           );
           return NavigationBar(
-            selectedIndex: allowed && _tab == 1 ? 2 : 0,
-            onDestinationSelected: _select,
+            selectedIndex: _tab == 0 ? 0 : (_tab == 1 ? (allowed ? 2 : 0) : (allowed ? 3 : 2)),
+            onDestinationSelected: (i) {
+              HapticFeedback.selectionClick();
+              _select(i);
+            },
             destinations: [
               NavigationDestination(
                 icon: Badge(
@@ -474,6 +493,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   ),
                   label: 'History',
                 ),
+              const NavigationDestination(
+                icon: Icon(Icons.settings_outlined),
+                selectedIcon: Icon(Icons.settings_rounded),
+                label: 'Settings',
+              ),
             ],
           );
         },
@@ -550,8 +574,6 @@ class AnalyzePage extends StatefulWidget {
 class _AnalyzePageState extends State<AnalyzePage> {
   List<SavedRecording> _saved = [];
 
-  static const _audioExtensions = ['mp3', 'wav', 'm4a', 'ogg', 'aac'];
-  static const _allowedExtensions = ['mp4', 'mov', 'avi', 'mkv', 'webm', 'mp3', 'wav', 'm4a', 'ogg', 'aac'];
 
   @override
   void initState() {
@@ -584,36 +606,6 @@ class _AnalyzePageState extends State<AnalyzePage> {
       ),
     );
     _loadSaved(); // a recording may have been saved for later
-  }
-
-  Future<void> _pickFile() async {
-    // Newer file_picker versions call pickFiles directly on FilePicker
-    // (the old FilePicker.platform was removed) and return a non-null list,
-    // so errors are handled with try/catch and a cancelled pick is an empty list.
-    final List<PlatformFile> picked;
-    try {
-      picked = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: _allowedExtensions,
-      );
-    } catch (e) {
-      if (mounted) showComingSoon(context, "Couldn't open your files: $e");
-      return;
-    }
-    if (picked.isEmpty || !mounted) return;
-    final file = picked.first;
-    if (file.path == null) return;
-
-    final ext = file.name.contains('.') ? file.name.split('.').last.toLowerCase() : '';
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => AnalyzeScreen(
-          path: file.path!,
-          name: file.name,
-          kind: _audioExtensions.contains(ext) ? 'audio' : 'video',
-        ),
-      ),
-    );
   }
 
   Future<void> _analyzeSaved(SavedRecording item) async {
@@ -663,7 +655,7 @@ class _AnalyzePageState extends State<AnalyzePage> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Record or upload what a customer says. We\'ll flag what they '
+            'Record what a customer says. We\'ll flag what they '
             'liked and what needs fixing.',
             style: TextStyle(fontSize: 15, height: 1.45, color: AppColors.muted),
           ),
@@ -674,26 +666,11 @@ class _AnalyzePageState extends State<AnalyzePage> {
           const SizedBox(height: 12),
 
           // Secondary actions
-          Row(
-            children: [
-              Expanded(
-                child: _ActionTile(
-                  icon: Icons.mic_none_rounded,
-                  title: 'Voice only',
-                  subtitle: 'Small file, good on weak networks',
-                  onTap: () => _openRecordSheet(RecordKind.voice),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _ActionTile(
-                  icon: Icons.upload_file_rounded,
-                  title: 'Upload file',
-                  subtitle: 'Video or audio from your phone',
-                  onTap: _pickFile,
-                ),
-              ),
-            ],
+          _ActionTile(
+            icon: Icons.mic_none_rounded,
+            title: 'Voice only',
+            subtitle: 'Small file, good on weak networks',
+            onTap: () => _openRecordSheet(RecordKind.voice),
           ),
           const SizedBox(height: 14),
 
@@ -2015,6 +1992,9 @@ class _DetailBody extends StatelessWidget {
         // Report review (survey persons): status and "Submit for Admin review"
         if (responseId != null && !Session.isAdmin)
           Padding(padding: const EdgeInsets.only(bottom: 12), child: ReportStatusCard(responseId: responseId!)),
+        // Admin: reject instead of delete (kept, but out of every count and report)
+        if (responseId != null && Session.isAdmin)
+          Padding(padding: const EdgeInsets.only(bottom: 12), child: RejectFeedbackCard(responseId: responseId!)),
         // Title block
         Text(
           record.filename,
@@ -2035,7 +2015,7 @@ class _DetailBody extends StatelessWidget {
         Align(alignment: Alignment.centerLeft, child: TonePill(tone: record.tone)),
         if (record.id > 0) ...[
           const SizedBox(height: 16),
-          // Encrypted: plays only for an authorised admin, after the product passkey.
+          // Stored encrypted; plays without a passkey (role checked on the server).
           ProtectedRecording(
             key: ValueKey('media-${record.id}'),
             feedbackId: record.id,

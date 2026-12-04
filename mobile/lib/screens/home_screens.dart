@@ -11,6 +11,7 @@ import 'report_screens.dart';
 import 'survey_flow.dart';
 import 'product_checks_screen.dart';
 import 'next_update_screens.dart' show AnalyticsView, ReportReviewsView;
+import '../widgets/motion.dart';
 
 /* ================================================================
    Shared bits
@@ -61,6 +62,11 @@ class StatusChip extends StatelessWidget {
       bg = AppColors.warnSoft;
     } else if (entry.serverStatus == 'invalid') {
       label = 'Marked invalid';
+      fg = AppColors.neg;
+      bg = AppColors.negSoft;
+    } else if (entry.serverStatus == 'rejected') {
+      // Rejected by an Admin: kept, but out of every count and report (maybe to be taken again)
+      label = 'Rejected';
       fg = AppColors.neg;
       bg = AppColors.negSoft;
     } else {
@@ -118,10 +124,9 @@ class StatusChip extends StatelessWidget {
    ================================================================ */
 
 class MobileHomePage extends StatelessWidget {
-  const MobileHomePage({super.key, required this.onOpenHistory, required this.onOpenSettings});
+  const MobileHomePage({super.key, required this.onOpenHistory});
 
   final VoidCallback onOpenHistory;
-  final VoidCallback onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -177,11 +182,6 @@ class MobileHomePage extends StatelessWidget {
                           ],
                         ),
                       ),
-                      IconButton(
-                        onPressed: onOpenSettings,
-                        tooltip: 'Settings',
-                        icon: Icon(Icons.settings_outlined, color: AppColors.ink2),
-                      ),
                     ],
                   );
                 },
@@ -211,37 +211,43 @@ class MobileHomePage extends StatelessWidget {
               ]),
               const SizedBox(height: 14),
 
-              // Main action
-              Material(
-                color: AppColors.hero,
-                borderRadius: BorderRadius.circular(20),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: () => openSurvey(context),
-                  child: const Padding(
-                    padding: EdgeInsets.all(20),
-                    child: Row(
-                      children: [
-                        CircleAvatar(
-                          radius: 28,
-                          backgroundColor: Color(0x24FFFFFF),
-                          child: Icon(Icons.add_rounded, color: Colors.white, size: 32),
+              // Main action (dips when pressed, with a light haptic)
+              Appear(
+                delay: const Duration(milliseconds: 180),
+                child: Pressable(
+                  haptic: true,
+                  child: Material(
+                    color: AppColors.hero,
+                    borderRadius: BorderRadius.circular(20),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => openSurvey(context),
+                      child: const Padding(
+                        padding: EdgeInsets.all(20),
+                        child: Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 28,
+                              backgroundColor: Color(0x24FFFFFF),
+                              child: Icon(Icons.add_rounded, color: Colors.white, size: 32),
+                            ),
+                            SizedBox(width: 16),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Start a survey',
+                                      style: TextStyle(color: Colors.white, fontFamily: kDisplayFont, fontSize: 20, fontWeight: FontWeight.w800)),
+                                  SizedBox(height: 2),
+                                  Text('Product, customer, questions, recording',
+                                      style: TextStyle(color: AppColors.mist, fontSize: 14)),
+                                ],
+                              ),
+                            ),
+                            Icon(Icons.chevron_right_rounded, color: Colors.white),
+                          ],
                         ),
-                        SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Start a survey',
-                                  style: TextStyle(color: Colors.white, fontFamily: kDisplayFont, fontSize: 20, fontWeight: FontWeight.w800)),
-                              SizedBox(height: 2),
-                              Text('Product, customer, questions, recording',
-                                  style: TextStyle(color: AppColors.mist, fontSize: 14)),
-                            ],
-                          ),
-                        ),
-                        Icon(Icons.chevron_right_rounded, color: Colors.white),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -910,7 +916,10 @@ class _SurveyHistoryListState extends State<SurveyHistoryList> {
    ================================================================ */
 
 class MobileSettingsPage extends StatefulWidget {
-  const MobileSettingsPage({super.key});
+  const MobileSettingsPage({super.key, this.asTab = false});
+
+  /// Shown as a tab of the survey person's bottom bar: no own top bar, a page heading instead.
+  final bool asTab;
 
   @override
   State<MobileSettingsPage> createState() => _MobileSettingsPageState();
@@ -959,10 +968,15 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
     final mb = _bytes == null ? '…' : '${(_bytes! / (1024 * 1024)).toStringAsFixed(1)} MB';
     final user = Session.user.value;
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings', style: TextStyle(fontWeight: FontWeight.w700))),
+      appBar: widget.asTab ? null : AppBar(title: const Text('Settings', style: TextStyle(fontWeight: FontWeight.w700))),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+        padding: EdgeInsets.fromLTRB(16, widget.asTab ? 16 : 4, 16, 32),
         children: [
+          if (widget.asTab)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 16),
+              child: Text('Settings', style: TextStyle(fontFamily: kDisplayFont, fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -0.5)),
+            ),
           // Account
           Container(
             padding: const EdgeInsets.all(16),

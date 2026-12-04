@@ -37,9 +37,15 @@ export async function getRecentSurveys(limit = 500) {
   return res.data;
 }
 
-// DELETE /product-feedback/surveys/{id}: removes a survey completely
-// (answers, analysis, recording); every count updates.
-export async function deleteSurvey(responseId) {
-  const res = await api.delete(`/product-feedback/surveys/${responseId}`);
+// POST /product-feedback/surveys/{id}/reject: the survey is kept but leaves every count and report;
+// retake asks the survey person to take the consumer's feedback again
+export async function rejectSurvey(responseId, reason, retake) {
+  const res = await api.post(`/product-feedback/surveys/${responseId}/reject`, { reason, retake: Boolean(retake) });
+  return res.data;
+}
+
+// POST /product-feedback/surveys/{id}/restore: undoes a rejection
+export async function restoreSurvey(responseId) {
+  const res = await api.post(`/product-feedback/surveys/${responseId}/restore`);
   return res.data;
 }

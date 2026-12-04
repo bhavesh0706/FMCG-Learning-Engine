@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../main.dart';
+import 'motion.dart';
 
 /*
   Shared building blocks of the app's design system, matching the web app
   (frontend/src/App.css: .kpi-card, .org-mark, .brand-logo). Use these instead of
   styling each screen on its own, so web and mobile look like one product.
 
-    KpiCard / KpiGrid   number cards: icon tile, accent line, tone colour
+    KpiCard / KpiGrid   number cards: icon tile, accent line, tone colour (numbers count up,
+                        rows fade in one after another: widgets/motion.dart)
     BrandLogo           the product logo (assets/logo.png, same as the web favicon)
     OrgMark             the organisation's initial on a white tile (Super Admin portal)
     SectionTitle        a section heading with an optional action on the right
@@ -108,7 +110,7 @@ class KpiCard extends StatelessWidget {
                         ]),
                         const SizedBox(height: 6),
                         valueWidget ??
-                            Text(value,
+                            CountUp(value,
                                 style: TextStyle(
                                   fontFamily: kDisplayFont,
                                   fontSize: 26,
@@ -142,9 +144,11 @@ class KpiCard extends StatelessWidget {
       ),
     );
     if (onTap == null) return card;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(borderRadius: BorderRadius.circular(14), onTap: onTap, child: card),
+    return Pressable(
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(borderRadius: BorderRadius.circular(14), onTap: onTap, child: card),
+      ),
     );
   }
 }
@@ -185,7 +189,7 @@ class KpiGrid extends StatelessWidget {
       children: [
         for (var k = 0; k < rows.length; k++) ...[
           if (k > 0) SizedBox(height: gap),
-          rows[k],
+          Appear(delay: Appear.stagger(k), child: rows[k]), // the cards fade in row by row
         ],
       ],
     );
@@ -204,7 +208,7 @@ class BrandLogo extends StatelessWidget {
         width: size,
         height: size,
         filterQuality: FilterQuality.medium,
-        semanticLabel: 'FMCG Video Learning Engine',
+        semanticLabel: 'ShelfVoice',
       );
 }
 

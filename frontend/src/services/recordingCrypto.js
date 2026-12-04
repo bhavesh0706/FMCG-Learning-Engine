@@ -9,8 +9,8 @@ import { API_BASE_URL } from "../config";
     - a fresh AES-256-GCM data key (WebCrypto, from the browser's secure random source);
     - the recording encrypted in 1 MiB chunks (FMCGREC1);
     - the data key wrapped with the server's RSA-OAEP-SHA256 PUBLIC key, then dropped.
-  The browser keeps only ciphertext it can't open. Nothing here plays a recording: an
-  authorised Admin plays it after the product passkey (components/ProtectedRecording.jsx).
+  The browser keeps only ciphertext it can't open. Nothing here plays a recording:
+  it plays through components/ProtectedRecording.jsx (no passkey).
 
   WebCrypto needs a secure page (https, or localhost). On a plain-http page the recording is
   uploaded as it is (over the connection) and the server encrypts it at rest at once; saving
@@ -105,20 +105,3 @@ export function envelopeFields(form, sealed) {
   }
   return form;
 }
-
-/* ---------- Recording passkeys (Super Admin) ---------- */
-const PASSKEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I: easy to read out
-
-/** A strong passkey from the browser's secure random source, e.g. K7QM-9XPD-2RTF-H4WB (~80 bits). */
-export function generatePasskey() {
-  const out = [];
-  const bytes = window.crypto.getRandomValues(new Uint8Array(64));
-  for (const b of bytes) {
-    if (b < 256 - (256 % PASSKEY_ALPHABET.length)) out.push(PASSKEY_ALPHABET[b % PASSKEY_ALPHABET.length]); // no modulo bias
-    if (out.length === 16) break;
-  }
-  return out.join("").replace(/(.{4})(?=.)/g, "$1-");
-}
-
-export const passkeyProblem = (value) =>
-  (value || "").replace(/[\s-]/g, "").length < 8 ? "The recording passkey needs at least 8 characters." : "";

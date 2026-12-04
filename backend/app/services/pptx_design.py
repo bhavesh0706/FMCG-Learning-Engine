@@ -40,7 +40,7 @@ W, H = 13.333, 7.5  # inches
 class Deck:
     """A presentation with the brand frame; each method adds or decorates one slide."""
 
-    def __init__(self, brand: str = "FMCG Video Learning Engine", footer: str = ""):
+    def __init__(self, brand: str = "ShelfVoice", footer: str = ""):
         self.prs = Presentation()
         self.prs.slide_width, self.prs.slide_height = Inches(W), Inches(H)
         self.blank = self.prs.slide_layouts[6]

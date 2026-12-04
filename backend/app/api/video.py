@@ -567,7 +567,7 @@ def save_feedback_record(
 
         # Encrypted at rest: the stored recording becomes FMCGREC1 with its own data key
         # (wrapped with the server's key) and the plaintext copy is deleted. Only an Admin
-        # with the product passkey can play it (services/recording_access.py).
+        # allowed by role can play it (services/recording_access.py).
         media_key_id = media_wrapped_key = None
         if get_storage().key_for(video_path) is not None:  # only the server's own copies, never another file
             media_key_id, media_wrapped_key = seal_at_rest(db, Path(video_path))

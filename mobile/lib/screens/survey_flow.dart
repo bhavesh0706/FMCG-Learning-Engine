@@ -1,9 +1,6 @@
 import 'dart:io';
 import '../widgets/design.dart';
 
-import 'package:file_picker/file_picker.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:video_player/video_player.dart';
 import 'package:flutter/material.dart';
 
 import '../main.dart';
@@ -54,13 +51,10 @@ String usageVerb(String? productName, String? categoryName) {
 }
 
 const _genders = ['Male', 'Female', 'Other', 'Prefer not to say'];
-const _fileTypes = ['mp4', 'mov', 'mkv', 'webm', '3gp', 'mp3', 'wav', 'm4a', 'ogg', 'aac', 'amr', 'opus'];
-const _audioTypes = ['mp3', 'wav', 'm4a', 'ogg', 'aac', 'amr', 'opus'];
 
-// Same limits for every way of adding the customer's feedback.
+// Limits of the customer's recorded feedback.
 const _minSeconds = 30;
 const _maxSeconds = 35 * 60;
-const _maxUploadBytes = 500 * 1024 * 1024; // 500 MB
 
 String _fileSize(int bytes) => bytes >= 1024 * 1024
     ? '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB'
@@ -111,7 +105,17 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
   String? _placeMsg;
   final _address = TextEditingController();
   final _executive = TextEditingController();
+  // Where the survey is taken: always the consumer's location (set from it, never typed).
   final _surveyLocation = TextEditingController();
+  String get _surveyPlaceText {
+    final area = _city.text.trim(); // the area (or, offline, the GPS position until it's looked up)
+    if (area.isEmpty && _cityName.text.trim().isEmpty) return '';
+    final parts = <String>[];
+    for (final v in [area, _cityName.text.trim(), _state.text.trim(), _country.text.trim()]) {
+      if (v.isNotEmpty && !parts.any((x) => x.toLowerCase() == v.toLowerCase())) parts.add(v);
+    }
+    return parts.join(', ');
+  }
   String? _gender;
   String? _usage;
   // Next update: country, respondent type, occupation, class (SEC) and Internal / External
@@ -148,7 +152,6 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
   final Map<int, GlobalKey> _questionKeys = {};
   int? _missingQuestionId; // highlighted in red after Continue
   RecordedMedia? _media;
-  bool _checkingFile = false; // reading an uploaded file's length
   bool _silentConfirmed = false; // "use it anyway" for a recording that seems silent
 
   // GPS for this survey: locating | ok | off (service off) | denied | failed
@@ -467,7 +470,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
     }
     if (_city.text.trim().isEmpty) return "Enter the customer's current location (area or locality), or use the location button.";
     if (_executive.text.trim().isEmpty) return 'Enter your name as the survey executive.';
-    if (_surveyLocation.text.trim().isEmpty) return 'Enter where this survey is taking place.';
+    _surveyLocation.text = _surveyPlaceText; // always the consumer's location
     if ((_masters['respondent_type'] ?? const []).isNotEmpty && _respondentType == null) return "Choose the customer's respondent type.";
     if ((_masters['occupation'] ?? const []).isNotEmpty && _occupation == null) return "Choose the customer's occupation.";
     if ((_masters['sec_class'] ?? const []).isNotEmpty && _secClass == null) return "Choose the customer's class (SEC).";
@@ -606,100 +609,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
     }
   }
 
-  /// A chosen file is copied by the file picker into the app's temporary folder: that copy is
-  /// the app's own (deleted after sealing); the person's original file is never touched.
-  Future<bool> _isTempCopy(String path) async {
-    try {
-      final tmp = (await getTemporaryDirectory()).path;
-      return File(path).absolute.path.startsWith(tmp) || path.contains('/file_picker/');
-    } catch (_) {
-      return false;
-    }
-  }
-
-  /// Length of an audio or video file on the phone (null if it can't be read).
-  Future<double?> _probeDuration(String path) async {
-    final c = VideoPlayerController.file(File(path));
-    try {
-      await c.initialize().timeout(const Duration(seconds: 15));
-      final d = c.value.duration;
-      return d.inMilliseconds > 0 ? d.inMilliseconds / 1000 : null;
-    } catch (_) {
-      return null;
-    } finally {
-      await c.dispose();
-    }
-  }
-
-  /// Upload from device: browse the phone's storage for an audio or video file.
-  Future<void> _pickFile() async {
-    // This file_picker version returns a non-null list from pickFiles (empty if
-    // the person cancels), so errors are caught with try/catch.
-    final List<PlatformFile> picked;
-    try {
-      picked = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: _fileTypes);
-    } catch (e) {
-      if (mounted) setState(() => _error = "The phone's files couldn't be opened: $e");
-      return;
-    }
-    if (picked.isEmpty || !mounted) return;
-    final f = picked.first;
-    if (f.path == null) {
-      setState(() => _error = "This file can't be read. Copy it to the phone's storage and choose it again.");
-      return;
-    }
-    final ext = f.name.contains('.') ? f.name.split('.').last.toLowerCase() : '';
-    if (!_fileTypes.contains(ext)) {
-      setState(() => _error = 'Choose an audio file (MP3, M4A, WAV, AAC, OGG) or a video (MP4, MOV, MKV, WEBM, 3GP).');
-      return;
-    }
-    // Read the size from the file itself (works with every file_picker version).
-    int size;
-    try {
-      size = await File(f.path!).length();
-    } catch (_) {
-      setState(() => _error = "This file can't be read. Copy it to the phone's storage and choose it again.");
-      return;
-    }
-    if (!mounted) return;
-    if (size == 0) {
-      setState(() => _error = 'This file is empty. Choose another recording.');
-      return;
-    }
-    if (size > _maxUploadBytes) {
-      setState(() => _error = 'This file is ${_fileSize(size)}. Choose one under ${_fileSize(_maxUploadBytes)}, or record the feedback instead.');
-      return;
-    }
-
-    setState(() {
-      _checkingFile = true;
-      _error = null;
-    });
-    final seconds = await _probeDuration(f.path!);
-    if (!mounted) return;
-    setState(() => _checkingFile = false);
-    if (seconds != null && seconds < _minSeconds) {
-      setState(() => _error = 'This recording is ${formatDuration(seconds)}. The feedback must be at least 30 seconds long.');
-      return;
-    }
-    if (seconds != null && seconds > _maxSeconds) {
-      setState(() => _error = 'This recording is ${formatDuration(seconds)}. The feedback can be at most 35 minutes long.');
-      return;
-    }
-    await _useMedia(
-      RecordedMedia(
-        path: f.path!,
-        name: f.name,
-        kind: _audioTypes.contains(ext) ? 'audio' : 'video',
-        durationSeconds: seconds ?? 0, // 0 = couldn't be read here; the server checks it
-        source: 'file',
-        sizeBytes: size,
-      ),
-      ownFile: await _isTempCopy(f.path!),
-    );
-  }
-
-  /// "Change": record again (audio or video) or choose another file.
+  /// "Change": record again (audio or video).
   Future<void> _changeRecording() async {
     final choice = await showModalBottomSheet<String>(
       context: context,
@@ -715,18 +625,13 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
               const SizedBox(height: 12),
               _SheetOption(icon: Icons.mic_rounded, color: AppColors.record, title: 'Record audio', onTap: () => Navigator.pop(ctx, 'audio')),
               _SheetOption(icon: Icons.videocam_rounded, color: AppColors.video, title: 'Record video with audio', onTap: () => Navigator.pop(ctx, 'video')),
-              _SheetOption(icon: Icons.upload_file_rounded, color: AppColors.brand, title: 'Upload from device', onTap: () => Navigator.pop(ctx, 'file')),
             ],
           ),
         ),
       ),
     );
     if (!mounted || choice == null) return;
-    if (choice == 'file') {
-      await _pickFile();
-    } else {
-      await _record(choice == 'video');
-    }
+    await _record(choice == 'video');
   }
 
   /* ---------------- Submit ---------------- */
@@ -739,6 +644,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
     try {
       AppProfile.executiveName.value = _executive.text.trim();
       // A GPS position (offline) isn't remembered as "the last survey location".
+      _surveyLocation.text = _surveyPlaceText; // always the consumer's location
       if (!GpsFix.isPlaceholder(_surveyLocation.text)) AppProfile.lastSurveyLocation.value = _surveyLocation.text.trim();
       final recent = RecentProduct(id: p.id, name: p.name, categoryId: p.categoryId, categoryName: _categoryName(p));
       await AppProfile.rememberProduct(recent);
@@ -1202,6 +1108,33 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
             Expanded(child: _field(_age, 'Age', keyboard: TextInputType.number)),
           ],
         ),
+        _field(_address, 'Address (optional)', capitalization: TextCapitalization.sentences),
+        for (final (key, label) in const [('respondent_type', 'Respondent type'), ('occupation', 'Occupation'), ('sec_class', 'Class (SEC)')])
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: SearchDropdownField<String>(
+              initialValue: key == 'respondent_type' ? _respondentType : key == 'occupation' ? _occupation : _secClass,
+              isExpanded: true,
+              // Required (red star) when the list has values in Master
+              decoration: _inputDecoration((_masters[key] ?? const <String>[]).isEmpty ? label : '$label *'),
+              items: [
+                for (final v in key == 'occupation' ? _occupations : _masters[key] ?? const <String>[])
+                  DropdownMenuItem(value: v, child: Text(v))
+              ],
+              onChanged: (v) => setState(() {
+                if (key == 'respondent_type') {
+                  _respondentType = v;
+                  // an occupation that doesn't belong to the new respondent type is cleared
+                  if (_occupation != null && !_fitsType(_occupation!, v)) _occupation = null;
+                } else if (key == 'occupation') {
+                  _occupation = v;
+                } else {
+                  _secClass = v;
+                }
+              }),
+            ),
+          ),
+        // The survey person's assignment, just above where the consumer (and so the survey) is
         if (intOf(_myPlan?['my_target']) > 0)
           Container(
             margin: const EdgeInsets.only(bottom: 8),
@@ -1240,32 +1173,6 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
                 TextSpan(text: ' only · action plan “${_myPlan?['plan_name'] ?? ''}”'),
               ]),
               style: TextStyle(fontSize: 13.5, color: AppColors.ink, height: 1.35),
-            ),
-          ),
-        _field(_address, 'Address (optional)', capitalization: TextCapitalization.sentences),
-        for (final (key, label) in const [('respondent_type', 'Respondent type'), ('occupation', 'Occupation'), ('sec_class', 'Class (SEC)')])
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: SearchDropdownField<String>(
-              initialValue: key == 'respondent_type' ? _respondentType : key == 'occupation' ? _occupation : _secClass,
-              isExpanded: true,
-              // Required (red star) when the list has values in Master
-              decoration: _inputDecoration((_masters[key] ?? const <String>[]).isEmpty ? label : '$label *'),
-              items: [
-                for (final v in key == 'occupation' ? _occupations : _masters[key] ?? const <String>[])
-                  DropdownMenuItem(value: v, child: Text(v))
-              ],
-              onChanged: (v) => setState(() {
-                if (key == 'respondent_type') {
-                  _respondentType = v;
-                  // an occupation that doesn't belong to the new respondent type is cleared
-                  if (_occupation != null && !_fitsType(_occupation!, v)) _occupation = null;
-                } else if (key == 'occupation') {
-                  _occupation = v;
-                } else {
-                  _secClass = v;
-                }
-              }),
             ),
           ),
         // Where the consumer is: its own tinted box, apart from the consumer's details
@@ -1335,8 +1242,23 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
           )
         else
           _field(_executive, 'Your name (executive) *', capitalization: TextCapitalization.words),
-        _field(_surveyLocation, 'Where the survey is taken *', capitalization: TextCapitalization.words, hint: 'e.g. D-Mart, Andheri West',
-            action: TextInputAction.done),
+        // The survey is taken where the consumer is, always: shown, never typed separately.
+        Container(
+          margin: const EdgeInsets.only(bottom: 4),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: AppColors.line)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Where the survey is taken', style: TextStyle(fontSize: 12.5, color: AppColors.muted, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Text(_surveyPlaceText.isEmpty ? "The consumer's location, once it's found or chosen." : _surveyPlaceText,
+                style: TextStyle(fontWeight: _surveyPlaceText.isEmpty ? FontWeight.w400 : FontWeight.w800, color: _surveyPlaceText.isEmpty ? AppColors.muted : AppColors.ink)),
+          ]),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text("The survey is always taken where the consumer is. Change it in the consumer's location.",
+              style: TextStyle(fontSize: 12, color: AppColors.muted)),
+        ),
         const SizedBox(height: 12),
         const SizedBox(height: 16),
         Material(
@@ -1956,18 +1878,6 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
               ),
             ]),
           ),
-        ] else if (m == null && _checkingFile) ...[
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.line)),
-            child: Row(
-              children: [
-                const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 3)),
-                const SizedBox(width: 14),
-                Expanded(child: Text('Checking the file…', style: TextStyle(fontSize: 15.5, color: AppColors.ink))),
-              ],
-            ),
-          ),
         ] else if (m == null) ...[
           Text('How would you like to add the feedback?',
               style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, letterSpacing: 0.3, color: AppColors.muted)),
@@ -1988,16 +1898,8 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
             subtitle: 'Film the product while the customer talks',
             onTap: () => _record(true),
           ),
-          const SizedBox(height: 12),
-          _BigAction(
-            icon: Icons.upload_file_rounded,
-            color: AppColors.brand,
-            title: 'Upload from device',
-            subtitle: 'Choose an audio or video file already on this phone · MP3, M4A, WAV, MP4…',
-            onTap: _pickFile,
-          ),
           const SizedBox(height: 10),
-          Text('Any option: 30 seconds to 35 minutes${' · files up to ${_fileSize(_maxUploadBytes)}'}.',
+          Text('Record the consumer on the spot: 30 seconds to 35 minutes.',
               textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: AppColors.muted)),
         ] else ...[
           _SealedRecordingCard(media: m),
@@ -2101,7 +2003,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
             row('City', [_cityName.text.trim(), _state.text.trim()].where((s) => s.isNotEmpty).join(', ')),
             row('Area', _city.text.trim()),
             row('Used', usage),
-            row('Location', _surveyLocation.text.trim()),
+            row('Location', _surveyPlaceText),
           ],
         ),
         _ReviewCard(
@@ -2610,8 +2512,8 @@ class _Message extends StatelessWidget {
   }
 }
 
-/// The finished recording, encrypted on this phone: no player (survey persons can't listen to
-/// or watch it); only an authorised Admin plays it, with the product passkey.
+/// The finished recording, encrypted on this phone until it uploads. Once uploaded, the survey
+/// person plays it from My surveys (no passkey), like the Admins.
 class _SealedRecordingCard extends StatelessWidget {
   const _SealedRecordingCard({required this.media});
 
@@ -2642,8 +2544,8 @@ class _SealedRecordingCard extends StatelessWidget {
                   style: TextStyle(fontFamily: kDisplayFont, fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.ink)),
               const SizedBox(height: 4),
               Text(
-                'It is locked on this phone and uploads with the survey. To protect the customer\'s privacy it can\'t be '
-                'played here; only an authorised admin can listen to it.',
+                'It is locked on this phone and uploads with the survey. Once it\'s uploaded you can listen to it '
+                'in My surveys.',
                 style: TextStyle(fontSize: 13.5, height: 1.4, color: AppColors.ink2),
               ),
             ]),

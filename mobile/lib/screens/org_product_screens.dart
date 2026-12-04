@@ -88,7 +88,7 @@ class _OrgProductPageState extends State<OrgProductPage> {
                       child: TabBarView(children: [
                     // This product's recipe standards (results, add / edit / remove)
                     // Standards, Recipe, Questions: the current setup, or (chosen above) what a survey used.
-                    SurveyScoped(
+                    _WithTabSteps(next: (1, 'Recipe'), child: SurveyScoped(
                       productId: widget.productId,
                       detail: _detail!,
                       kind: 'standards',
@@ -103,10 +103,10 @@ class _OrgProductPageState extends State<OrgProductPage> {
                           ],
                         ),
                       ),
-                    ),
-                    SurveyScoped(productId: widget.productId, detail: _detail!, kind: 'recipe',
+                    )),
+                    _WithTabSteps(back: (0, 'Recipe standards'), next: (2, 'Report'), child: SurveyScoped(productId: widget.productId, detail: _detail!, kind: 'recipe',
                         snapshotView: (d) => _RecipeTab(productId: widget.productId, onSaved: _load, snapshot: {...asJson(d['recipe']), '_costing': d['costing']}),
-                        child: _RecipeTab(productId: widget.productId, onSaved: _load)),
+                        child: _RecipeTab(productId: widget.productId, onSaved: _load))),
                     _ReportTab(productId: widget.productId),
                     ActionPlansView(productId: widget.productId),
                     _RoundsTab(productId: widget.productId, detail: _detail!, onChanged: _load),
@@ -338,6 +338,55 @@ class _ReportTabState extends State<_ReportTab> {
 }
 
 // ---------------------------------------------------------------- recipe
+
+/// Back / Next under a tab (Recipe standards <-> Recipe): write rules, then the recipe, then back to add a rule.
+/// Labels name the tab they open.
+class _WithTabSteps extends StatelessWidget {
+  const _WithTabSteps({required this.child, this.back, this.next});
+
+  final Widget child;
+  final (int, String)? back;
+  final (int, String)? next;
+
+  @override
+  Widget build(BuildContext context) {
+    void go(int i) => DefaultTabController.of(context).animateTo(i);
+    return Column(children: [
+      Expanded(child: child),
+      Container(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+        decoration: BoxDecoration(color: AppColors.surface, border: Border(top: BorderSide(color: AppColors.line))),
+        child: SafeArea(
+          top: false,
+          child: Row(children: [
+            if (back != null)
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => go(back!.$1),
+                  icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                  label: Text('Back: ${back!.$2}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                ),
+              )
+            else
+              const Spacer(),
+            const SizedBox(width: 10),
+            if (next != null)
+              Expanded(
+                child: FilledButton(
+                  onPressed: () => go(next!.$1),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Flexible(child: Text('Next: ${next!.$2}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700))),
+                    const SizedBox(width: 6),
+                    const Icon(Icons.arrow_forward_rounded, size: 18),
+                  ]),
+                ),
+              ),
+          ]),
+        ),
+      ),
+    ]);
+  }
+}
 
 class _RecipeTab extends StatelessWidget {
   const _RecipeTab({required this.productId, required this.onSaved, this.snapshot});

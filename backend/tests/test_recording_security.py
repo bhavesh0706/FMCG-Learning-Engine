@@ -1,10 +1,10 @@
 """
-Encrypted consumer recordings and passkey-authorised playback.
+Encrypted consumer recordings and their playback (no passkey).
 
 A survey person's device encrypts each recording (AES-256-GCM, its own key, wrapped with the
 server's RSA public key) and can't decrypt it. The server stores it encrypted, decrypts only
-for the analysis (temp file, deleted) and for an Admin given access to the product who enters
-the product passkey (or the Super Admin). Every attempt is logged.
+for the analysis (temp file, deleted) and for playback: the Super Admin and Admins play any
+recording, a survey person the recordings of their own surveys. Every attempt is logged.
 """
 
 import base64
@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from app.database.models import AnalysisJob, FeedbackRecord, ProductPasskey, RecordingAccessLog, SurveyResponse
+from app.database.models import AnalysisJob, FeedbackRecord, RecordingAccessLog, SurveyResponse
 from app.services import recording_crypto as C
 
 PLAIN = os.urandom(C.CHUNK * 2 + 12345)  # three chunks, the last one partial
@@ -89,7 +89,7 @@ def test_the_private_key_is_stored_encrypted_and_wrapping_round_trips(db):
 # ---------------------------------------------------------------- the whole flow
 @pytest.fixture()
 def setup(client, db, product, monkeypatch):
-    """The organization's passkey, a product with an Admin given access, another Admin without, a survey person."""
+    """A product with two Admins, the Super Admin and a survey person assigned to it."""
     from app.services import ai_client
 
     seen = {}
@@ -106,21 +106,7 @@ def setup(client, db, product, monkeypatch):
     surveyor = make_user(db, name=_unique("Ishaan "))
     open_round(db, product)
     assign(db, product, surveyor)
-    _no_passkey(db)
-    assert client.put(f"/org/products/{product.id}/recording-access/passkey", headers=auth(org),
-                      json={"passkey": "K7QM-9XPD-2RTF-H4WB"}).status_code == 200
-    r = client.put(f"/org/products/{product.id}/recording-access/admins", headers=auth(org), json={"user_ids": [allowed.id]})
-    assert r.status_code == 200 and [a["user_id"] for a in r.json()["admins"]] == [allowed.id]
     return {"org": org, "allowed": allowed, "other": other, "surveyor": surveyor, "product": product, "seen": seen}
-
-
-def _no_passkey(db):
-    """Each test starts without the organization's passkey (the test database is shared)."""
-    from app.database.models import PasskeyShare
-
-    db.query(ProductPasskey).delete()
-    db.query(PasskeyShare).delete()
-    db.commit()
 
 
 def _survey(client, person, product):
@@ -187,11 +173,8 @@ def test_offline_encrypted_recording_is_analysed_stored_encrypted_and_played_by_
         r = client.get(f"/feedback/{rec.id}/video", headers=auth(who))
         assert r.status_code in (403, 404)
 
-    # The survey person can't get a playback link without the passkey.
-    r = client.post(f"/recordings/{rec.id}/authorise", headers=auth(s["surveyor"]), json={})
-    assert r.status_code == 403
-    # Admins (any of them) and the Super Admin play it straight away: no passkey.
-    for who in (s["other"], s["allowed"], s["org"]):
+    # The survey person (their own survey), Admins and the Super Admin play it straight away: no passkey.
+    for who in (s["surveyor"], s["other"], s["allowed"], s["org"]):
         ok = client.post(f"/recordings/{rec.id}/authorise", headers=auth(who))
         assert ok.status_code == 200, ok.text
     token = ok.json()["token"]
@@ -209,7 +192,7 @@ def test_offline_encrypted_recording_is_analysed_stored_encrypted_and_played_by_
 
     # Every attempt is in the log.
     outcomes = [(x.user_id, x.outcome) for x in db.query(RecordingAccessLog).order_by(RecordingAccessLog.id)]
-    assert (s["surveyor"].id, "wrong_passkey") in outcomes and (s["allowed"].id, "granted") in outcomes
+    assert (s["surveyor"].id, "granted") in outcomes and (s["allowed"].id, "granted") in outcomes
     assert (s["org"].id, "played") in outcomes
     hist = client.get(f"/recordings/{rec.id}/history", headers=auth(s["allowed"])).json()["history"]
     assert {h["outcome"] for h in hist} >= {"granted", "played"}
@@ -250,52 +233,6 @@ def test_multipart_upload_from_the_browser_is_encrypted_too(client, db, setup):
     assert C.is_encrypted(resolve_recording(job.stored_path)), "queued encrypted"
 
 
-def test_passkey_sharing_inside_the_app_is_one_time(client, db, setup):
-    s = setup
-    org, allowed, product = s["org"], s["allowed"], s["product"]
-    assert client.post(f"/org/products/{product.id}/recording-access/share", headers=auth(org),
-                       json={"passkey": "wrong-passkey", "user_ids": [allowed.id]}).status_code == 400
-    sent = client.post(f"/org/products/{product.id}/recording-access/share", headers=auth(org),
-                       json={"passkey": "K7QM-9XPD-2RTF-H4WB", "user_ids": [allowed.id]})
-    assert sent.status_code == 200 and sent.json()["admins"][0]["share_pending"] is True
-    mine = client.get("/admin/recording-access", headers=auth(allowed)).json()["products"]
-    assert mine == [{"product_id": product.id, "name": product.name, "passkey_waiting": True}]
-    assert client.post(f"/admin/recording-access/{product.id}/reveal", headers=auth(s["other"])).status_code == 404, "nothing sent to them"
-    shown = client.post(f"/admin/recording-access/{product.id}/reveal", headers=auth(allowed))
-    assert shown.status_code == 200 and shown.json()["passkey"] == "K7QM-9XPD-2RTF-H4WB"
-    assert client.post(f"/admin/recording-access/{product.id}/reveal", headers=auth(allowed)).status_code == 404, "only once"
-    # The Super Admin's status never contains the passkey.
-    status = client.get(f"/org/products/{product.id}/recording-access", headers=auth(org)).json()
-    assert "K7QM" not in str(status) and status["hint"] == "WB"
-    # Admins and survey persons can't manage passkeys.
-    for who in (allowed, s["surveyor"]):
-        assert client.put(f"/org/products/{product.id}/recording-access/passkey", headers=auth(who),
-                          json={"passkey": "mine-mine-mine"}).status_code == 403
-
-
-def test_super_admin_sets_the_passkey_when_creating_the_product(client, db):
-    _no_passkey(db)
-    org = make_user(db, role="client")
-    cid = client.post("/categories", headers=auth(org), json={"name": _unique("Snacks ")}).json()["id"]
-    short = client.post("/products", headers=auth(org), json={"category_id": cid, "name": _unique("Peanuts "), "recording_passkey": "abc"})
-    assert short.status_code == 400 and "at least 8" in short.json()["detail"]
-    r = client.post("/products", headers=auth(org), json={"category_id": cid, "name": _unique("Peanuts "),
-                                                         "recording_passkey": "Q2W3-E4R5-T6Y7"})
-    assert r.status_code == 201, r.text
-    assert "Q2W3" not in r.text, "never echoed"
-    assert db.query(ProductPasskey).filter_by(product_id=0).one().version == 1, "the organization's passkey"
-    # Once it exists, adding another product never changes it.
-    again = client.post("/products", headers=auth(org), json={"category_id": cid, "name": _unique("Peanuts "),
-                                                             "recording_passkey": "OTHER-PASS-KEY-99"})
-    assert again.status_code == 201
-    db.expire_all()
-    row = db.query(ProductPasskey).one()
-    from app.services.recording_access import passkey_matches
-
-    assert row.version == 1 and passkey_matches(row.passkey_hash, "Q2W3-E4R5-T6Y7")
-    assert client.get("/org/recording-passkey", headers=auth(org)).json()["has_passkey"] is True
-
-
 def test_existing_plaintext_recordings_are_encrypted_in_place(client, db, product, tmp_path):
     """The one-time tool for recordings stored before encryption: verified, then the plaintext goes."""
     from conftest import playback_token
@@ -325,69 +262,22 @@ def test_existing_plaintext_recordings_are_encrypted_in_place(client, db, produc
     assert encrypt_recordings.run(apply=True)["encrypted"] == 0, "running again does nothing"
 
 
-def test_one_passkey_opens_the_recordings_of_every_product(client, db, setup):
-    """The same passkey for all products; each product still has its own allowed Admins."""
-    from conftest import _unique as u
-
-    s = setup
-    org, allowed = s["org"], s["allowed"]
-    cid = client.post("/categories", headers=auth(org), json={"name": u("Dairy ")}).json()["id"]
-    lassi = client.post("/products", headers=auth(org), json={"category_id": cid, "name": u("Lassi ")}).json()["id"]
-    status = client.get(f"/org/products/{lassi}/recording-access", headers=auth(org)).json()
-    assert status["has_passkey"] is True and status["scope"] == "organization" and status["admins"] == []
-    assert client.put(f"/org/products/{lassi}/recording-access/admins", headers=auth(org),
-                      json={"user_ids": [allowed.id]}).status_code == 200
-    # Changing it from the organization page changes it for every product.
-    changed = client.put("/org/recording-passkey", headers=auth(org), json={"passkey": "ONE-KEY-FOR-ALL-1"})
-    assert changed.status_code == 200 and changed.json()["version"] == 2 and "ONE-KEY" not in changed.text
-    assert client.get(f"/org/products/{s['product'].id}/recording-access", headers=auth(org)).json()["version"] == 2
-    # Sent once, revealed once, for all products.
-    assert client.post("/org/recording-passkey/share", headers=auth(org),
-                       json={"passkey": "ONE-KEY-FOR-ALL-1", "user_ids": [allowed.id]}).status_code == 200
-    mine = client.get("/admin/recording-access", headers=auth(allowed)).json()
-    assert mine["passkey_waiting"] is True and len(mine["products"]) == 2
-    shown = client.post("/admin/recording-access/reveal", headers=auth(allowed))
-    assert shown.status_code == 200 and shown.json()["passkey"] == "ONE-KEY-FOR-ALL-1"
-    assert client.get("/admin/recording-access", headers=auth(allowed)).json()["passkey_waiting"] is False
-    for who in (allowed, s["surveyor"]):
-        assert client.put("/org/recording-passkey", headers=auth(who), json={"passkey": "mine-mine-mine"}).status_code == 403
-
-
-def test_survey_person_plays_their_own_recording_only_with_the_passkey_passed_on_by_the_admin(client, db, setup):
-    """Super Admin -> Admin -> survey person: the survey person plays recordings of their own surveys
-    only after entering the passkey; Admins and the Super Admin never need it."""
+def test_survey_person_plays_their_own_recordings_without_a_passkey(client, db, setup):
+    """No passkey anywhere: a survey person plays the recordings of their own surveys, never another's;
+    the old passkey screens are gone."""
     s = setup
     rid = _survey(client, s["surveyor"], s["product"])
     sealed, key_id, wrapped = device_encrypt(client, s["surveyor"], PLAIN)
     _upload_encrypted(client, db, s["surveyor"], rid, sealed, key_id, wrapped)
     rec = db.query(FeedbackRecord).filter(FeedbackRecord.response_id == rid).one()
 
-    # Without the passkey: refused. With a wrong one: refused.
-    assert client.post(f"/recordings/{rec.id}/authorise", headers=auth(s["surveyor"]), json={}).status_code == 403
-    wrong = client.post(f"/recordings/{rec.id}/authorise", headers=auth(s["surveyor"]), json={"passkey": "NOPE-NOPE-NOPE"})
-    assert wrong.status_code == 403 and "Wrong passkey" in wrong.json()["detail"]
-
-    # The Super Admin sends it to the Admin; the Admin reveals it once and passes it on.
-    assert client.post("/org/recording-passkey/share", headers=auth(s["org"]),
-                       json={"passkey": "K7QM-9XPD-2RTF-H4WB", "user_ids": [s["allowed"].id]}).status_code == 200
-    assert client.get("/recordings/passkey", headers=auth(s["allowed"])).json()["passkey_waiting"] is True
-    key = client.post("/recordings/passkey/reveal", headers=auth(s["allowed"])).json()["passkey"]
-    assert key == "K7QM-9XPD-2RTF-H4WB"
-    people = client.get("/admin/recording-passkey/people", headers=auth(s["allowed"])).json()["people"]
-    assert s["surveyor"].id in [p["user_id"] for p in people]
-    assert client.post("/admin/recording-passkey/share", headers=auth(s["allowed"]),
-                       json={"passkey": "WRONG-WRONG-1", "user_ids": [s["surveyor"].id]}).status_code == 400
-    assert client.post("/admin/recording-passkey/share", headers=auth(s["allowed"]),
-                       json={"passkey": key, "user_ids": [s["surveyor"].id]}).json()["sent"] == 1
-    assert client.post("/admin/recording-passkey/share", headers=auth(s["surveyor"]),
-                       json={"passkey": key, "user_ids": [s["surveyor"].id]}).status_code == 403
-
-    # The survey person reveals it once and plays their own recording with it.
-    got = client.post("/recordings/passkey/reveal", headers=auth(s["surveyor"])).json()["passkey"]
-    assert client.post("/recordings/passkey/reveal", headers=auth(s["surveyor"])).status_code == 404, "only once"
-    ok = client.post(f"/recordings/{rec.id}/authorise", headers=auth(s["surveyor"]), json={"passkey": got})
-    assert ok.status_code == 200
+    ok = client.post(f"/recordings/{rec.id}/authorise", headers=auth(s["surveyor"]))
+    assert ok.status_code == 200, ok.text
     assert client.get(f"/recordings/{rec.id}/stream?pt={ok.json()['token']}").content == PLAIN
-    # ... but not another survey person's recording, even with the passkey.
+    # an older app still sending a passkey is fine (it is ignored)
+    assert client.post(f"/recordings/{rec.id}/authorise", headers=auth(s["surveyor"]), json={"passkey": "anything"}).status_code == 200
     other = make_user(db, name=_unique("Suresh "))
-    assert client.post(f"/recordings/{rec.id}/authorise", headers=auth(other), json={"passkey": got}).status_code == 403
+    assert client.post(f"/recordings/{rec.id}/authorise", headers=auth(other)).status_code == 403
+    for method, path in (("get", "/org/recording-passkey"), ("put", "/org/recording-passkey"), ("get", "/recordings/passkey"),
+                         ("post", "/admin/recording-passkey/share"), ("get", "/admin/recording-access")):
+        assert getattr(client, method)(path, headers=auth(s["org"])).status_code in (403, 404, 405)

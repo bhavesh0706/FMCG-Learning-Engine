@@ -7,7 +7,6 @@ import { ProductDialog, batchLabel } from "./CatalogPage";
 import { SaveTemplateDialog, UseTemplateDialog } from "./QuestionTemplates";
 import { listCategories, listProducts } from "../services/catalogAdminApi";
 import { dayLabel as isoDayLabel, lastPlanEnd } from "../services/surveyDates";
-import { OrgPasskeyButton } from "./PasskeyPanels";
 import SuperAdminsCard from "./SuperAdminsCard";
 import { getRecipe } from "../services/catalogAdminApi";
 import { removeStandard } from "../services/nextApi";
@@ -15,6 +14,8 @@ import { StandardsCard } from "./RecipeExtras";
 import AnalyticsPage from "./AnalyticsPage";
 import OrgSurveys from "./OrgSurveys";
 import RecipeMaster from "./RecipeMaster";
+import Sidebar from "./Sidebar";
+import { useSidebarCollapsed, useWideScreen } from "../services/sidebarState";
 import ReportDownloads from "./ReportDownloads";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { API_BASE_URL } from "../config";
@@ -361,6 +362,9 @@ function PortalShell({ user, ReportView }) {
   setHomePath("overview"); // where the page Back button ends up when nothing came before
   const parts = useHashRoute();
   const [unread, setUnread] = useState(0);
+  // Desktop: the main navigation is a left sidebar (collapsible); phones keep the top bar + bottom tabs
+  const wide = useWideScreen();
+  const [sidebarCollapsed, toggleSidebar] = useSidebarCollapsed();
   const page = parts[0] || "overview";
 
   const refreshUnread = useCallback(() => {
@@ -428,17 +432,44 @@ function PortalShell({ user, ReportView }) {
     ["updates", "Updates"],
   ];
   return (
-    <div className="app org-app">
+    <div className={`app org-app${wide ? ` has-sidebar${sidebarCollapsed ? " sb-is-collapsed" : ""}` : ""}`}>
       <ConfirmHost />
       <a className="skip-link" href="#main">Skip to content</a>
+      {wide && (
+        <Sidebar
+          collapsed={sidebarCollapsed}
+          onToggle={toggleSidebar}
+          brand={{
+            mark: <span className="org-mark">{initialOf(user?.name)}</span>,
+            name: user?.name,
+            sub: "ShelfVoice",
+          }}
+          groups={[
+            { label: "Workspace", items: nav.slice(0, 5).map(([key, label]) => ({ key, label, icon: key, active: page === key, onClick: () => go(key) })) },
+            { label: "Insights", items: nav.slice(5).map(([key, label]) => ({
+              key, label, icon: key, active: page === key, onClick: () => go(key), count: key === "updates" ? unread : 0,
+            })) },
+          ]}
+        />
+      )}
       <header className="topbar org-topbar">
         <div className="topbar-inner">
-          <button type="button" className="brand" onClick={() => go("overview")} aria-label={`${user?.name}, go to the overview`}>
-            <span className="org-mark" aria-hidden="true">{initialOf(user?.name)}</span>
-            <span className="brand-name">{user?.name}</span>
-          </button>
+          {wide ? (
+            // Desktop: the pages are in the sidebar (its logo opens / closes it); the header shows the current page
+            <div className="topbar-lead">
+              <span className="topbar-page">
+                <NavIcon name={nav.some(([k]) => k === page) ? page : "overview"} />
+                {(nav.find(([k]) => k === page) || [null, page === "account" ? "Account" : "Overview"])[1]}
+              </span>
+            </div>
+          ) : (
+            <button type="button" className="brand" onClick={() => go("overview")} aria-label={`${user?.name}, go to the overview`}>
+              <span className="org-mark" aria-hidden="true">{initialOf(user?.name)}</span>
+              <span className="brand-name">{user?.name}</span>
+            </button>
+          )}
           <div className="topbar-right">
-            <nav className="topnav" aria-label="Main">
+            {!wide && <nav className="topnav" aria-label="Main">
               {nav.map(([key, label, short]) => (
                 <button key={key} type="button" className={page === key ? "is-active" : ""} aria-current={page === key ? "page" : undefined}
                   onClick={() => go(key)}>
@@ -452,7 +483,7 @@ function PortalShell({ user, ReportView }) {
                   {key === "updates" && unread > 0 && <span className="nav-count" aria-label={`${unread} new`}>{unread > 99 ? "99+" : unread}</span>}
                 </button>
               ))}
-            </nav>
+            </nav>}
             <OrgMenu user={user} />
           </div>
         </div>
@@ -1053,7 +1084,6 @@ function ProductsPage() {
           <p className="home-sub">{plural(products.length, "product")}. Open one to read its report, change its recipe or start a new survey.</p>
         </div>
         <span className="head-actions">
-          <OrgPasskeyButton />
           <button type="button" className="btn btn-primary" onClick={openAdd}>Add product</button>
         </span>
       </header>
@@ -1361,6 +1391,26 @@ function ProductPage({ productId, tab, round, ReportView, project = null, onProj
         <RecipeSection product={product} onNotice={onNotice} onSaved={() => reload({ silent: true })} />
       )}
       {tab === "standards" && !snapRound && <StandardsSection product={product} onChanged={() => reload({ silent: true })} />}
+      {/* Recipe standards <-> Recipe: write rules, then the recipe, then back to add a rule (named like the tabs) */}
+      {(tab === "standards" || tab === "recipe") && (() => {
+        const i = tabs.findIndex(([key]) => key === tab);
+        const prev = i > 0 ? tabs[i - 1] : null;
+        const next = i >= 0 && i < tabs.length - 1 ? tabs[i + 1] : null;
+        return (
+          <nav className="tab-steps" aria-label="Move between the product's steps">
+            {prev ? (
+              <button type="button" className="btn btn-secondary" onClick={() => { go(`${base}/${prev[0]}`); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
+                <span aria-hidden="true">←</span> Back: {prev[1]}
+              </button>
+            ) : <span />}
+            {next && (
+              <button type="button" className="btn btn-primary" onClick={() => { go(`${base}/${next[0]}`); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
+                Next: {next[1]} <span aria-hidden="true">→</span>
+              </button>
+            )}
+          </nav>
+        );
+      })()}
       {tab === "questions" && !snapRound && <QuestionsSection product={product} onNotice={onNotice} />}
       {tab === "rounds" && (
         <RoundsSection product={product} detail={detail} base={base} onStart={() => openProjectOf(product.id, detail.latest_version)}
@@ -2272,15 +2322,14 @@ async function openProjectOf(productId, version) {
   }
 }
 
-/* ---------------- Recording access ----------------
-   Consumer recordings are encrypted (backend services/recording_crypto.py). The Super Admin has ONE
-   recording passkey for the whole organization (stored only as a hash: shown here once, when set),
-   the same for every product, and chooses per product the Admins allowed to play its recordings.
-   The passkey can be sent to them inside the app (each Admin sees it once). Changing it never makes
-   recordings unplayable. */
+/* ---------------- Recording log ----------------
+   Consumer recordings are stored encrypted (backend services/recording_crypto.py) and play without a
+   passkey: the Super Admin and Admins play any recording, a survey person the recordings of their own
+   surveys. Every play is logged; this tab lists who played this product's recordings. */
 
-const OUTCOME = { granted: "Opened", played: "Played", wrong_passkey: "Wrong passkey", not_authorised: "Not allowed",
-  locked: "Locked (too many tries)", no_passkey: "No passkey set", expired: "Link expired" };
+const OUTCOME = { granted: "Opened", played: "Played", not_authorised: "Not allowed", expired: "Link expired",
+  // outcomes logged before the passkey was removed
+  wrong_passkey: "Refused", locked: "Refused", no_passkey: "Refused" };
 
 function RecordingAccessTab({ product }) {
   const [state, reload] = useData(() => recordingAccessHistory(product.id), [product.id]);
@@ -2298,7 +2347,7 @@ function RecordingAccessTab({ product }) {
         <SectionIcon name="standards" />
         <div>
           <strong>Recordings are stored encrypted</strong>
-          <span>You and every Admin play them from the analysis page; a survey person plays their own only with the recording passkey. Every attempt is logged below.</span>
+          <span>You and every Admin play them from the analysis page; a survey person plays the recordings of their own surveys. Every play is logged below.</span>
         </div>
       </div>
       <section className="panel rc-tone rec-panel">

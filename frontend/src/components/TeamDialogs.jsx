@@ -252,7 +252,7 @@ export function EditMemberDialog({ member, onClose, onSaved }) {
 export function CredentialsDialog({ member, password, linked, onClose, reset = false }) {
   const [copied, setCopied] = useState(false);
   const text =
-    `FMCG Field Survey app login\n` +
+    `ShelfVoice app login\n` +
     `Name: ${member.name}\n` +
     `Mobile: ${member.mobile}\n` +
     `Password: ${password}`;

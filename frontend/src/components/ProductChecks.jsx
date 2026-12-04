@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { getProducts, getProductCheck, listProductChecks, reviewProductCheck } from "../services/feedbackApi";
-import { deleteSurvey } from "../services/productFeedbackApi";
-import { confirmDialog } from "./ConfirmDialog";
+import RejectSurveyDialog from "./RejectSurveyDialog";
 import Select from "./Select";
 
 /*
@@ -79,25 +78,8 @@ function CheckCard({ check, products, onDone }) {
     }
   };
 
-  const remove = async () => {
-    const ok = await confirmDialog({
-      title: `Delete survey #${check.response_id}?`,
-      message: "The survey, its answers, its analysis and the recording are deleted for good, and it leaves every report. "
-        + "To only keep it out of the reports, use Mark invalid instead.",
-      confirmLabel: "Delete survey",
-      danger: true,
-    });
-    if (!ok) return;
-    setBusy(true);
-    setError("");
-    try {
-      await deleteSurvey(check.response_id);
-      onDone();
-    } catch (err) {
-      setError(errorText(err, "The survey couldn't be deleted."));
-      setBusy(false);
-    }
-  };
+  // Reject instead of delete: the survey is kept but leaves every count and report
+  const [rejecting, setRejecting] = useState(false);
 
   return (
     <article className="panel pc-card">
@@ -165,12 +147,18 @@ function CheckCard({ check, products, onDone }) {
               </button>
               <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => setMode("correct")}>Correct the product</button>
               <button type="button" className="btn btn-secondary btn-sm pc-invalid" disabled={busy} onClick={() => act("invalid")}>Mark invalid</button>
-              <button type="button" className="btn btn-danger btn-sm pc-delete" disabled={busy} onClick={remove}>Delete</button>
+              <button type="button" className="btn btn-danger-ghost btn-sm pc-delete" disabled={busy} onClick={() => setRejecting(true)}>Reject</button>
             </>
           )}
         </div>
       )}
       {error && <p className="form-error" role="alert">{error}</p>}
+      {rejecting && (
+        <RejectSurveyDialog
+          survey={{ response_id: check.response_id, respondent_label: check.survey.customer || `survey #${check.response_id}`,
+            product_name: check.selected_product?.name, executive_name: check.survey.executive_name }}
+          onClose={() => setRejecting(false)} onRejected={() => { setRejecting(false); onDone(); }} />
+      )}
     </article>
   );
 }

@@ -224,14 +224,6 @@ class RecordingVault {
   }
 
   static final _random = Random.secure();
-  static const _passkeyAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I
-
-  /// A strong recording passkey for a new product (Super Admin), e.g. K7QM-9XPD-2RTF-H4WB.
-  static String generatePasskey() {
-    final chars = List.generate(16, (_) => _passkeyAlphabet[_random.nextInt(_passkeyAlphabet.length)]).join();
-    return [for (var i = 0; i < 16; i += 4) chars.substring(i, i + 4)].join('-');
-  }
-
   static Uint8List _secureBytes(int n) => Uint8List.fromList(List<int>.generate(n, (_) => _random.nextInt(256)));
 
   static String _randomName() => List<int>.generate(16, (_) => _random.nextInt(256)).map((b) => b.toRadixString(16).padLeft(2, '0')).join();

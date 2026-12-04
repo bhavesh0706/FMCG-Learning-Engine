@@ -1,6 +1,6 @@
 {
-    "name": "FMCG Video Learning Engine",
-    "short_name": "FMCG Insights",
+    "name": "ShelfVoice",
+    "short_name": "ShelfVoice",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#001D39",

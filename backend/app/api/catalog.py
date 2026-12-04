@@ -86,8 +86,7 @@ class ProductIn(BaseModel):
     # Optional starting survey questions (copied; the product owns them afterwards):
     question_template_id: Optional[int] = None          # from a question template
     copy_questions_from_product_id: Optional[int] = None  # from another product
-    # The organization's recording passkey, when none is set yet (one for all products; only its
-    # scrypt hash is stored, services/recording_access.py). Ignored once the passkey exists.
+    # No longer used (recordings have no passkey): accepted and ignored for older app versions.
     recording_passkey: Optional[str] = Field(default=None, max_length=64)
 
     _clean_text = field_validator("name", "sku", "description", mode="before")(_clean)
@@ -677,18 +676,6 @@ def create_product(body: ProductIn, request: Request, db: Session = Depends(get_
         raise HTTPException(status_code=409, detail=conflict)
     for position, q in enumerate(starting, start=1):
         db.add(SurveyQuestion(product_id=product.id, position=position, **q))
-    from app.services.recording_access import AccessError, org_passkey, set_passkey
-
-    if body.recording_passkey and org_passkey(db) is None:
-        # The first product can set the organization's recording passkey (one for all products);
-        # once it exists it is changed only in Recording access, never by adding a product.
-        from app.api.ownership import account
-
-        try:
-            set_passkey(db, body.recording_passkey, account(request))
-        except AccessError as e:
-            db.rollback()
-            raise HTTPException(status_code=e.status, detail=str(e))
     _commit(db, conflict)
     db.refresh(product)
     audit.note(request, target_id=product.id, summary=f"Added product #{product.id} ({product.name}) in {category.name}")

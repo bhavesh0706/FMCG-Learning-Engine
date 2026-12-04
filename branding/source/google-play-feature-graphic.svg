@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 500">
+  <defs><linearGradient id="fgbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0E4C86"/><stop offset="1" stop-color="#001D39"/></linearGradient>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0E4C86"/><stop offset="1" stop-color="#001D39"/></linearGradient></defs>
+  <rect width="1024" height="500" fill="url(#fgbg)"/>
+  <circle cx="930" cy="70" r="190" fill="#FFFFFF" opacity="0.04"/><circle cx="880" cy="470" r="150" fill="#F5A623" opacity="0.08"/>
+  <g transform="translate(70,110) scale(0.273)"><rect width="1024" height="1024" rx="232" fill="#FFFFFF" opacity="0.08"/><g transform="translate(0,-24)">
+    <path d="M316 224h392a112 112 0 0 1 112 112v232a112 112 0 0 1-112 112H486L370 790V680h-54a112 112 0 0 1-112-112V336a112 112 0 0 1 112-112z" fill="#fff"/>
+    <g fill="#0A4174">
+      <rect x="340" y="400" width="52" height="104" rx="26"/>
+      <rect x="418" y="360" width="52" height="184" rx="26"/>
+      <rect x="496" y="318" width="52" height="268" rx="26" fill="#F5A623"/>
+      <rect x="574" y="360" width="52" height="184" rx="26"/>
+      <rect x="652" y="400" width="52" height="104" rx="26"/>
+    </g>
+    <rect x="204" y="812" width="616" height="52" rx="26" fill="#F5A623"/>
+  </g></g>
+  <text x="380" y="232" font-family="Bricolage Grotesque, Segoe UI, sans-serif" font-weight="800" font-size="100" fill="#FFFFFF">Shelf<tspan fill="#F5A623">Voice</tspan></text>
+  <text x="384" y="296" font-family="Figtree, Segoe UI, sans-serif" font-weight="600" font-size="30" fill="#BDD8E9">Consumer feedback, captured in the field</text>
+  <text x="384" y="350" font-family="Figtree, Segoe UI, sans-serif" font-weight="500" font-size="26" fill="#9FBFD8">Record · Analyse with AI · Improve every recipe</text>
+</svg>

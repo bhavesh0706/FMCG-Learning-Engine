@@ -5,7 +5,6 @@ import '../main.dart';
 import 'package:flutter/services.dart';
 
 import '../services/org_api.dart';
-import '../services/recording_vault.dart';
 import 'org_product_screens.dart';
 import 'org_screens.dart';
 import '../widgets/search_dropdown.dart';
@@ -381,20 +380,6 @@ class _ProductEditorSheetState extends State<ProductEditorSheet> {
   late final TextEditingController _sku = TextEditingController(text: str(widget.product?['sku']));
   late final TextEditingController _description = TextEditingController(text: str(widget.product?['description']));
   // New products only: the first recipe version number (1; higher if versions existed before the app)
-  // New products only, while the organization has no recording passkey yet (one for all
-  // products; the server keeps only its hash)
-  final TextEditingController _passkey = TextEditingController();
-  bool? _orgPasskey; // null: checking or offline; true: already set; false: asked here
-
-  bool get _askPasskey => _isNew && _orgPasskey == false;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.product == null) {
-      _orgPasskey = true; // recordings need no passkey any more: never asked
-    }
-  }
   late int? _categoryId = widget.product != null
       ? intOf(widget.product!['category_id'])
       : (widget.categoryId ?? (widget.categories.isEmpty ? null : intOf(widget.categories.first['id'])));
@@ -409,7 +394,6 @@ class _ProductEditorSheetState extends State<ProductEditorSheet> {
     _name.dispose();
     _sku.dispose();
     _description.dispose();
-    _passkey.dispose();
     super.dispose();
   }
 
@@ -434,16 +418,11 @@ class _ProductEditorSheetState extends State<ProductEditorSheet> {
       setState(() => _error = 'Enter the product name and choose its category.');
       return;
     }
-    if (_askPasskey && _passkey.text.replaceAll(RegExp(r'[\s-]'), '').length < 8) {
-      setState(() => _error = 'Recording passkey: generate one, or type at least 8 characters.');
-      return;
-    }
     final body = <String, dynamic>{
       'name': _name.text.trim(),
       'category_id': _categoryId,
       'sku': _sku.text.trim().isEmpty ? null : _sku.text.trim(),
       'description': _description.text.trim().isEmpty ? null : _description.text.trim(),
-      if (_askPasskey) 'recording_passkey': _passkey.text.trim(),
     };
     await _run(() async {
       if (_isNew) {
@@ -504,39 +483,6 @@ class _ProductEditorSheetState extends State<ProductEditorSheet> {
           const SizedBox(height: 12),
           TextField(controller: _sku, textInputAction: TextInputAction.done, onSubmitted: (_) { if (!_saving) _save(); }, decoration: const InputDecoration(labelText: 'Product code (optional)', hintText: 'FOOD-AAM-JELLY')),
           const SizedBox(height: 12),
-          if (_isNew) ...[
-            if (_askPasskey)
-            TextField(
-              controller: _passkey,
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) { if (!_saving) _save(); },
-              autocorrect: false,
-              enableSuggestions: false,
-              textCapitalization: TextCapitalization.characters,
-              decoration: InputDecoration(
-                labelText: 'Recording passkey (for all products)',
-                helperText: 'One passkey opens the recordings of every product. Stored only as a hash: copy it now.',
-                helperMaxLines: 3,
-                suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
-                  IconButton(
-                    tooltip: 'Generate',
-                    icon: const Icon(Icons.auto_awesome_rounded),
-                    onPressed: () => setState(() => _passkey.text = RecordingVault.generatePasskey()),
-                  ),
-                  IconButton(
-                    tooltip: 'Copy',
-                    icon: const Icon(Icons.copy_rounded),
-                    onPressed: () {
-                      if (_passkey.text.isEmpty) return;
-                      Clipboard.setData(ClipboardData(text: _passkey.text));
-                      showMessage(context, 'Passkey copied.');
-                    },
-                  ),
-                ]),
-              ),
-            ),
-            const SizedBox(height: 10),
-          ],
           TextField(controller: _description, minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'Description (optional)', hintText: 'Pack size, variant…')),
           if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: TextStyle(color: AppColors.neg))),
           const SizedBox(height: 14),

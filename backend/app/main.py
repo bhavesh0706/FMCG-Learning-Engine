@@ -58,7 +58,7 @@ run_migrations()
 _DOCS = config.APP_ENV != "production"
 
 app = FastAPI(
-    title="FMCG Video Learning Engine API",
+    title="ShelfVoice API",
     version="1.2.0",
     description=(
         "AI-powered FMCG customer feedback "
@@ -221,7 +221,7 @@ for _router in (recipe_master_router, masters_router, lov_router, other_masters_
                 setup_router):
     app.include_router(_router)
 
-# Encrypted recordings: public key, passkey-authorised playback, recording passkeys
+# Encrypted recordings: public key, playback (no passkey)
 from app.api.recordings import router as recordings_router  # noqa: E402
 
 app.include_router(recordings_router)
@@ -240,7 +240,7 @@ def root():
 
     return {
         "message": (
-            "FMCG Video Learning Engine "
+            "ShelfVoice "
             "API is running"
         ),
 

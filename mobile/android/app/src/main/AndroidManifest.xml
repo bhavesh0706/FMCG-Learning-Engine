@@ -23,7 +23,7 @@
         Remove it once the backend is served over https://.
     -->
     <application
-        android:label="Recipe Survey"
+        android:label="ShelfVoice"
         android:name="${applicationName}"
         android:allowBackup="false"
         android:fullBackupContent="false"

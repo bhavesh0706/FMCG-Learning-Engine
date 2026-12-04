@@ -148,13 +148,14 @@ def report_history(response_id: int, request: Request, db: Session = Depends(get
 
 @router.get("/admin/report-reviews")
 def admin_reviews(status: str = Query("pending_admin"), db: Session = Depends(get_db)):
-    q = db.query(SurveyResponse).filter(SurveyResponse.report_status.isnot(None))
+    # A rejected survey is out of every report: nothing left to review.
+    q = db.query(SurveyResponse).filter(SurveyResponse.report_status.isnot(None), SurveyResponse.status != "rejected")
     if status != "all":
         if status not in LABELS:
             raise HTTPException(status_code=400, detail="Unknown status.")
         q = q.filter(SurveyResponse.report_status == status)
     rows = q.order_by(SurveyResponse.report_status_at.desc()).limit(500).all()
-    pending = db.query(SurveyResponse).filter(SurveyResponse.report_status == "pending_admin").count()
+    pending = db.query(SurveyResponse).filter(SurveyResponse.report_status == "pending_admin", SurveyResponse.status != "rejected").count()
     return {"counts": {"pending_admin": pending}, "labels": LABELS, "reports": _rows(db, rows)}
 
 
@@ -213,9 +214,11 @@ def org_surveys(request: Request, status: Optional[str] = None, report_status: O
     if q:
         needle = q.strip().lower()
         rows = [r for r in rows if needle in " ".join(str(r.get(k) or "") for k in ("product_name", "executive_name", "customer", "city", "country")).lower()]
-    by_status = lambda s: db.query(SurveyResponse).filter(SurveyResponse.report_status == s).count()  # noqa: E731
+    kept = (SurveyResponse.status != "draft", SurveyResponse.status != "rejected")  # rejected surveys don't count
+    by_status = lambda s: db.query(SurveyResponse).filter(SurveyResponse.report_status == s, *kept).count()  # noqa: E731
     counts = {"forwarded": by_status("forwarded"), "reviewed": by_status("reviewed"), "pending_admin": by_status("pending_admin"),
-              "total": db.query(SurveyResponse).filter(SurveyResponse.status != "draft").count()}
+              "rejected": db.query(SurveyResponse).filter(SurveyResponse.status == "rejected").count(),
+              "total": db.query(SurveyResponse).filter(*kept).count()}
     return {"counts": counts, "labels": LABELS, "surveys": rows}
 
 

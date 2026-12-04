@@ -48,7 +48,7 @@ PUBLIC = [
     ({"POST"}, r"^/auth/signup$"),  # the endpoint itself refuses unless sign-up is enabled
     ({"GET"}, r"^/auth/setup-status$"),
     # A recording stream authenticates with its own short-lived playback token (?pt=), issued only
-    # after the product passkey is verified (api/recordings.py); media players can't send headers.
+    # after playback is authorised (api/recordings.py); media players can't send headers.
     ({"GET"}, r"^/recordings/\d+/stream$"),
     ({"POST"}, r"^/auth/setup$"),  # only works while no admin exists
     ({"POST"}, r"^/auth/logout$"),  # ends the sent token if it is still valid; harmless otherwise
@@ -127,7 +127,7 @@ CLIENT_ALLOWED = [
     ({"GET"}, r"^/reports/(options|file/\d+)$"),
     ({"POST"}, r"^/reports/plan$"),
     # Every survey's full analysis page (read-only; re-analysis stays with admins). Its recording
-    # plays only with the product passkey (/recordings/...).
+    # plays through /recordings/... (no passkey).
     ({"GET"}, r"^/feedback/\d+$"),
     ({"GET"}, r"^/recordings/public-key$"),
     ({"POST"}, r"^/recordings/\d+/authorise$"),

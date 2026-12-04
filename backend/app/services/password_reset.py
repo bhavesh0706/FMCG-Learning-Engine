@@ -85,7 +85,7 @@ def request_code(db: Session, user: User) -> bool:
     db.commit()
     mailer.send_mail(
         user.email,
-        "Your FMCG Insights password code",
+        "Your ShelfVoice password code",
         f"Hello {user.name},\n\nYour code to set a new password is: {code}\n\n"
         f"It works for 15 minutes. If you didn't ask for it, ignore this email: your password stays the same.\n",
     )

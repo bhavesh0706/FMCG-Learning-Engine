@@ -1057,6 +1057,9 @@ class AppProfile {
   /// True once the permissions screen has been shown after sign-in.
   static bool permissionsDone = false;
 
+  /// True once the welcome slides have been seen (they show once after installing).
+  static bool introSeen = false;
+
   /// "Signing in as" on the login screen (executive | admin | client): only the
   /// wording; the server's role decides where the account goes.
   static String loginRole = 'executive';
@@ -1078,6 +1081,7 @@ class AppProfile {
           executiveName.value = '${j['executiveName'] ?? ''}';
           themeMode.value = '${j['themeMode'] ?? 'system'}';
           permissionsDone = j['permissionsDone'] == true;
+          introSeen = j['introSeen'] == true;
           final role = '${j['loginRole'] ?? ''}';
           if (const {'executive', 'admin', 'client'}.contains(role)) loginRole = role;
           lastSurveyLocation.value = '${j['lastSurveyLocation'] ?? ''}';
@@ -1098,6 +1102,7 @@ class AppProfile {
       'executiveName': executiveName.value,
       'themeMode': themeMode.value,
       'permissionsDone': permissionsDone,
+      'introSeen': introSeen,
       'loginRole': loginRole,
       'lastSurveyLocation': lastSurveyLocation.value,
       'recentProducts': recentProducts.value.map((p) => p.toJson()).toList(),

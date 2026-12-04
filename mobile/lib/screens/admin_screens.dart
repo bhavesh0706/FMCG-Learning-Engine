@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../main.dart';
 import '../widgets/design.dart';
@@ -14,7 +15,7 @@ import 'org_screens.dart' show Loaded, Panel, Pill, EmptyNote, agoText, ratingTe
 import 'report_screens.dart' show ProductReportPage;
 import 'next_update_screens.dart' show ActionPlansView, MastersPage, RecipeExtrasView;
 import '../widgets/search_dropdown.dart';
-import 'project_screens.dart' show AdminPasskeyPanel, ProjectDetailPage, ProjectsPage;
+import 'project_screens.dart' show ProjectDetailPage, ProjectsPage;
 import '../services/name_input.dart';
 
 /* ============================================================
@@ -96,7 +97,10 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
       ]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
+        onDestinationSelected: (i) {
+          HapticFeedback.selectionClick();
+          setState(() => _tab = i);
+        },
         destinations: const [
           NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
           NavigationDestination(icon: Icon(Icons.history), selectedIcon: Icon(Icons.history), label: 'History'),
@@ -277,7 +281,7 @@ class AdminHomePage extends StatelessWidget {
                 onTap: asJson(s['feedback']).isEmpty
                     ? null
                     : () => Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => FeedbackDetailPage(id: intOf(asJson(s['feedback'])['id']))),
+                          MaterialPageRoute(builder: (_) => FeedbackDetailPage(id: intOf(asJson(s['feedback'])['id']), responseId: intOf(s['response_id']))),
                         ),
                 child: Row(children: [
                   Expanded(
@@ -811,8 +815,6 @@ class _AdminTeamPageState extends State<AdminTeamPage> {
           children: [
             Text('Survey executives using the mobile app. Add executives and choose who may see their survey history.',
                 style: TextStyle(color: AppColors.muted, height: 1.4)),
-            const SizedBox(height: 12),
-            const AdminPasskeyPanel(), // pass the recording passkey on to survey persons
             const SizedBox(height: 12),
             FilledButton.icon(onPressed: add, icon: const Icon(Icons.person_add_alt_1), label: const Text('Add team member')),
             const SizedBox(height: 12),

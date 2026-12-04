@@ -80,6 +80,10 @@ class AdminApi {
 
   /// The latest surveys of every survey person (newest first).
   static Future<Json> recentSurveys({int limit = 8}) => _send('GET', '/product-feedback/surveys', query: {'limit': limit});
+  /// Reject a survey's feedback (kept, but out of every count and report); retake asks the survey person to take it again.
+  static Future<Json> rejectSurvey(int responseId, String reason, bool retake) =>
+      _send('POST', '/product-feedback/surveys/$responseId/reject', body: {'reason': reason, 'retake': retake});
+  static Future<Json> restoreSurvey(int responseId) => _send('POST', '/product-feedback/surveys/$responseId/restore');
 
   // ---------------------------------------------------------------- Catalog (read-only)
 

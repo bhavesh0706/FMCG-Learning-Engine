@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- ShelfVoice brand blue, behind the adaptive launcher icon -->
+    <color name="ic_launcher_background">#0A4174</color>
+</resources>

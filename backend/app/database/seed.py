@@ -1,5 +1,5 @@
 """
-Initialize a database for the FMCG Learning Engine, and keep the baseline up to date.
+Initialize a database for ShelfVoice, and keep the baseline up to date.
 
 New installation (empty MySQL server is fine; the database is created if missing):
     python -m app.database.seed                    # create DB + tables, insert the baseline

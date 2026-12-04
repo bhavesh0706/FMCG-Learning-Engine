@@ -103,7 +103,7 @@ _busy_lock = threading.Lock()
 app = FastAPI(
     title="FMCG AI Model Service",
     version="1.0.0",
-    description="Whisper transcription and Qwen analysis for the FMCG Video Learning Engine.",
+    description="Whisper transcription and Qwen analysis for ShelfVoice.",
 )
 
 

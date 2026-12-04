@@ -19,11 +19,11 @@ from datetime import datetime
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, load_only
 
-from app.services.recordings import resolve_recording
 from app.database.database import get_db
 from app.database.models import (
     Category,
@@ -37,6 +37,8 @@ from app.database.models import (
     SurveyRound,
 )
 from app.api.auth import admin_guard, history_guard, optional_user, surveys_of
+from app.api.ownership import account
+from app.services import audit
 from app.database.models import User
 from app.services.consolidation import (
     build_stats,
@@ -432,6 +434,10 @@ def recent_surveys(
             "recipe_version": rnd[1] if rnd else None,
             "created_at": _iso(r.created_at),
             "status": r.status,
+            "rejection": None if r.status != "rejected" else {
+                "at": _iso(r.rejected_at), "by": r.rejected_by_name, "reason": r.reject_reason,
+                "retake": bool(r.retake_requested),
+            },
             "executive_name": r.executive_name,
             "product_id": r.product_id,
             "product_name": product.name if product else "",
@@ -458,43 +464,79 @@ def recent_surveys(
     }
 
 
-@router.delete("/surveys/{response_id}", dependencies=[Depends(admin_guard)])
-def delete_survey(response_id: int, db: Session = Depends(get_db)):
-    """
-    Deletes a survey completely: its answers, its analysis (and the stored recording),
-    queued jobs, and the respondent if no other survey uses them. Counts update everywhere.
-    """
-    from pathlib import Path
+class RejectIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=1000)
+    # Ask the survey person to take this feedback again (their remaining count goes back up)
+    retake: bool = False
 
-    from app.database.models import AnalysisJob, ProductCheck, Respondent, SurveyAnswer
 
+def _reports_follow(db: Session, product_id) -> None:
+    """The product's consolidated report (and its round reports, which notice the change) follow."""
+    try:
+        build_product_report(db, product_id)
+    except Exception as e:  # never lose the decision over a report
+        print(f"Report rebuild after a survey decision failed for product {product_id}: {e}", flush=True)
+
+
+@router.post("/surveys/{response_id}/reject", dependencies=[Depends(admin_guard)])
+def reject_survey(response_id: int, body: RejectIn, request: Request, db: Session = Depends(get_db)):
+    """
+    Rejects a survey instead of deleting it: its answers, analysis and recording are kept, but it
+    leaves every count and report (status "rejected"). With retake, the survey person is asked to
+    take this feedback again; the response no longer counts, so it is open to them again.
+    """
     survey = db.get(SurveyResponse, response_id)
     if not survey:
         raise HTTPException(status_code=404, detail="Survey not found.")
-    files = []
-    for rec in db.query(FeedbackRecord).filter(FeedbackRecord.response_id == response_id).all():
-        if rec.video_path:
-            found = resolve_recording(rec.video_path)  # also when the data came from another computer
-            files.append(str(found) if found else rec.video_path)
-        db.delete(rec)
-    db.query(SurveyAnswer).filter(SurveyAnswer.response_id == response_id).delete(synchronize_session=False)
-    db.query(AnalysisJob).filter(AnalysisJob.response_id == response_id).delete(synchronize_session=False)
-    # Its product verification goes too (it would otherwise stay in Product verification).
-    db.query(ProductCheck).filter(ProductCheck.response_id == response_id).delete(synchronize_session=False)
-    respondent_id = survey.respondent_id
-    db.delete(survey)
-    db.flush()
-    if respondent_id and not db.query(SurveyResponse).filter(SurveyResponse.respondent_id == respondent_id).first():
-        person = db.get(Respondent, respondent_id)
-        if person:
-            db.delete(person)
+    if survey.status == "draft":
+        raise HTTPException(status_code=400, detail="This survey hasn't been submitted yet.")
+    if survey.status == "rejected":
+        raise HTTPException(status_code=409, detail="This survey is already rejected.")
+    reason = " ".join(body.reason.split())
+    if len(reason) < 3:
+        raise HTTPException(status_code=400, detail="Write why the feedback is rejected.")
+    me = account(request)
+    survey.status = "rejected"
+    survey.rejected_at = datetime.utcnow()
+    survey.rejected_by_name = me.get("name")
+    survey.reject_reason = reason
+    survey.retake_requested = 1 if body.retake else 0
     db.commit()
-    for f in files:
-        try:
-            Path(f).unlink(missing_ok=True)
-        except Exception:
-            pass
-    return {"deleted": response_id}
+    product = db.get(Product, survey.product_id)
+    person = db.get(Respondent, survey.respondent_id)
+    who = _short_name(person.name if person else None)
+    if survey.user_id:
+        from app.services.notifications import notify
+
+        notify(db, [survey.user_id], "survey_rejected",
+               title=("Take this feedback again: " if body.retake else "Feedback rejected: ") + f"{who} · {product.name if product else ''}",
+               message=f"{me.get('name')} rejected this survey: {reason}"
+                       + (" Please take the consumer's feedback again." if body.retake else ""),
+               data={"response_id": survey.id, "product_id": survey.product_id, "retake": bool(body.retake)})
+    audit.note(request, target_id=survey.id,
+               summary=f"Rejected survey #{survey.id} ({who}, {product.name if product else ''})"
+                       + (", asked for a retake" if body.retake else "") + f": {reason}")
+    _reports_follow(db, survey.product_id)
+    return {"response_id": survey.id, "status": survey.status, "retake_requested": bool(survey.retake_requested),
+            "rejected_at": _iso(survey.rejected_at), "rejected_by_name": survey.rejected_by_name, "reject_reason": reason}
+
+
+@router.post("/surveys/{response_id}/restore", dependencies=[Depends(admin_guard)])
+def restore_survey(response_id: int, request: Request, db: Session = Depends(get_db)):
+    """Undoes a rejection: the survey counts and is in the reports again."""
+    survey = db.get(SurveyResponse, response_id)
+    if not survey:
+        raise HTTPException(status_code=404, detail="Survey not found.")
+    if survey.status != "rejected":
+        raise HTTPException(status_code=409, detail="This survey isn't rejected.")
+    analyzed = db.query(FeedbackRecord.id).filter(FeedbackRecord.response_id == survey.id).first() is not None
+    survey.status = "analyzed" if analyzed else "submitted"
+    survey.rejected_at = survey.rejected_by_name = survey.reject_reason = None
+    survey.retake_requested = 0
+    db.commit()
+    audit.note(request, target_id=survey.id, summary=f"Restored survey #{survey.id} (no longer rejected)")
+    _reports_follow(db, survey.product_id)
+    return {"response_id": survey.id, "status": survey.status}
 
 
 # ============================================================

@@ -59,9 +59,10 @@ def _out(c: ProductCheck, r: Optional[SurveyResponse], names: dict, customer: st
 
 def _live(q):
     """Only checks whose survey and selected product still exist (a deleted survey or
-    product never shows here)."""
+    product never shows here), and whose survey isn't rejected (it is out of every report)."""
     return (q.join(SurveyResponse, SurveyResponse.id == ProductCheck.response_id)
-            .join(Product, Product.id == ProductCheck.selected_product_id))
+            .join(Product, Product.id == ProductCheck.selected_product_id)
+            .filter(SurveyResponse.status != "rejected"))
 
 
 @router.get("")

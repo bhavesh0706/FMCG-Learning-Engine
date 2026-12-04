@@ -84,6 +84,7 @@ DEFAULTS = [
     ("SURVEY_STATUS", "Survey status", 1, [
         ("needs_review", "Product to verify", {"tone": "warn"}),
         ("invalid", "Marked invalid", {"tone": "neg"}),
+        ("rejected", "Rejected", {"tone": "neg"}),
         ("analyzed", "Analyzed", {"tone": "ok"}),
         ("processing", "Analyzing…", {"tone": "act"}),
         ("queued", "In queue", {"tone": "neutral"}),

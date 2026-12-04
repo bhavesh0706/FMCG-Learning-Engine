@@ -8,7 +8,7 @@ Microsoft 365, Zoho, Amazon SES, ...):
   FMCG_SMTP_PORT=587                 (587 = STARTTLS, 465 = SSL)
   FMCG_SMTP_USER=no-reply@yourcompany.in
   FMCG_SMTP_PASSWORD=...             (an app password; never commit it)
-  FMCG_SMTP_FROM=FMCG Insights <no-reply@yourcompany.in>
+  FMCG_SMTP_FROM=ShelfVoice <no-reply@yourcompany.in>
 
 Without FMCG_SMTP_HOST (development), the message is written to the backend's log
 instead, so a reset can still be tested on your own computer.

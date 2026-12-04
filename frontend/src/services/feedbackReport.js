@@ -141,7 +141,7 @@ const ratingTone = (v) => (v >= 4 ? "positive" : v >= 3 ? "mixed" : "negative");
   doc.rect(0, 0, W, 6, "F");
 
   font(8.5, "bold", C.brand);
-  write("FMCG VIDEO LEARNING ENGINE", M);
+  write("SHELFVOICE", M);
   font(8.5, "normal", C.muted);
   write(`Generated ${clean(generated)}`, M + CW, { align: "right" });
   y += 24;

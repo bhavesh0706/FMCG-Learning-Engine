@@ -358,6 +358,11 @@ def run_migrations():
 
     # Offline GPS: accuracy, capture time and platform of a survey's GPS fix.
     _add_column("survey_responses", "location_accuracy", "FLOAT NULL")
+    # An Admin rejects a survey instead of deleting it (api/product_feedback.py)
+    _add_column("survey_responses", "rejected_at", "DATETIME NULL")
+    _add_column("survey_responses", "rejected_by_name", "VARCHAR(150) NULL")
+    _add_column("survey_responses", "reject_reason", "VARCHAR(1000) NULL")
+    _add_column("survey_responses", "retake_requested", "INT NOT NULL DEFAULT 0")
     _add_column("survey_rounds", "total_at_close", "INT NULL")
     _add_column("action_plan_members", "target", "INT NULL")
     _add_column("projects", "closed_at", "DATETIME NULL")

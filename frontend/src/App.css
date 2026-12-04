@@ -11979,7 +11979,7 @@ h1 {
 .version-input { display: flex; align-items: center; gap: 6px; max-width: 160px; }
 .version-input > span { font-weight: 800; color: var(--muted); }
 
-/* The application logo (public/fmcg-logo.svg) in the header and on the sign-in page */
+/* The application logo (public/logo.svg) in the header and on the sign-in page */
 .brand-mark.brand-logo { background: none; padding: 0; border-radius: 8px; width: 32px; height: 32px; }
 .login-logo.has-logo { background: none; padding: 0; }
 .login-logo.has-logo img { display: block; width: 40px; height: 40px; border-radius: 10px; }
@@ -13178,8 +13178,8 @@ button.kpi-btn:hover { box-shadow: var(--shadow-md, 0 6px 18px rgba(0,0,0,.08));
 .wizard-steps li { flex: 1 1 200px; }
 .wizard-steps button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font: inherit; font-weight: 700; color: var(--muted); cursor: pointer; text-align: left; }
 .wizard-steps button:disabled { cursor: default; }
-.wizard-steps .is-current button { border-color: var(--brand); color: var(--ink, inherit); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 22%, transparent); }
-.wizard-steps .is-done button { color: var(--ink, inherit); }
+.wizard-steps .is-current button { border-color: var(--brand); color: var(--ink); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 22%, transparent); }
+.wizard-steps .is-done button { color: var(--ink); }
 .wizard-num { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 2px solid currentColor; font-size: 12px; flex: none; }
 .wizard-steps .is-current .wizard-num { background: var(--brand); border-color: var(--brand); color: #fff; }
 .wizard-steps .is-done .wizard-num { background: var(--pos, #2e7d4f); border-color: var(--pos, #2e7d4f); color: #fff; }
@@ -13914,3 +13914,155 @@ code, .is-code, .om-context-chip.is-code, input, textarea, select, option { text
 .ing-new-row { display: flex; gap: 8px; } .ing-new-row .input { flex: 1; }
 .ing-chosen { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .ing-new-tag { margin-left: 6px; font-size: 11px; font-style: normal; font-weight: 700; color: #1e7a46; }
+
+/* Survey person's assignment, just above the consumer's location (Take survey > Respondent) */
+.ap-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 16px 0 0; }
+.ap-notes .ap-note { margin: 0; }
+/* Where the survey is taken: always the consumer's location (read-only) */
+.survey-place-same { margin: 0; }
+.survey-place-same strong { font-weight: 700; }
+
+/* Survey history: Reject (instead of delete) and the reject dialog */
+.btn-danger-ghost { background: transparent; color: var(--neg); border: 1px solid color-mix(in srgb, var(--neg) 45%, transparent); }
+.btn-danger-ghost:hover { background: var(--neg-soft); }
+.reject-note { margin: 0 0 14px; padding: 10px 12px; border-radius: 10px; background: var(--neg-soft); color: var(--ink); font-size: 14px; line-height: 1.45; }
+.check-row { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; font-size: 14px; line-height: 1.45; }
+.check-row input { margin-top: 3px; width: 18px; height: 18px; flex: none; }
+.check-row.is-on { border-color: color-mix(in srgb, var(--ink) 45%, var(--line)); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.state-card.is-rejected { border-color: color-mix(in srgb, var(--neg) 40%, var(--line)); background: var(--neg-soft); }
+.state-card.is-rejected strong { color: var(--neg-strong); }
+
+/* Product page: Back / Next between Recipe standards and Recipe */
+.tab-steps { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 20px 0 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+.tab-steps .btn { min-width: 180px; font-weight: 700; }
+@media (max-width: 640px) { .tab-steps { flex-direction: column-reverse; align-items: stretch; } .tab-steps .btn { width: 100%; } }
+
+/* ================================================================
+   Popups: readable size and weight (every <Modal> and confirmation dialog).
+   Earlier "compact dialog" rules made them 440px wide with 12-17px text; this layer
+   (last in the file, so it wins) sizes them for their content and makes titles,
+   labels and buttons bold enough to read at first glance. Phones keep the
+   bottom-sheet layout from responsive.css.
+   ================================================================ */
+@media (min-width: 641px) {
+  .modal { width: min(600px, calc(100vw - 48px)); max-height: calc(100vh - 48px); border-radius: 18px; }
+  .modal.modal-md { width: min(680px, calc(100vw - 48px)); }
+  .modal.modal-wide { width: min(1100px, calc(100vw - 48px)); }
+  .dialog { width: min(520px, calc(100vw - 48px)); padding: 28px 28px 24px; }
+}
+.modal-head { padding: 22px 26px 10px; border-bottom: 1px solid var(--line); }
+.modal-head h2 { font-family: var(--font-display); font-size: 22px; font-weight: 800; line-height: 1.25; letter-spacing: -0.01em; color: var(--ink); }
+.modal-head .muted { margin-top: 4px; font-size: 14.5px; line-height: 1.45; font-weight: 500; color: var(--ink-2); }
+.modal-body { gap: 14px; padding: 18px 26px 8px; font-size: 15px; line-height: 1.5; color: var(--ink-2); }
+.modal-body p { font-size: 15px; }
+.modal-body strong, .modal-body b { color: var(--ink); font-weight: 700; }
+.modal-body .field { gap: 6px; }
+.modal-body .field-label { font-size: 14px; font-weight: 700; color: var(--ink); }
+.modal-body .field-hint, .modal-body .muted.small { font-size: 13.5px; }
+.modal-body .input { min-height: 44px; height: 44px; padding: 8px 12px; font-size: 15px; border-radius: 10px; }
+.modal-body textarea.input { height: auto; min-height: 88px; line-height: 1.5; }
+.modal-body .select { height: 44px; }
+.modal-foot { gap: 10px; padding: 16px 26px 22px; border-top: 1px solid var(--line); }
+.modal-foot .btn { height: 44px; padding: 0 20px; font-size: 15px; font-weight: 700; }
+.dialog-icon { width: 44px; height: 44px; }
+.dialog-title { font-size: 22px; font-weight: 800; color: var(--ink); }
+.dialog-message { margin-top: 8px; font-size: 15.5px; line-height: 1.55; color: var(--ink-2); }
+.dialog-actions { margin-top: 24px; }
+.dialog-actions .btn { height: 44px; padding: 0 20px; font-size: 15px; font-weight: 700; }
+
+/* ================================================================
+   Main navigation as a left sidebar (desktop, components/Sidebar.jsx).
+   Open: 272px, labels and section headings. Collapsed: 76px, icons only,
+   the page name shows beside an icon on hover. Phones (760px and less)
+   keep the top bar with its bottom tab bar (responsive.css).
+   ================================================================ */
+.app.has-sidebar { --sb-w: 272px; padding-left: var(--sb-w); transition: padding-left 0.2s ease; }
+.app.has-sidebar.sb-is-collapsed { --sb-w: 76px; }
+.has-sidebar .offline-banner { top: 0; }
+.has-sidebar .col-side, .has-sidebar .catalog-sidebar, .has-sidebar .product-overview { top: 20px; }
+
+.sidebar {
+  position: fixed; inset: 0 auto 0 0; z-index: 70; width: var(--sb-w);
+  display: flex; flex-direction: column; padding: 16px 12px 14px;
+  background: linear-gradient(180deg, var(--ink) 0%, #03264a 100%); color: #fff;
+  box-shadow: 6px 0 24px -16px rgba(0, 29, 57, 0.6);
+  transition: width 0.2s ease;
+}
+.sb-top { display: flex; align-items: center; gap: 6px; padding: 2px 2px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
+.sb-brand { display: flex; align-items: center; gap: 11px; min-width: 0; flex: 1; padding: 4px 6px; border-radius: 12px; color: #fff; text-align: left; }
+.sb-brand:hover { background: rgba(255, 255, 255, 0.08); }
+.sb-brand:hover .sb-mark { box-shadow: 0 0 0 2px rgba(123, 189, 232, 0.6); }
+.sb-mark { width: 38px; height: 38px; flex: none; display: grid; place-items: center; border-radius: 11px; background: rgba(255, 255, 255, 0.08); }
+.sb-mark .brand-logo { width: 30px; height: 30px; }
+.sb-mark .org-mark { width: 38px; height: 38px; margin: 0; }
+.sb-brand-text { display: flex; flex-direction: column; min-width: 0; }
+.sb-brand-text strong { font-family: var(--font-display); font-size: 16px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.sb-brand-text small { margin-top: 2px; font-size: 12px; font-weight: 500; color: var(--accent); opacity: 0.85; }
+
+.sb-nav { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-top: 4px; scrollbar-width: none; }
+.sb-nav::-webkit-scrollbar { display: none; }
+.sb-group { display: flex; flex-direction: column; gap: 2px; }
+.sb-sec { padding: 16px 12px 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: rgba(189, 216, 233, 0.62); white-space: nowrap; }
+.sb-item {
+  position: relative; display: flex; align-items: center; gap: 12px; width: 100%; height: 44px; padding: 0 12px;
+  border-radius: 12px; color: rgba(255, 255, 255, 0.84); font-size: 15px; font-weight: 600; text-align: left; white-space: nowrap;
+  transition: background-color 0.15s, color 0.15s;
+}
+.sb-item .nav-icon, .sb-item > svg { display: block; width: 20px; height: 20px; flex: none; }
+.sb-item:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+.sb-item.is-active { background: #fff; color: var(--ink); font-weight: 700; box-shadow: 0 6px 16px -8px rgba(0, 0, 0, 0.5); }
+.sb-item.is-active .nav-icon { color: var(--brand); }
+.sb-item.is-primary { background: var(--sky); color: var(--ink); font-weight: 700; }
+.sb-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sb-count {
+  margin-left: auto; min-width: 22px; height: 22px; padding: 0 7px; display: grid; place-items: center; border-radius: 999px;
+  background: var(--neg); color: #fff; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.sb-item.is-active .sb-count { box-shadow: 0 0 0 2px #fff; }
+
+/* Collapsed: icons only */
+.sidebar.is-collapsed { padding-left: 10px; padding-right: 10px; }
+.sidebar.is-collapsed .sb-top { justify-content: center; padding-bottom: 12px; }
+.sidebar.is-collapsed .sb-brand { flex: none; padding: 4px; }
+.sidebar.is-collapsed .sb-brand-text,
+.sidebar.is-collapsed .sb-label { display: none; }
+.sidebar.is-collapsed .sb-sec { height: 1px; padding: 0; margin: 10px 8px; overflow: hidden; color: transparent; background: rgba(255, 255, 255, 0.1); }
+.sidebar.is-collapsed .sb-item { justify-content: center; width: 56px; padding: 0; margin: 0 auto; }
+.sidebar.is-collapsed .sb-count { position: absolute; top: 3px; right: 3px; min-width: 18px; height: 18px; padding: 0 4px; font-size: 10.5px; box-shadow: 0 0 0 2px var(--ink); }
+
+/* The page name beside a hovered icon (collapsed) */
+.sb-tip {
+  position: fixed; left: calc(var(--sb-w) + 8px); z-index: 90; transform: translateY(-50%); pointer-events: none;
+  padding: 7px 12px; border-radius: 9px; background: var(--ink); color: #fff; font-size: 13.5px; font-weight: 700; white-space: nowrap;
+  box-shadow: 0 10px 24px -10px rgba(0, 29, 57, 0.7);
+}
+.sb-tip::before { content: ""; position: absolute; left: -5px; top: 50%; width: 10px; height: 10px; background: var(--ink); transform: translateY(-50%) rotate(45deg); border-radius: 2px; }
+
+@media (prefers-reduced-motion: reduce) { .app.has-sidebar, .sidebar { transition: none; } }
+@media print { .sidebar { display: none; } .app.has-sidebar { padding-left: 0; } }
+
+/* Desktop header next to the sidebar (like the HRMS layout): the current page on the left; Analyze another video, notifications and the account menu on the right. */
+.has-sidebar .topbar { z-index: 60; }
+.topbar-lead { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.topbar-page {
+  display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.12); color: #fff; font-weight: 700; font-size: 15px; white-space: nowrap;
+}
+.topbar-page .nav-icon { display: block; width: 18px; height: 18px; }
+
+/* Desktop header (HRMS layout): white next to the navy sidebar, with light grey-blue controls */
+.has-sidebar .topbar { background: #fff; color: var(--ink); border-bottom: 1px solid var(--line); box-shadow: 0 6px 18px -16px rgba(0, 29, 57, 0.35); }
+.has-sidebar .topbar-page { background: var(--brand-soft); border-color: #d3e3f1; color: var(--ink); }
+.has-sidebar .topbar-page .nav-icon { color: var(--brand); }
+.has-sidebar .notif-bell { background: var(--brand-soft); border-color: #d3e3f1; color: var(--brand); }
+.has-sidebar .notif-bell:hover, .has-sidebar .notif-bell[aria-expanded="true"] { background: #dceaf6; }
+.has-sidebar .notif-badge { border-color: #fff; }
+.has-sidebar .topbar .user-chip { background: var(--brand-soft); border-color: #d3e3f1; color: var(--ink); }
+.has-sidebar .topbar .user-chip:hover { background: #dceaf6; }
+.has-sidebar .topbar .user-chip-text span { color: var(--muted); }
+.has-sidebar .topbar .user-avatar { background: var(--ink); color: #fff; }
+.has-sidebar .topbar .btn-on-dark { background: var(--brand); border-color: var(--brand); color: #fff; }
+.has-sidebar .topbar .btn-on-dark:hover { background: var(--brand-hover); }
+
+/* Collapsed sidebar opened by the mouse: full width over the page (the page doesn't move) */
+.sidebar.is-peek { width: 272px; box-shadow: 18px 0 44px -20px rgba(0, 29, 57, 0.6); }

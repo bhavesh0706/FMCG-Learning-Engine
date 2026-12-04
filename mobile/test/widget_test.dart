@@ -19,10 +19,10 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(dark),
-          home: const Scaffold(body: Text('FMCG Field Survey')),
+          home: const Scaffold(body: Text('ShelfVoice')),
         ),
       );
-      expect(find.text('FMCG Field Survey'), findsOneWidget);
+      expect(find.text('ShelfVoice'), findsOneWidget);
     }
   });
 }

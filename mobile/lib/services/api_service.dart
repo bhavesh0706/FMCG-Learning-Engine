@@ -126,49 +126,18 @@ class ApiService {
     return FeedbackRecord.fromJson(Map<String, dynamic>.from(data));
   }
 
-  /// Recordings are encrypted: an Admin given access to the product (or the Super Admin) enters
-  /// the product's recording passkey; the server checks it and returns a 10-minute playback link
-  /// for this recording only (backend api/recordings.py). Throws ApiException with the reason.
-  Future<({String url, bool isVideo})> authoriseRecording(int feedbackId, String passkey) async {
+  /// Recordings are stored encrypted and play without a passkey: the server checks the role (any
+  /// recording for the Super Admin and Admins, their own surveys' for a survey person) and returns
+  /// a 10-minute playback link for this recording only (backend api/recordings.py).
+  /// Throws ApiException with the reason.
+  Future<({String url, bool isVideo})> authoriseRecording(int feedbackId) async {
     try {
-      final r = await _dio.post('/recordings/$feedbackId/authorise', data: passkey.isEmpty ? <String, dynamic>{} : {'passkey': passkey});
+      final r = await _dio.post('/recordings/$feedbackId/authorise', data: <String, dynamic>{});
       final d = r.data is Map ? Map<String, dynamic>.from(r.data as Map) : <String, dynamic>{};
       return (url: '${ApiConfig.baseUrl}${d['stream_url']}', isVideo: d['kind'] == 'video');
     } on DioException catch (e) {
       final detail = e.response?.data is Map ? (e.response!.data as Map)['detail'] : null;
       throw ApiException(detail is String ? detail : 'The recording could not be opened. Check your connection.');
-    }
-  }
-
-  /// Admin: whether the Super Admin sent me the recording passkey (one for all products).
-  Future<bool> recordingPasskeyWaiting() async {
-    try {
-      final d = await _getJson('/recordings/passkey');
-      return d is Map && d['passkey_waiting'] == true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  /// Super Admin: whether the organization's recording passkey (one for all products) is set.
-  /// null when it can't be checked (offline).
-  Future<bool?> orgPasskeySet() async {
-    try {
-      final d = await _getJson('/org/recording-passkey');
-      return d is Map ? d['has_passkey'] == true : null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// Admin: the recording passkey the Super Admin sent me, shown once (deleted on the server).
-  Future<String> revealPasskey() async {
-    try {
-      final r = await _dio.post('/recordings/passkey/reveal');
-      return '${(r.data as Map)['passkey']}';
-    } on DioException catch (e) {
-      final detail = e.response?.data is Map ? (e.response!.data as Map)['detail'] : null;
-      throw ApiException(detail is String ? detail : 'The passkey could not be shown.');
     }
   }
 

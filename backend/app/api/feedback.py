@@ -101,13 +101,12 @@ def get_feedback(
 
 @router.get("/{feedback_id}/video")
 def get_feedback_video(feedback_id: int, request: Request, db: Session = Depends(get_db)):
-    """Recordings are confidential: they're no longer served here (to any role). An Admin given
-    access to the product (or the Super Admin) plays one with the product passkey:
-    POST /recordings/{id}/authorise, then GET /recordings/{id}/stream (api/recordings.py)."""
+    """Recordings are no longer served here: POST /recordings/{id}/authorise, then
+    GET /recordings/{id}/stream (api/recordings.py; no passkey)."""
     feedback_or_404(db, request, feedback_id)
     raise HTTPException(status_code=403, detail={
         "code": "recording_protected",
-        "message": "Recordings are encrypted. An Admin with access to this product plays them with the product's passkey.",
+        "message": "Recordings are encrypted. Open them with the recording player.",
         "authorise_url": f"/recordings/{feedback_id}/authorise",
     })
 

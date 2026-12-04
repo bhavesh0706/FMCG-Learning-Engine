@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../main.dart';
 import '../widgets/design.dart';
@@ -8,7 +9,8 @@ import 'home_screens.dart' show MobileSettingsPage;
 import 'org_catalog_screen.dart';
 import 'org_product_screens.dart';
 import 'next_update_screens.dart' show AnalyticsPage, OrgSurveysPage, RecipeMasterPage, SuperAdminsPage;
-import 'project_screens.dart' show OrgPasskeyCard, ProjectsPage, SetupPendingList;
+import 'project_screens.dart' show ProjectsPage, SetupPendingList;
+import '../widgets/motion.dart';
 
 /* ============================================================
    Organization (client role) in the app
@@ -187,9 +189,11 @@ class Panel extends StatelessWidget {
       child: child,
     );
     if (onTap == null) return box;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(borderRadius: BorderRadius.circular(16), onTap: onTap, child: box),
+    return Pressable(
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(borderRadius: BorderRadius.circular(16), onTap: onTap, child: box),
+      ),
     );
   }
 }
@@ -328,7 +332,10 @@ class _OrgShellState extends State<OrgShell> {
       ]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
-        onDestinationSelected: _select,
+        onDestinationSelected: (i) {
+          HapticFeedback.selectionClick();
+          _select(i);
+        },
         destinations: [
           const NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Overview'),
           const NavigationDestination(icon: Icon(Icons.category_outlined), selectedIcon: Icon(Icons.category), label: 'Categories'),
@@ -473,8 +480,6 @@ class _OrgProductsPageState extends State<OrgProductsPage> {
         return ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
-            const OrgPasskeyCard(), // the recording passkey (survey persons need it; Super Admin sends it to Admins)
-            const SizedBox(height: 12),
             TextField(
               decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search products'),
               onChanged: (v) => setState(() => _query = v),

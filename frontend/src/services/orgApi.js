@@ -82,17 +82,7 @@ export const adminTeamTodo = () => data(api.get("/admin/projects/team-todo"));
 // Edit response target: the project's total consumer responses (Super Admin only)
 export const setProjectTarget = (id, totalTarget) => data(api.put(`/org/projects/${id}/target`, { total_target: totalTarget }));
 // The project's Recipe plan (its action plans) and starting its survey: surveys start only from a project
-// Recording access (backend api/recordings.py): the product passkey (never returned), its Admins, the log
-export const getRecordingAccess = (productId) => data(api.get(`/org/products/${productId}/recording-access`));
-export const recordingAdmins = () => data(api.get("/org/recording-access/admins"));
-export const setRecordingPasskey = (productId, passkey) => data(api.put(`/org/products/${productId}/recording-access/passkey`, { passkey }));
-export const setRecordingAdmins = (productId, userIds) => data(api.put(`/org/products/${productId}/recording-access/admins`, { user_ids: userIds }));
-export const shareRecordingPasskey = (productId, passkey, userIds) =>
-  data(api.post(`/org/products/${productId}/recording-access/share`, { passkey, user_ids: userIds }));
-// The organization's recording passkey: ONE for all products
-export const getOrgPasskey = () => data(api.get("/org/recording-passkey"));
-export const setOrgPasskey = (passkey) => data(api.put("/org/recording-passkey", { passkey }));
-export const shareOrgPasskey = (passkey, userIds) => data(api.post("/org/recording-passkey/share", { passkey, user_ids: userIds }));
+// Recording log (backend api/recordings.py): who played this product's recordings (no passkey)
 export const recordingAccessHistory = (productId) => data(api.get(`/org/products/${productId}/recording-access/history`));
 export const getProductSummary = (productId, version) =>
   data(api.get("/org/projects/product-summary", { params: { product_id: productId, ...(version ? { version } : {}) } }));

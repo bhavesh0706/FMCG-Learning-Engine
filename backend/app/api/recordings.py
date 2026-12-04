@@ -1,33 +1,15 @@
 """
-Encrypted consumer recordings: the key devices encrypt with, passkey-authorised playback,
-the access log, and the Super Admin's recording passkey: ONE for the organization, the same
-for every product. Per product the Super Admin chooses the Admins who may play its recordings.
-(services/recording_crypto.py: encryption; services/recording_access.py: who may play.)
+Encrypted consumer recordings: the key devices encrypt with, playback and the access log.
+There is no passkey: who may play is decided by the role (services/recording_access.py):
+the Super Admin and Admins play any recording, a survey person the recordings of their own surveys.
+(services/recording_crypto.py: encryption at rest.)
 
-Devices (survey persons, every role signed in):
 GET  /recordings/public-key                 the server's PUBLIC key (devices encrypt offline with it)
-
-Playing a recording (Admin given access to the product, or the Super Admin):
-POST /recordings/{feedback_id}/authorise    {passkey} -> a 10-minute playback token (logged)
+POST /recordings/{feedback_id}/authorise    -> a 10-minute playback token (logged)
 GET  /recordings/{feedback_id}/stream?pt=   the decrypted recording, streamed (Range supported,
                                             no-store, inline only); authenticated by the token
 GET  /recordings/{feedback_id}/history      who opened this recording, when, and the outcome
-
-Super Admin (their portal):
-GET  /org/recording-passkey                         the organization's passkey status (never the passkey)
-PUT  /org/recording-passkey                         {passkey}: set or rotate (all products)
-POST /org/recording-passkey/share                   {passkey, user_ids}: send it inside the app (one reveal)
-GET  /org/products/{id}/recording-access            passkey status and the product's Admins
-PUT  /org/products/{id}/recording-access/passkey    {passkey}: the same as PUT /org/recording-passkey
-PUT  /org/products/{id}/recording-access/admins     {user_ids}: Admins allowed to play this product's recordings
-POST /org/products/{id}/recording-access/share      {passkey, user_ids}: the same as /org/recording-passkey/share
-GET  /org/products/{id}/recording-access/history    the product's access log
-GET  /org/recording-access/admins                   the Admins that can be chosen
-
-Admin:
-GET  /admin/recording-access                        products I may play, and whether a passkey waits for me
-POST /admin/recording-access/reveal                 the passkey sent to me, shown once
-POST /admin/recording-access/{product_id}/reveal    the same (older app versions)
+GET  /org/products/{id}/recording-access/history    the product's access log (Super Admin)
 """
 
 from __future__ import annotations
@@ -44,8 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.api.ownership import account
 from app.database.database import get_db
-from app.database.models import FeedbackRecord, Product, RecordingAccessGrant, User
-from app.services import audit
+from app.database.models import FeedbackRecord, Product, User
 from app.services import recording_access as A
 from app.services import recording_crypto as C
 from app.services.recordings import resolve_recording
@@ -184,199 +165,7 @@ def _product(db: Session, product_id: int) -> Product:
     return product
 
 
-@router.get("/org/recording-access/admins")
-def choosable_admins(request: Request, db: Session = Depends(get_db)):
-    _client(request)
-    admins = db.query(User).filter(User.role == "admin", User.is_active == 1).order_by(User.name).all()
-    return {"admins": [{"user_id": u.id, "name": u.name, "email": u.email} for u in admins]}
-
-
-@router.get("/org/recording-passkey")
-def org_passkey_status(request: Request, db: Session = Depends(get_db)):
-    _client(request)
-    return A.passkey_status(db)
-
-
-class NewPasskey(BaseModel):
-    passkey: str = Field(min_length=1, max_length=64)
-
-
-def _set_org_passkey(db: Session, request: Request, passkey: str) -> None:
-    me = _client(request)
-    try:
-        row = A.set_passkey(db, passkey, me)
-    except A.AccessError as e:
-        _fail(e)
-    db.commit()
-    action = "Set" if row.version == 1 else f"Changed (version {row.version})"
-    audit.note(request, summary=f"{action} the recording passkey (all products)")
-
-
-@router.put("/org/recording-passkey")
-def set_org_passkey(body: NewPasskey, request: Request, db: Session = Depends(get_db)):
-    _set_org_passkey(db, request, body.passkey)
-    return A.passkey_status(db)
-
-
-@router.get("/org/products/{product_id}/recording-access")
-def access_status(product_id: int, request: Request, db: Session = Depends(get_db)):
-    _client(request)
-    _product(db, product_id)
-    return A.passkey_status(db, product_id)
-
-
-@router.put("/org/products/{product_id}/recording-access/passkey")
-def set_passkey(product_id: int, body: NewPasskey, request: Request, db: Session = Depends(get_db)):
-    """The organization's passkey (the same for every product), from a product's page."""
-    _product(db, product_id)
-    _set_org_passkey(db, request, body.passkey)
-    return A.passkey_status(db, product_id)
-
-
-class AdminsIn(BaseModel):
-    user_ids: list[int] = Field(default_factory=list)
-
-
-@router.put("/org/products/{product_id}/recording-access/admins")
-def set_admins(product_id: int, body: AdminsIn, request: Request, db: Session = Depends(get_db)):
-    me = _client(request)
-    product = _product(db, product_id)
-    try:
-        added = A.set_admins(db, product, body.user_ids, me)
-    except A.AccessError as e:
-        _fail(e)
-    db.commit()
-    audit.note(request, target_id=product.id, summary=f"Recording access of {product.name}: {len(body.user_ids)} Admin(s)",
-               details={"user_ids": body.user_ids})
-    if added:
-        from app.services.notifications import notify
-
-        notify(db, added, "recording_access", title=f"Recording access: {product.name}",
-               message=f"You can now play {product.name}'s consumer recordings with its passkey. "
-                       "The Super Admin sends you the passkey.", data={"product_id": product.id})
-    return A.passkey_status(db, product_id)
-
-
-class ShareIn(BaseModel):
-    passkey: str = Field(min_length=1, max_length=64)
-    user_ids: list[int] = Field(min_length=1)
-
-
-def _share(db: Session, request: Request, body) -> int:
-    _client(request)
-    try:
-        made = A.share_passkey(db, body.passkey, body.user_ids, "admin")
-    except A.AccessError as e:
-        _fail(e)
-    db.commit()
-    from app.services.notifications import notify
-
-    notify(db, body.user_ids, "recording_passkey", title="Recording passkey",
-           message="The Super Admin sent you the recording passkey (the same for every product). Open a recording to see it "
-                   "(shown once, within 7 days).", data={})
-    audit.note(request, summary=f"Sent the recording passkey to {made} Admin(s)", details={"user_ids": body.user_ids})
-    return made
-
-
-@router.post("/org/recording-passkey/share")
-def share_org(body: ShareIn, request: Request, db: Session = Depends(get_db)):
-    """The passkey travels encrypted and is shown to each Admin once (then deleted)."""
-    _share(db, request, body)
-    return A.passkey_status(db)
-
-
-@router.post("/org/products/{product_id}/recording-access/share")
-def share(product_id: int, body: ShareIn, request: Request, db: Session = Depends(get_db)):
-    _product(db, product_id)
-    _share(db, request, body)
-    return A.passkey_status(db, product_id)
-
-
 @router.get("/org/products/{product_id}/recording-access/history")
 def product_history(product_id: int, request: Request, db: Session = Depends(get_db)):
     _client(request)
     return {"product_id": product_id, "history": A.access_history(db, product_id=product_id, limit=200)}
-
-
-# ---------------------------------------------------------------- Admin
-@router.get("/admin/recording-access")
-def my_access(request: Request, db: Session = Depends(get_db)):
-    me = account(request)
-    grants = (db.query(RecordingAccessGrant, Product).join(Product, Product.id == RecordingAccessGrant.product_id)
-              .filter(RecordingAccessGrant.user_id == me.get("id")).order_by(Product.name).all())
-    waiting = bool(grants) and A.passkey_waiting(db, me.get("id"))
-    return {"passkey_waiting": waiting,
-            # passkey_waiting per product too, for older app versions (it's the same passkey)
-            "products": [{"product_id": p.id, "name": p.name, "passkey_waiting": waiting} for _, p in grants]}
-
-
-def _reveal(db: Session, request: Request, product_id: Optional[int]) -> dict:
-    me = account(request)
-    try:
-        if me.get("role") not in ("admin", "executive"):
-            raise A.AccessError("Only an Admin or a survey person can be sent the recording passkey.", 403, "not_authorised")
-        passkey = A.reveal_share(db, me)
-    except A.AccessError as e:
-        db.commit()
-        _fail(e)
-    db.commit()
-    audit.note(request, summary=f"Revealed the recording passkey sent to {me.get('name')}")
-    return {"passkey": passkey, "scope": "organization",
-            "note": "Shown once: it has been deleted from the server. It opens the recordings of every product you're allowed "
-                    "for. Keep it safe; never share it with survey persons."}
-
-
-@router.post("/admin/recording-access/reveal")
-def reveal_mine(request: Request, db: Session = Depends(get_db)):
-    return _reveal(db, request, None)
-
-
-@router.post("/admin/recording-access/{product_id}/reveal")
-def reveal(product_id: int, request: Request, db: Session = Depends(get_db)):
-    return {**_reveal(db, request, product_id), "product_id": product_id}
-
-
-# ---------------------------------------------------------------- passing the passkey on
-@router.get("/recordings/passkey")
-def my_passkey(request: Request, db: Session = Depends(get_db)):
-    """Admin or survey person: is a passkey waiting for me (sent inside the app)?"""
-    me = account(request)
-    return {"passkey_waiting": A.passkey_waiting(db, me.get("id")), "has_passkey": A.org_passkey(db) is not None}
-
-
-@router.post("/recordings/passkey/reveal")
-def reveal_my_passkey(request: Request, db: Session = Depends(get_db)):
-    """The passkey sent to me (by the Super Admin to an Admin, or by an Admin to a survey person), shown once."""
-    return _reveal(db, request, None)
-
-
-@router.get("/admin/recording-passkey/people")
-def survey_persons_to_send(request: Request, db: Session = Depends(get_db)):
-    me = account(request)
-    if me.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Only an Admin passes the passkey on to survey persons.")
-    pending = A._pending(db)
-    people = db.query(User).filter(User.role == "executive", User.is_active == 1).order_by(User.name).all()
-    return {"has_passkey": A.org_passkey(db) is not None, "passkey_waiting_for_me": me.get("id") in pending,
-            "people": [{"user_id": u.id, "name": u.name, "share_pending": u.id in pending} for u in people]}
-
-
-@router.post("/admin/recording-passkey/share")
-def admin_share(body: ShareIn, request: Request, db: Session = Depends(get_db)):
-    """Admin: sends the passkey (typed again, checked against the current one) to survey persons, so they
-    can play the recordings of their own surveys. Each one sees it once."""
-    me = account(request)
-    if me.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Only an Admin passes the passkey on to survey persons.")
-    try:
-        made = A.share_passkey(db, body.passkey, body.user_ids, "executive")
-    except A.AccessError as e:
-        _fail(e)
-    db.commit()
-    from app.services.notifications import notify
-
-    notify(db, body.user_ids, "recording_passkey", title="Recording passkey",
-           message="Your Admin sent you the recording passkey. Open a recording in My surveys to see it (shown once, within 7 days).",
-           data={})
-    audit.note(request, summary=f"{me.get('name')} sent the recording passkey to {made} survey person(s)", details={"user_ids": body.user_ids})
-    return {"sent": made}

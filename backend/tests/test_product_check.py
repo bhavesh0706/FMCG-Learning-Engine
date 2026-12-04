@@ -183,8 +183,8 @@ def _analyze_with_file(client, db, person, product, transcript, tmp_path):
     return rid
 
 
-def test_deleted_surveys_and_products_leave_product_verification(client, db, catalog, admin, tmp_path):
-    """A deleted survey (or a deleted product) never stays in Product verification."""
+def test_rejected_surveys_and_deleted_products_leave_product_verification(client, db, catalog, admin, tmp_path):
+    """A rejected survey (or a deleted product) never stays in Product verification."""
     alice = make_user(db)
     rid = _analyze_with_file(client, db, alice, catalog["choc"], "It was nice, good taste.", tmp_path)
     other = _analyze_with_file(client, db, alice, catalog["choc"], "Okay taste, a bit costly.", tmp_path)
@@ -194,10 +194,12 @@ def test_deleted_surveys_and_products_leave_product_verification(client, db, cat
 
     assert {rid, other} <= listed()
 
-    # The Delete button: the survey and its check go together.
-    assert client.delete(f"/product-feedback/surveys/{rid}", headers=auth(admin)).status_code == 200
-    assert _check(db, rid) is None and rid not in listed()
-    assert not (tmp_path / f"rec-{rid}.m4a").exists() and (tmp_path / f"rec-{other}.m4a").exists()
+    # Surveys are rejected, never deleted: the survey, its check and its recording are kept,
+    # but it leaves Product verification.
+    assert client.delete(f"/product-feedback/surveys/{rid}", headers=auth(admin)).status_code in (404, 405)
+    r = client.post(f"/product-feedback/surveys/{rid}/reject", headers=auth(admin), json={"reason": "Wrong product shown"})
+    assert r.status_code == 200 and r.json()["status"] == "rejected"
+    assert _check(db, rid) is not None and rid not in listed() and other in listed()
 
     # A check left behind by an older version (its survey or product is gone) isn't listed or counted.
     db.add(ProductCheck(response_id=999999, selected_product_id=catalog["choc"].id, status="uncertain", review_status="optional"))
