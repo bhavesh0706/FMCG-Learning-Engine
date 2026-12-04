@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Sidebar from "./Sidebar";
 
 const groups = [{ label: "Workspace", items: [{ key: "overview", label: "Overview", icon: "overview", active: true, onClick: () => {} }] }];
