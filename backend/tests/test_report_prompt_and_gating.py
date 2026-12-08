@@ -70,12 +70,13 @@ def test_the_request_decides_the_slides_and_nothing_is_invented(client, db, data
     def fake_ai(prompt, **kw):
         seen["prompt"] = prompt
         return """{"title": "Sweetness review for the marketing team", "slides": [
-          {"layout": "title", "title": "Sweetness review", "subtitle": "For the marketing team"},
-          {"layout": "chart", "title": "How customers rated it", "data": "B1.rating_distribution",
-           "bullets": ["2 customers answered in this survey", "97% of customers loved it"]},
-          {"layout": "quotes", "title": "In their words", "quotes": ["NAME round two too sweet", "Best cereal I ever had"]},
-          {"layout": "chart", "title": "Sales trend", "data": "B1.sales_by_month"},
-          {"layout": "bullets", "title": "Next steps", "bullets": ["Test a less sweet recipe with the same customers"]}
+          {"layout": "cover", "kicker": "Sweetness review", "subtitle": "For the marketing team"},
+          {"layout": "chart", "kicker": "How customers rated it", "data": "B1.rating_distribution", "points": [
+            {"headline": "2 customers answered in this survey", "proof": {"ref": "B1.kpis", "item": "responses"}},
+            {"headline": "97% of customers loved it", "proof": {"ref": "B1.kpis", "item": "positive"}}]},
+          {"layout": "quotes", "kicker": "In their words", "quotes": ["NAME round two too sweet", "Best cereal I ever had"]},
+          {"layout": "chart", "kicker": "Sales trend", "data": "B1.sales_by_month"},
+          {"layout": "statement", "kicker": "Next steps", "statement": "Test a less sweet recipe with the same customers"}
         ], "unavailable": ["Sales figures: the surveys contain no sales data"]}""".replace("NAME", flakes.name)
 
     monkeypatch.setattr("app.services.ai_client.llm_generate", fake_ai)
@@ -94,8 +95,8 @@ def test_the_request_decides_the_slides_and_nothing_is_invented(client, db, data
     assert any("left out" in w for w in body["warnings"]) and any("Sales figures" in w for w in body["warnings"])
     outline = body["plan"]["outline"]
     chart = outline["slides"][1]
-    assert chart["bullets"] == ["2 customers answered in this survey"], "97% isn't in the data: removed"
-    assert outline["slides"][2]["quotes"] == [f"{flakes.name} round two too sweet"], "an invented quote is removed"
+    assert [p["headline"] for p in chart["points"]] == ["2 consumers answered in this survey"], "97% isn't in the data: removed"
+    assert [q["text"] for q in outline["slides"][2]["quotes"]] == [f"{flakes.name} round two too sweet"], "an invented quote is removed"
     assert any("doesn't exist" in w for w in body["warnings"]), "the missing sales data is reported"
 
     f = client.get(f"/reports/file/{body['request_id']}", headers=auth(org))
@@ -105,7 +106,8 @@ def test_the_request_decides_the_slides_and_nothing_is_invented(client, db, data
     assert "How customers rated it" in texts[1] and "97%" not in " ".join(texts)
     assert "Best cereal I ever had" not in " ".join(texts)
     assert any(sh.has_chart for sh in deck.slides[1].shapes), "the chart is drawn from the survey data"
-    assert "Not in the survey data" in texts[-1] and "Sales figures" in texts[-1]
+    # a 5-slide request gets no extra slide: what the data lacks is in the last slide's speaker notes
+    assert len(deck.slides) == 4 and "Sales figures" in deck.slides[-1].notes_slide.notes_text_frame.text
 
 
 def test_without_the_ai_the_standard_deck_is_used_and_said_so(client, db, data, monkeypatch):  # noqa: F811

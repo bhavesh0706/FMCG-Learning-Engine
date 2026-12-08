@@ -160,7 +160,10 @@ Request: {prompt}
 Answer ONLY with JSON: {{"title": "...", "product_ids": [..], "rounds": "latest" | "all" | [numbers], "compare_rounds": false,
 "filters": {{"cities": [], "countries": [], "respondent_types": [], "audience": null, "occupations": [], "sec_classes": [], "genders": []}},
 "sections": [..], "breakdowns": [..], "focus": null, "max_slides": null}}
-Rules: never invent products or filter values; use the page's products unless the request names others or says all;
+Rules: never invent products; filters only when the request names those values ("retailers", "Delhi"), else
+leave them empty; a group the request names that isn't a known value still goes in its filter (e.g. respondent_types
+["Retailer"]) so the person is told no surveys have it; "consumers" means everyone surveyed, not the respondent type "End consumer";
+use the page's products unless the request names others or says all;
 "compare rounds" or "compare surveys" -> compare_rounds true and rounds "all" (people call rounds "Survey 1",
 "Survey 2": "survey 2" means round 2); audience is "internal", "external" or null; focus is "positive", "negative" or null."""
     raw = llm_generate(ask, num_predict=700, json_mode=True, timeout=90)
@@ -230,6 +233,13 @@ def make_plan(db: Session, user, prompt: str, fmt: str, context_ids: list, conte
     return plan, warnings, planned_by
 
 
+def _named_in(prompt: str, value: str) -> bool:
+    """Whether the request names this filter value ("retailers" names Retailer). The planner sometimes copies
+    every known value, or reads "consumers" (everyone the app surveys) as the type "End consumer": a filter the
+    request doesn't name would leave out surveys nobody asked to leave out."""
+    return bool(re.search(r"\b" + re.escape(str(value).lower()) + r"(s|es)?\b", (prompt or "").lower()))
+
+
 def check_plan(raw: dict, opts: dict, fmt: str, context_ids: list, prompt: str = "") -> tuple:
     """Keep only what exists and what this person may see; say what was dropped."""
     warnings = []
@@ -270,9 +280,11 @@ def check_plan(raw: dict, opts: dict, fmt: str, context_ids: list, prompt: str =
                 picked.append(lower[v.lower()])
             elif v:
                 warnings.append(f"No surveys have {key.replace('_', ' ').rstrip('s')} “{v}”, so it was left out.")
-        filters[key] = picked
+        # a value is a filter when the request names it ("only retailers"), whether or not the planner picked it
+        named = [v for v in opts[key] if len(v) >= 3 and _named_in(request_text(prompt), v)]
+        filters[key] = list(dict.fromkeys([v for v in picked if _named_in(request_text(prompt), v)] + named))
     audience = (raw.get("filters") or {}).get("audience")
-    filters["audience"] = audience if audience in ("internal", "external") else None
+    filters["audience"] = audience if audience in ("internal", "external") and _named_in(request_text(prompt), audience) else None
     sections = [s for s in (raw.get("sections") or []) if s in SECTIONS]
     sections = list(dict.fromkeys(sections)) or list(STANDARD)
     if (len(ids) > 1 or raw.get("compare_rounds")) and "comparison" not in sections:
@@ -365,15 +377,18 @@ def build_dataset(db: Session, plan: dict) -> list:
             subset = [(r, rec) for r, rec in pairs if (r.round_id in ids if group else True)]
             response_ids, items, _, _, _ = compose_items(db, product, subset, translate=False) if subset else ([], [], [], {}, 0)
             stats = build_stats(items) if items else None
-            narrative = None
-            if len(group) == 1 and not _filtered(plan):
+            narrative = rep = None
+            if len(group) == 1:
                 rep = (db.query(ConsolidatedReport).filter(ConsolidatedReport.round_id == group[0].id)
                        .order_by(ConsolidatedReport.id.desc()).first())
+                # filtered: the consolidated report only when the filter leaves out nobody (it covers exactly these surveys)
+                if rep is not None and _filtered(plan) and set(rep.response_ids or []) != {r.id for r, _ in subset}:
+                    rep = None
                 narrative = rep.narrative if rep else None
             label = product.name + (f" · Survey {group[0].number}" if len(group) == 1 else
                                     f" · Surveys {', '.join(str(r.number) for r in group)}" if group else "")
             blocks.append({"product": product, "rounds": group, "label": label, "items": items, "stats": stats,
-                           "narrative": narrative, "pairs": subset, "people": people})
+                           "narrative": narrative, "report": rep, "pairs": subset, "people": people})
     return blocks
 
 
@@ -500,163 +515,15 @@ def build_xlsx(db: Session, plan: dict, blocks: list) -> bytes:
 # ---------------------------------------------------------------- PowerPoint
 
 def build_pptx(db: Session, plan: dict, blocks: list) -> bytes:
-    """A designed deck (services/pptx_design.py): cover, comparison, one section per product
-    (key results, likes, concerns, actions, recipe suggestions, breakdowns, questions) and
-    key takeaways. Every number comes from the surveys; max_slides keeps the most important."""
-    from app.services.pptx_design import GOLD, MIX, MUTED, NAVY, NEG, POS, SKY, Deck, pct, stars
+    """The standard deck (no request): services/report_composer.standard_outline, drawn with the same layout
+    library as a request (services/pptx_design.py): cover, comparison, then per product an executive summary,
+    what consumers like, what holds it back, key questions, breakdowns, quotes, recipe changes and next steps.
+    Every number comes from the surveys; max_slides keeps the most important slides."""
+    from app.services.report_composer import data_pack, render_outline, standard_outline
 
-    opts = {p.id: p.name for p in db.query(Product).filter(Product.id.in_(plan["product_ids"])).all()}
-    sec = set(plan["sections"])
-    many = len(blocks) > 1
-    deck = Deck(footer=plan["title"])
-    slides = []  # (priority, builder): lower number = kept first when max_slides cuts; order = list order
-
-    total = sum(_kpi(b)[0] for b in blocks)
-    rated = [(b, _kpi(b)) for b in blocks if _kpi(b)[1] is not None]
-    avg = round(sum(k[1] * k[0] for _, k in rated) / max(1, sum(k[0] for _, k in rated)), 1) if rated else None
-    positive = sum(_kpi(b)[2] for b in blocks)
-
-    # Cover line: the products, the rounds and any filters (no technical details)
-    names = list(dict.fromkeys(b["product"].name for b in blocks)) or [opts.get(i, f"#{i}") for i in plan["product_ids"]]
-    scope = [p for p in describe(plan, opts).split(" · ")[1:]
-             if not p.startswith(("sections:", "up to ")) and p != ", ".join(opts.get(i, f"#{i}") for i in plan["product_ids"][:3])]
-    cover_line = " · ".join([", ".join(names[:4]) + (f" +{len(names) - 4} more" if len(names) > 4 else "")] + [p for p in scope if "#" not in p])
-
-    def cover():
-        deck.cover(plan["title"], cover_line,
-                   [("surveys analysed", str(total)), ("average rating", f"{avg if avg is not None else '–'} / 5"),
-                    ("positive customers", pct(positive, total))])
-    slides.append((0, cover))
-
-    if many and ("comparison" in sec or "kpis" in sec):
-        def compare():
-            s = deck.slide("Comparison", "How the products compare", f"{len(blocks)} products / surveys · numbers from the responses")
-            ranked = sorted(blocks, key=lambda b: -(_kpi(b)[1] or 0))
-            deck.bar_chart(s, 0.6, 1.95, 6.3, 4.85, [b["label"] for b in ranked[:8]], [_kpi(b)[1] for b in ranked[:8]],
-                           horizontal=True, max_value=5.4, colors=[GOLD if i == 0 else NAVY for i in range(min(8, len(ranked)))])
-            deck.table(s, 7.2, 2.05, 5.55, ["Product / survey", "Responses", "Rating", "Positive"],
-                       [[b["label"][:36], _kpi(b)[0], _kpi(b)[1], pct(_kpi(b)[2], _kpi(b)[0])] for b in ranked],
-                       col_w=[2.55, 0.95, 0.95, 1.1], max_rows=9)
-        slides.append((1, compare))
-
-    for b in blocks:
-        n, rating, pos, mix, neg = _kpi(b)
-        name, chip = b["product"].name, f"{n} surveys"
-        nar = b["narrative"] or {}
-        if many:
-            slides.append((9, lambda b=b, n=n: deck.divider("Product", b["product"].name, f"{b['label']} · {n} surveys")))
-        if "kpis" in sec or "summary" in sec:
-            def kpis(b=b, n=n, rating=rating, pos=pos, mix=mix, neg=neg, name=name, chip=chip, nar=nar):
-                s = deck.slide("Key results", f"{name} at a glance", b["label"], chip)
-                deck.kpi(s, 0.6, 1.95, 2.9, 1.35, str(n), "Surveys", NAVY, "customers heard")
-                deck.kpi(s, 3.7, 1.95, 2.9, 1.35, f"{rating if rating is not None else '–'}", "Average rating", GOLD,
-                         f"{stars(rating)}  out of 5" if rating is not None else "")
-                deck.kpi(s, 6.8, 1.95, 2.9, 1.35, pct(pos, n), "Positive", POS, f"{pos} of {n} customers")
-                deck.kpi(s, 9.9, 1.95, 2.85, 1.35, pct(neg, n), "Negative", NEG, f"{neg} of {n} customers")
-                dist = (b["stats"] or {}).get("rating_distribution") or {}
-                if dist:
-                    keys = sorted(dist, key=lambda k: float(k))
-                    deck.text(s, 0.6, 3.5, 6, 0.3, "RATING DISTRIBUTION", 10, True, MUTED)
-                    deck.bar_chart(s, 0.5, 3.75, 6.2, 2.75, [f"{k}★" for k in keys], [dist[k] for k in keys], number_format="0",
-                                   colors=[NEG if float(k) <= 2 else (MIX if float(k) < 4 else POS) for k in keys])
-                if n:
-                    deck.text(s, 7.0, 3.5, 5.6, 0.3, "SENTIMENT", 10, True, MUTED)
-                    deck.donut(s, 6.9, 3.7, 2.9, 2.85, ["Positive", "Mixed", "Negative"], [pos, mix, neg], [POS, MIX, NEG])
-                conclusion = nar.get("conclusion")
-                deck.callout(s, 9.95, 3.75, 2.8, 2.75, "Insight",
-                             (conclusion or f"{pct(pos, n)} of customers were positive about {name}.")[:230])
-            slides.append((2, kpis))
-        if "likes" in sec and plan.get("focus") != "negative":
-            def likes(b=b, n=n, name=name, chip=chip):
-                s = deck.slide("What customers like", f"Why customers like {name}", b["label"], chip)
-                y = 1.95
-                for label, count, quote in _likes(b, 5) or [("Nothing stood out yet", 0, "")]:
-                    y += deck.meter_card(s, 0.6, y, 12.15, label, count, n, quote, "pos") + 0.12
-                    if y > 6.4:
-                        break
-            slides.append((4 if plan.get("focus") != "positive" else 3, likes))
-        if "concerns" in sec and plan.get("focus") != "positive":
-            def concerns(b=b, n=n, name=name, chip=chip):
-                s = deck.slide("Concerns", f"What to improve in {name}", b["label"], chip)
-                y = 1.95
-                for label, count, quote in _concerns(b, 5) or [("No concerns raised", 0, "")]:
-                    y += deck.meter_card(s, 0.6, y, 12.15, label, count, n, quote, "neg") + 0.12
-                    if y > 6.4:
-                        break
-            slides.append((3 if plan.get("focus") == "negative" else 4, concerns))
-        if "recommendations" in sec:
-            def actions(b=b, name=name, chip=chip):
-                s = deck.slide("Recommended actions", "What to do next", b["label"], chip)
-                items = _actions(b)[:6] or ["No action needed yet: keep collecting feedback."]
-                for i, a in enumerate(items):
-                    col, row = i % 2, i // 2
-                    deck.numbered(s, 0.6 + col * 6.15, 1.95 + row * 1.05, 6.0, i + 1, a)
-            slides.append((5, actions))
-        recs = nar.get("recipe_recommendations") or []
-        if "recipe_recommendations" in sec and recs:
-            def recipe(b=b, recs=recs, name=name, chip=chip):
-                s = deck.slide("Recipe recommendations", f"Recipe changes to test for {name}",
-                               f"{b['label']} · suggestions only: the recipe is never changed automatically", chip)
-                y = 1.95
-                for i, x in enumerate(recs[:5]):
-                    who = f" · {x.get('customers')} customers" if x.get("customers") else ""
-                    y += deck.numbered(s, 0.6, y, 12.15, i + 1, str(x.get("change") or ""), f"Why: {x.get('reason') or ''}{who}") + 0.12
-            slides.append((6, recipe))
-        if "breakdowns" in sec:
-            for dim in plan["breakdowns"]:
-                groups = [g for g in ((b["stats"] or {}).get("breakdowns") or {}).get(dim) or [] if g.get("group") != "Not given"]
-                if not groups:
-                    continue
-                def breakdown(b=b, dim=dim, groups=groups, name=name, chip=chip):
-                    s = deck.slide("Breakdown", f"{name} by {DIMENSIONS[dim].lower()}", b["label"], chip)
-                    top = sorted(groups, key=lambda g: -(g.get("responses") or 0))[:8]
-                    deck.text(s, 0.6, 1.95, 6, 0.3, "AVERAGE RATING", 10, True, MUTED)
-                    deck.bar_chart(s, 0.5, 2.2, 6.4, 4.55, [g.get("group") for g in top], [g.get("avg_rating") for g in top],
-                                   horizontal=True, max_value=5.4, color=SKY)
-                    deck.table(s, 7.2, 2.05, 5.55, [DIMENSIONS[dim], "Surveys", "Positive", "Negative"],
-                               [[str(g.get("group"))[:24], g.get("responses"), g.get("positive"), g.get("negative")] for g in top],
-                               col_w=[2.35, 1.0, 1.1, 1.1], max_rows=9)
-                slides.append((7, breakdown))
-        if "questions" in sec:
-            for q in [q for q in (b["stats"] or {}).get("questions") or [] if q.get("distribution")][:4]:
-                def question(b=b, q=q, chip=chip):
-                    s = deck.slide("Question", str(q.get("question"))[:80], b["label"], chip)
-                    items = list(q["distribution"].items())[:8]
-                    deck.bar_chart(s, 0.5, 1.95, 8.6, 4.85, [k for k, _ in items], [v for _, v in items], horizontal=True,
-                                   number_format="0", colors=[GOLD if v == max(x for _, x in items) else NAVY for _, v in items])
-                    best = max(items, key=lambda kv: kv[1])
-                    deck.callout(s, 9.4, 2.05, 3.35, 2.2, "Most common answer",
-                                 f"“{best[0]}” · {best[1]} of {q.get('answered') or sum(v for _, v in items)} customers")
-                slides.append((8, question))
-
-    def takeaways():
-        s = deck.slide("Summary", "Key takeaways", plan["title"])
-        best = max(blocks, key=lambda b: _kpi(b)[1] or 0) if blocks else None
-        like = next((x for b in blocks for x in _likes(b, 1)), None)
-        concern = next((x for b in blocks for x in _concerns(b, 1)), None)
-        action = next((a for b in blocks for a in _actions(b)), None)
-        cards = [("Strength", POS, like[0] if like else "Collect more feedback", f"{like[1]} customers mention it" if like else ""),
-                 ("Watch out", NEG, concern[0] if concern else "No concerns raised", f"{concern[1]} customers mention it" if concern else ""),
-                 ("Next step", GOLD, (action or "Keep collecting feedback")[:90], "")]
-        for i, (label, color, head, note) in enumerate(cards):
-            x = 0.6 + i * 4.12
-            deck.kpi(s, x, 2.0, 3.92, 3.6, "", label, color)
-            deck.text(s, x + 0.3, 2.6, 3.4, 2.0, head, 18, True, NAVY)
-            if note:
-                deck.text(s, x + 0.3, 4.9, 3.4, 0.4, note, 11, False, color)
-        if best is not None and _kpi(best)[1] is not None:
-            deck.callout(s, 0.6, 5.85, 12.15, 0.95, "Best rated", f"{best['label']}: {_kpi(best)[1]} / 5 from {_kpi(best)[0]} surveys")
-    slides.append((2, takeaways))
-
-    limit = plan.get("max_slides")
-    order = sorted(range(len(slides)), key=lambda i: (slides[i][0], i))
-    keep = set(order[:limit]) if limit else set(order)
-    for i, (_, build) in enumerate(slides):
-        if i in keep:
-            build()
-    buf = io.BytesIO()
-    deck.save(buf)
-    return buf.getvalue()
+    pack, refs = data_pack(db, plan, blocks)
+    outline, _ = standard_outline(plan, blocks, pack, refs)
+    return render_outline(plan, blocks, outline, refs)
 
 
 def filename(plan: dict) -> str:
