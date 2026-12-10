@@ -47,7 +47,6 @@ export function UseTemplateDialog({ product, currentCount, onClose, onApplied })
   };
   return (
     <Modal title="Use existing question template" size="wide" onClose={onClose}
-      subtitle={`The questions are copied into ${product.name}: change them freely, the template stays as it is.`}
       footer={(
         <>
           <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
@@ -129,7 +128,6 @@ export function SaveTemplateDialog({ product, onClose, onSaved }) {
   };
   return (
     <Modal title="Save as question template" onClose={onClose}
-      subtitle={`The current questions of ${product.name} are saved for future projects. The product's name in them becomes {product} and reads the new product's name when used.`}
       footer={(
         <>
           <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>

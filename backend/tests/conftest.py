@@ -29,6 +29,14 @@ os.environ.update(
         # config.py insists on this even though tests use SQLite; CI has no backend/.env.
         "MYSQL_PASSWORD": "test-password-unused-with-sqlite",
         "FMCG_WORKER_MODE": "off",
+        # The real backend/.env may switch the iAppsControl sync on and point it at a real server.
+        # Off here means app.main never starts the background thread (it checks once, at import);
+        # tests switch the sync on themselves and call run_due() with a fake iAppsControl.
+        "IAC_SYNC_ENABLED": "false",
+        "IAC_BASE_URL": "http://127.0.0.1:9",  # nothing listens here
+        "IAC_SERVICE_USER": "SVC_TEST",
+        "IAC_SERVICE_PASSWORD": "not-a-real-password",
+        "IAC_PERMISSIONS": "off",
         "FMCG_SECRET_KEY": "test-secret-key-not-for-production",
         "FMCG_PBKDF2_ROUNDS": "1000",  # fast hashing in tests; production default is 600,000
         "AI_SERVICE_URL": "http://127.0.0.1:9",  # nothing listens here
@@ -97,6 +105,9 @@ def day_text(offset: int) -> str:
 
 def make_user(db, *, role="executive", name=None, password="Passw0rd!", can_view_history=1) -> User:
     _counter["n"] += 1
+    # Test modules can import this file under two names (two counters): skip numbers already used.
+    while db.query(User.id).filter(User.mobile == f"9{_counter['n']:09d}").first() is not None:
+        _counter["n"] += 1
     n = _counter["n"]
     user = User(
         name=name or f"Person {n}",

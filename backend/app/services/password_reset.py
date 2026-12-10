@@ -15,7 +15,8 @@ Simple mode (reset_mode() == "simple"): while accounts have no real email (devel
 "Forgot password" asks only for the mobile number or email and the new password, and the
 Account page only for the new password. It is on outside production by default and must
 stay off in production (anyone knowing an admin's number could take the account):
-  FMCG_PASSWORD_RESET=simple | email   (default: email when APP_ENV=production, else simple)
+  FMCG_PASSWORD_RESET=simple | email   (default: simple, on every server including production;
+                                        set email to require an emailed code instead)
 """
 
 from __future__ import annotations
@@ -46,11 +47,18 @@ def reset_mode() -> str:
     chosen = os.environ.get("FMCG_PASSWORD_RESET", "").strip().lower()
     if chosen in ("simple", "email"):
         return chosen
-    return "email" if os.environ.get("APP_ENV", "development").strip().lower() == "production" else "simple"
+    # Decided by the product owner: Forgot password is the 3 boxes everywhere (number/email, new
+    # password, re-enter), also on the live server. FMCG_PASSWORD_RESET=email switches back to codes.
+    return "simple"
+
+
+# Simple mode (the default on every server): every role resets its own password with
+# its mobile number or email + new password + the new password again.
+SIMPLE_RESET_ROLES = ("executive", "admin", "client")
 
 
 def account_for_identifier(db: Session, identifier: str) -> Optional[User]:
-    """Active Admin / Super Admin account by mobile number or email (simple mode)."""
+    """Active account of any role by mobile number or email (simple mode only)."""
     from fastapi import HTTPException
 
     from app.api.auth import _parse_identifier
@@ -60,7 +68,7 @@ def account_for_identifier(db: Session, identifier: str) -> Optional[User]:
     except HTTPException:
         return None
     column = User.mobile if kind == "mobile" else User.email
-    return db.query(User).filter(column == value, User.role.in_(RESET_ROLES), User.is_active == 1).first()
+    return db.query(User).filter(column == value, User.role.in_(SIMPLE_RESET_ROLES), User.is_active == 1).first()
 
 
 def account_for(db: Session, email: str) -> Optional[User]:

@@ -1283,11 +1283,20 @@ def _set_recipe_code(mapper, connection, target):  # noqa: ARG001 (SQLAlchemy ev
 event.listen(RecipeVersion, "before_insert", _set_recipe_code)
 
 
-PLAN_CODE_PREFIX = "PLA"
+PLAN_CODE_PREFIX = "PLAN-"
+
+
+def plan_number(code) -> "int | None":
+    """The number of a plan code: PLAN-001 (and the older PLA001) -> 1; anything else -> None."""
+    code = (code or "").strip()
+    for prefix in (PLAN_CODE_PREFIX, "PLA"):
+        if code.startswith(prefix) and code[len(prefix):].isdigit():
+            return int(code[len(prefix):])
+    return None
 
 
 def next_plan_code(connection, project_id, product_id, recipe_version, taken=()) -> str:
-    """The lowest free PLA### within the plan's project (plans without a project: within their
+    """The lowest free PLAN-### within the plan's project (plans without a project: within their
     product and recipe version). A deleted plan's number is given again."""
     from sqlalchemy import text as _text
 
@@ -1297,11 +1306,7 @@ def next_plan_code(connection, project_id, product_id, recipe_version, taken=())
         rows = connection.execute(_text("SELECT plan_code FROM action_plans WHERE project_id IS NULL AND product_id = :p "
                                         "AND (recipe_version = :v OR (recipe_version IS NULL AND :v IS NULL))"),
                                   {"p": product_id, "v": recipe_version})
-    used = set()
-    for code in [*(r[0] for r in rows), *taken]:
-        digits = (code or "")[len(PLAN_CODE_PREFIX):]
-        if (code or "").startswith(PLAN_CODE_PREFIX) and digits.isdigit():
-            used.add(int(digits))
+    used = {n for n in (plan_number(c) for c in [*(r[0] for r in rows), *taken]) if n is not None}
     n = 1
     while n in used:
         n += 1
@@ -1324,3 +1329,49 @@ def _set_plan_code(mapper, connection, target):  # noqa: ARG001 (SQLAlchemy even
 
 
 event.listen(ActionPlan, "before_insert", _set_plan_code)
+
+# ============================================================
+# iAppsControl: each ShelfVoice account's copy in iAppsControl
+# ============================================================
+
+class IacUserSync(AuditMixin, Base):
+    """
+    One row per ShelfVoice account: its link to the user in iAppsControl (the central
+    user / role / menu manager HRMS also uses) and the state of the last copy.
+
+    Filled by services/iappscontrol_sync.py: every change to an account (added, role,
+    active, mobile, email, deleted) marks the row "pending", and a background thread
+    copies it a few seconds later. The users table itself is unchanged.
+
+    status: pending  waiting to be copied (also after a change)
+            working  being copied right now
+            synced   iAppsControl has the account with the right FMCG role
+            failed   the last try failed; retried automatically (attempts / next_attempt_at),
+                     then only by the Retry button or python -m app.tools.iac_backfill
+            removed  the account was deleted here; its FMCG access was removed there
+    user_id is not a foreign key: the row stays after the account is deleted, to remove
+    its FMCG access in iAppsControl.
+    """
+
+    __tablename__ = "iac_user_sync"
+
+    id = record_no()
+    user_id = Column(Integer, nullable=False, unique=True, index=True)
+    action = Column(String(10), nullable=False, default="upsert")  # upsert | remove
+    status = Column(String(10), nullable=False, default="pending", index=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    next_attempt_at = Column(DateTime, nullable=True, index=True)
+    claimed_at = Column(DateTime, nullable=True)
+    last_error = Column(Text, nullable=True)
+    synced_at = Column(DateTime, nullable=True)
+    # In iAppsControl: m_users.RECORD_NO and USER_ID, and the FMCG role last given
+    iac_record_no = Column(Integer, nullable=True)
+    iac_user_id = Column(String(190), nullable=True)
+    synced_role = Column(String(40), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+# Queues every account change for iAppsControl when IAC_SYNC_ENABLED is on (registers a Session
+# listener). Imported here so every process that changes accounts has it: the API, the
+# command-line tools and the seed script.
+from app.services import iappscontrol_sync  # noqa: E402, F401

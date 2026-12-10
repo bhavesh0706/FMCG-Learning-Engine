@@ -11,6 +11,7 @@ import 'org_product_screens.dart';
 import 'next_update_screens.dart' show AnalyticsPage, OrgSurveysPage, RecipeMasterPage, SuperAdminsPage;
 import 'project_screens.dart' show ProjectsPage, SetupPendingList;
 import '../widgets/motion.dart';
+import '../services/permissions.dart';
 
 /* ============================================================
    Organization (client role) in the app
@@ -322,13 +323,14 @@ class _OrgShellState extends State<OrgShell> {
           const SizedBox(width: 6),
         ],
       ),
+      // A section the role in iAppsControl leaves out shows a notice instead (phase 2)
       body: IndexedStack(index: _tab, children: [
-        OrgOverviewPage(key: _keys[0]),
-        OrgCatalogPage(key: _keys[2]),
-        OrgProductsPage(key: _keys[1]),
-        const ProjectsPage(admin: false),
-        OrgUpdatesPage(key: _keys[3]),
-        const OrgSurveysPage(), // every survey and its report review
+        roleGate(kMenuSaOverview, OrgOverviewPage(key: _keys[0])),
+        roleGate(kMenuSaCatalog, OrgCatalogPage(key: _keys[2])),
+        roleGate(kMenuSaProducts, OrgProductsPage(key: _keys[1])),
+        roleGate(kMenuSaProjects, const ProjectsPage(admin: false)),
+        roleGate(kMenuSaUpdates, OrgUpdatesPage(key: _keys[3])),
+        roleGate(kMenuSaSurveys, const OrgSurveysPage()), // every survey and its report review
       ]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,

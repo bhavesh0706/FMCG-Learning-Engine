@@ -1,5 +1,6 @@
 import axios from "axios";
 import { API_BASE_URL } from "../config";
+import { getCurrentMenu } from "./currentPage";
 
 /*
   Web session: who is signed in, and the login token on every API request.
@@ -40,6 +41,11 @@ function load() {
 }
 
 function save(next) {
+  // Pages and actions iAppsControl allows (phase 2; null when it isn't used). A response
+  // without them (password change) keeps the ones already known for the same person.
+  if (next && next.permissions === undefined && session?.user?.id === next.user?.id) {
+    next = { ...next, permissions: session?.permissions ?? null };
+  }
   session = next;
   try {
     if (next) sessionStorage.setItem(KEY, JSON.stringify(next));
@@ -99,10 +105,22 @@ export function takeSignOutReason() {
   return r;
 }
 
+/** Removes the page part of the address (#/projects), so the next sign-in opens the role's first page. */
+function clearPageAddress() {
+  try {
+    if (window.location.hash) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  } catch { /* no history API: nothing to clear */ }
+}
+
 export function signOut(reason = "") {
   signOutReason = reason;
   const token = getToken();
+  // The next sign-in always starts on the role's first page (Take survey, Home, Overview), never on
+  // the page this person was on. Cleared before and again after the app has closed, because the
+  // closing app can write its page back into the address once more.
+  clearPageAddress();
   save(null);
+  setTimeout(clearPageAddress, 0);
   // Unsaved drafts (e.g. a recipe being edited) are kept until sign-out, in every browser.
   try {
     for (const store of [localStorage, sessionStorage]) {
@@ -140,6 +158,8 @@ function equip(instance) {
     if (token) {
       config.headers = config.headers || {};
       config.headers.Authorization = `Bearer ${token}`;
+      const page = getCurrentMenu(); // services/currentPage.js
+      if (page) config.headers["X-ShelfVoice-Page"] = page;
     }
     return config;
   });
@@ -172,7 +192,8 @@ axios.create = (...args) => equip(originalCreate(...args));
 export function withToken(url) {
   const token = getToken();
   if (!url || !token) return url;
-  return `${url}${url.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
+  const page = getCurrentMenu();
+  return `${url}${url.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}${page ? `&sv_page=${encodeURIComponent(page)}` : ""}`;
 }
 
 /* ---------- Sign-in API (base URL passed in, to avoid importing other API files here) ---------- */
@@ -193,7 +214,8 @@ export async function getSetupStatus(base) {
 export async function signIn(base, identifier, password) {
   try {
     const res = await axios.post(`${base}/auth/login`, { identifier: identifier.trim(), password });
-    save({ token: res.data.token, user: res.data.user });
+    clearPageAddress(); // every sign-in starts on the role's first page
+    save({ token: res.data.token, user: res.data.user, permissions: res.data.permissions || null });
     return res.data.user;
   } catch (err) {
     throw new Error(message(err, "Sign-in failed. Try again."), { cause: err });
@@ -232,6 +254,7 @@ export async function resetPasswordSimple(base, identifier, newPassword) {
 export async function createFirstAdmin(base, name, identifier, password) {
   try {
     const res = await axios.post(`${base}/auth/setup`, { name: name.trim(), identifier: identifier.trim(), password });
+    clearPageAddress();
     save({ token: res.data.token, user: res.data.user });
     return res.data.user;
   } catch (err) {
@@ -239,13 +262,16 @@ export async function createFirstAdmin(base, name, identifier, password) {
   }
 }
 
-/** Latest name / role / permissions from the server (an admin may have changed them). */
-export async function refreshMe(base) {
+/**
+ * Latest name / role / permissions from the server (an admin may have changed them).
+ * `fresh` asks the server to check iAppsControl now instead of using its short-lived copy.
+ */
+export async function refreshMe(base, { fresh = false } = {}) {
   if (!getToken()) return null;
   try {
-    const res = await axios.get(`${base}/auth/me`);
+    const res = await axios.get(`${base}/auth/me`, fresh ? { params: { fresh: 1 } } : undefined);
     // The server hands out a fresh token once the current one is a day old.
-    save({ token: res.data.token || getToken(), user: res.data.user });
+    save({ token: res.data.token || getToken(), user: res.data.user, permissions: res.data.permissions || null });
     return res.data.user;
   } catch {
     return session?.user || null; // offline: keep what we have; 401 already signs out

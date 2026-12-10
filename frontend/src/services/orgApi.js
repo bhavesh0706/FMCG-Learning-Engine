@@ -42,6 +42,8 @@ export const getOrgAccount = () => data(api.get("/org/account"));
 // Super Admin accounts (Account page). Every change needs the signed-in Super Admin's password.
 export const listSuperAdmins = () => data(api.get("/org/super-admins"));
 export const addSuperAdmin = (body) => data(api.post("/org/super-admins", body));
+// Copy a Super Admin to iAppsControl again now (Retry); only while the backend's iAppsControl sync is on.
+export const retrySuperAdminSync = (id) => data(api.post(`/org/super-admins/${id}/iac-sync`));
 export const resetSuperAdminPassword = (id, currentPassword) =>
   data(api.post(`/org/super-admins/${id}/reset-password`, { current_password: currentPassword }));
 export const setSuperAdminActive = (id, isActive, currentPassword) =>

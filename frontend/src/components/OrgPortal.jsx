@@ -58,6 +58,17 @@ import { ConfirmHost, confirmDialog } from "./ConfirmDialog";
 import Modal from "./Modal";
 import KpiIcon from "./KpiIcon";
 import NavIcon from "./NavIcon";
+import { ORG_MENU, PRODUCT_TAB_MENU, canDo, canOpen, usePermissions } from "../services/permissions";
+
+// A page or tab the person's role in iAppsControl doesn't include (phase 2)
+function NoAccessNotice() {
+  return (
+    <div className="empty-state" role="status">
+      <h2>Not part of your role</h2>
+      <p>Your role in iAppsControl doesn't include this page. Ask the person who manages roles there to add it.</p>
+    </div>
+  );
+}
 import { replacePath, setHomePath } from "../services/navHistory";
 import Select from "./Select";
 
@@ -272,7 +283,8 @@ function Empty({ title, children, action }) {
 }
 
 function Notice({ notice, onClose }) {
-  if (!notice) return null;
+  // Success messages are not shown: the change is visible on the page itself. Errors still are.
+  if (!notice || notice.tone !== "error") return null;
   return (
     <p className={`alert ${notice.tone === "error" ? "alert-error" : "alert-ok"} org-notice`} role={notice.tone === "error" ? "alert" : "status"}>
       <span>{notice.text}</span>
@@ -367,6 +379,9 @@ function PortalShell({ user, ReportView }) {
   const wide = useWideScreen();
   const [sidebarCollapsed, toggleSidebar] = useSidebarCollapsed();
   const page = parts[0] || "overview";
+  // Sections narrowed by iAppsControl when it enforces permissions (services/permissions.js)
+  const permissions = usePermissions();
+  const canSee = (key) => canOpen(ORG_MENU[key], permissions);
 
   const refreshUnread = useCallback(() => {
     getUnreadUpdates()
@@ -381,10 +396,14 @@ function PortalShell({ user, ReportView }) {
 
   useEffect(() => {
     if (!window.location.hash || !["overview", "products", "catalog", "projects", "recipes", "surveys", "analytics", "updates", "account"].includes(parts[0])) {
-      replacePath("overview"); // a redirect: replaces the entry, keeping the app's history intact
+      // a redirect: replaces the entry, keeping the app's history intact. The first section the
+      // role includes (Overview, unless iAppsControl leaves it out).
+      const first = ["overview", "catalog", "products", "projects", "recipes", "surveys", "analytics", "updates"]
+        .find((k) => canOpen(ORG_MENU[k], permissions));
+      replacePath(first || "overview");
     }
     document.title = `${user?.name || "Super Admin"} · Consumer insights`;
-  }, [parts, user]);
+  }, [parts, user, permissions]);
 
   let body;
   if (page === "products" && parts[1] && !parts[2]) {
@@ -416,6 +435,7 @@ function PortalShell({ user, ReportView }) {
   else if (page === "account") body = <AccountPage />;
   else body = <OverviewPage user={user} />;
   // Breadcrumb on the main pages (inner pages draw their own: Home › Products › Masala Peanuts › Recipe)
+  if (!canSee(page)) body = <NoAccessNotice />;
   const TOP_CRUMB = { products: "Products", projects: "Projects", recipes: "Recipes", surveys: "Surveys", analytics: "Analytics", updates: "Updates" };
   if (parts.length <= 1 && TOP_CRUMB[page]) body = <>{<Breadcrumb items={[{ label: TOP_CRUMB[page] }]} />}{body}</>;
 
@@ -431,7 +451,8 @@ function PortalShell({ user, ReportView }) {
     ["surveys", "Surveys"],
     ["analytics", "Analytics", "Reports"],
     ["updates", "Updates"],
-  ];
+  ].filter(([key]) => canSee(key));
+  const WORKSPACE = ["overview", "catalog", "products", "projects", "recipes"];
   return (
     <div className={`app org-app${wide ? ` has-sidebar${sidebarCollapsed ? " sb-is-collapsed" : ""}` : ""}`}>
       <ConfirmHost />
@@ -446,8 +467,8 @@ function PortalShell({ user, ReportView }) {
             sub: "ShelfVoice",
           }}
           groups={[
-            { label: "Workspace", items: nav.slice(0, 5).map(([key, label]) => ({ key, label, icon: key, active: page === key, onClick: () => go(key) })) },
-            { label: "Insights", items: nav.slice(5).map(([key, label]) => ({
+            { label: "Workspace", items: nav.filter(([key]) => WORKSPACE.includes(key)).map(([key, label]) => ({ key, label, icon: key, active: page === key, onClick: () => go(key) })) },
+            { label: "Insights", items: nav.filter(([key]) => !WORKSPACE.includes(key)).map(([key, label]) => ({
               key, label, icon: key, active: page === key, onClick: () => go(key), count: key === "updates" ? unread : 0,
             })) },
           ]}
@@ -656,7 +677,7 @@ function RecipeCodeDialog({ product, onClose }) {
   const costs = new Map((d?.costing?.ingredients || []).map((c) => [String(c.name || "").trim().toLowerCase(), c]));
   const code = d?.recipe_code || product.recipe?.code;
   return (
-    <Modal size="wide" onClose={onClose}
+    <Modal icon="recipe" size="wide" onClose={onClose}
       title={`${code || "Recipe"} · ${product.name}`}
       subtitle={d ? `Recipe v${d.latest_version ?? product.recipe?.version ?? "—"}${batchLabel(recipe) ? ` · batch ${batchLabel(recipe)}` : ""}`
         + `${product.recipe?.by_name ? ` · saved by ${product.recipe.by_name}` : ""}${product.recipe?.at ? ` · ${fmtDate(product.recipe.at)}` : ""}` : null}
@@ -868,11 +889,16 @@ function OverviewPage() {
       <header className="home-head">
         <div className="page-heading">
           <h1 id="org-overview-title">{greeting()}</h1>
-          <p className="home-sub">Here's where your products stand with consumers.</p>
         </div>
       </header>
 
       <div className="home-stats org-kpis">
+        <div className="h-stat kpi-card tone-act">
+          <KpiIcon name="categories" />
+          <span className="h-stat-label">Categories</span>
+          <span className="h-stat-value">{numbers.categories ?? 0}</span>
+          <span className="h-stat-note">active categories</span>
+        </div>
         <div className="h-stat kpi-card tone-brand">
           <KpiIcon name="products" />
           <span className="h-stat-label">Products</span>
@@ -883,9 +909,9 @@ function OverviewPage() {
           <KpiIcon name="responses" />
           <span className="h-stat-label">Consumer responses</span>
           <span className="h-stat-value">{numbers.responses}</span>
-          <span className="h-stat-note">across all surveys</span>
+          <span className="h-stat-note">from {numbers.surveyed} surveyed product{numbers.surveyed === 1 ? "" : "s"}</span>
         </div>
-        <div className={`h-stat kpi-card ${numbers.open_rounds ? "tone-pos is-live" : "tone-neutral"}`}>
+        <div className={`h-stat kpi-card ${numbers.open_rounds ? "tone-pos is-live" : "tone-violet"}`}>
           <KpiIcon name="live" />
           <span className="h-stat-label">Open surveys</span>
           <span className="h-stat-value">{numbers.open_rounds}</span>
@@ -1081,7 +1107,6 @@ function ProductsPage() {
       <header className="home-head">
         <div className="page-heading">
           <h1 id="org-products-page">Products</h1>
-          <p className="home-sub">{plural(products.length, "product")}. Open one to read its report, change its recipe or start a new survey.</p>
         </div>
         <span className="head-actions">
           <button type="button" className="btn btn-primary" onClick={openAdd}>Add product</button>
@@ -1299,7 +1324,10 @@ function ProductPage({ productId, tab, round, ReportView, project = null, onProj
   // Inside a project the tabs stay in the project's address (#/projects/3/recipe)
   const base = project ? `projects/${project.id}` : `products/${productId}`;
   const back = project ? ["projects", "Projects"] : ["products", "Products"];
-  const tabs = project ? [["overview", "Project"], ...TABS] : TABS;
+  const permissions = usePermissions();
+  const tabs = (project ? [["overview", "Project"], ...TABS] : TABS)
+    .filter(([key]) => !PRODUCT_TAB_MENU[key] || canOpen(PRODUCT_TAB_MENU[key], permissions));
+  const tabBlocked = Boolean(PRODUCT_TAB_MENU[tab]) && !canOpen(PRODUCT_TAB_MENU[tab], permissions);
   const [notice, setNotice] = useState(null);
   const onNotice = setNotice; // React keeps the state setter stable, so no useCallback is needed
 
@@ -1309,6 +1337,14 @@ function ProductPage({ productId, tab, round, ReportView, project = null, onProj
       <section>
         <Breadcrumb items={[{ label: back[1], onClick: () => go(back[0]) }, { label: "Product" }]} />
         <ErrorPanel text={state.error} onRetry={reload} />
+      </section>
+    );
+  }
+  if (tabBlocked) {
+    return (
+      <section>
+        <Breadcrumb items={[{ label: back[1], onClick: () => go(back[0]) }, { label: state.data?.product?.name || "Product" }]} />
+        <NoAccessNotice />
       </section>
     );
   }
@@ -1450,17 +1486,17 @@ function ProjectsPage() {
       <header className="home-head">
         <div className="page-heading">
           <h1 id="projects-title">Projects</h1>
-          <p className="home-sub">One project per product recipe, added by you: choose Add project, then the category, product and recipe to study.</p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={() => go("projects/new")}>Add project</button>
+        {canDo("fmcg.sa.projects.create") && (
+          <button type="button" className="btn btn-primary" onClick={() => go("projects/new")}>Add project</button>
+        )}
       </header>
       <div className="home-stats project-kpis">
-        {cards.map(([label, value, note], i) => (
+        {cards.map(([label, value], i) => (
           <div key={label} className={`h-stat kpi-card tone-${["brand", "pos", "teal", "act"][i]}`}>
             <KpiIcon name={["categories", "live", "analyzed", "draft"][i]} />
             <span className="h-stat-label">{label}</span>
             <span className="h-stat-value">{value}</span>
-            <span className="h-stat-note">{note}</span>
           </div>
         ))}
       </div>
@@ -1483,7 +1519,7 @@ function ProjectsPage() {
                     <th scope="col">Project</th>
                     <th scope="col" className="col-category">Category</th>
                     <th scope="col">Product</th>
-                    <th scope="col">Recipe</th>
+                    <th scope="col">Recipe Version</th>
                     <th scope="col">Status</th>
                     <th scope="col">Survey</th>
                     <th scope="col" className="col-category">Created</th>
@@ -1685,7 +1721,6 @@ function AddProjectPage({ prefill = null, resumeId = null }) {
       <header className="home-head">
         <div className="page-heading">
           <h1 id="add-project-title">Add a project</h1>
-          <p className="home-sub">Choose the product and the recipe to study: each product recipe can have one project.</p>
         </div>
       </header>
       <ol className="wizard-steps" aria-label="Steps">
@@ -1728,15 +1763,16 @@ function AddProjectPage({ prefill = null, resumeId = null }) {
               </Select>
             </div>
             <div className="field">
-              <span className="field-label" id="ap-recipe">Recipe <span className="req" aria-hidden="true">*</span></span>
-              <Select className="select" value={form.product_version} onChange={set("product_version")} disabled={!product} aria-labelledby="ap-recipe">
-                <option value="">{product ? "Choose a recipe" : "Choose a product first"}</option>
-                {(product?.versions || []).map((v) => <option key={v} value={v}>Recipe v{v}</option>)}
+              <span className="field-label" id="ap-recipe">Recipe Version <span className="req" aria-hidden="true">*</span></span>
+              {/* Always the product's current (latest) recipe, picked automatically and not changeable */}
+              <Select className="select" value={form.product_version} onChange={set("product_version")} disabled aria-labelledby="ap-recipe">
+                <option value="">{product ? "No recipe without a project" : "Choose a product first"}</option>
+                {form.product_version && <option value={form.product_version}>Recipe v{form.product_version}</option>}
               </Select>
             </div>
           </div>
           <p className="field-hint">
-            {fixedChoice ? "Category and product come from the product's setup." : "Only recipes without a project are listed: each product recipe has one project."}
+            {fixedChoice ? "Category, product and recipe come from the product's setup: the project uses the product's current recipe." : "The project uses the product's current recipe."}
           </p>
           <label className="field add-project-target">
             <span className="field-label">Total consumer responses <span className="req" aria-hidden="true">*</span></span>
@@ -1993,7 +2029,6 @@ function EditProjectPage({ projectId, focus = null }) {
       <header className="home-head">
         <div className="page-heading">
           <h1 id="edit-project-title">Edit project</h1>
-          <p className="home-sub">Change the name, description and total consumer responses. The code, category, product and recipe stay as they are.</p>
         </div>
       </header>
       <div className="add-project-grid">
@@ -2014,7 +2049,7 @@ function EditProjectPage({ projectId, focus = null }) {
           <div className="field-row is-three">
             {fixed("Category", project.category.name)}
             {fixed("Product", project.product.name)}
-            {fixed("Recipe", project.version_label)}
+            {fixed("Recipe Version", project.version_label)}
           </div>
           <label className="field add-project-target">
             <span className="field-label">Total consumer responses <span className="req">*</span></span>
@@ -2156,12 +2191,14 @@ function ProjectPage({ projectId }) {
         </div>
         <div className="org-head-actions">
           <button type="button" className="btn btn-secondary" onClick={() => go(`products/${project.product.id}`)}>Open product</button>
-          <button type="button" className="btn btn-secondary" onClick={() => go(`projects/${project.id}/edit`)}>Edit</button>
-          {plan.can_end && !project.closed && (
+          {canDo("fmcg.sa.projects.edit") && (
+            <button type="button" className="btn btn-secondary" onClick={() => go(`projects/${project.id}/edit`)}>Edit</button>
+          )}
+          {plan.can_end && !project.closed && canDo("fmcg.sa.projects.end") && (
             <button type="button" className="btn btn-secondary acct-danger" onClick={endThisProject}>End project</button>
           )}
           {/* No Delete at all once consumer feedback has come in (the server refuses it too). */}
-          {project.can_delete && (
+          {project.can_delete && canDo("fmcg.sa.projects.delete") && (
             <button type="button" className="btn btn-secondary acct-danger" onClick={removeProject}>Delete project</button>
           )}
         </div>
@@ -2172,14 +2209,15 @@ function ProjectPage({ projectId }) {
       <section className="panel project-summary">
         <MoreText className="project-desc" text={project.description} />
         <dl className="ap-facts project-facts">
-          <div><dt>Project code</dt><dd>{project.project_code}</dd></div>
-          <div><dt>Category</dt><dd>{project.category.name}{project.category.code ? ` · ${project.category.code}` : ""}</dd></div>
-          <div><dt>Product</dt><dd>{project.product.name}{project.product.is_active ? "" : " (inactive)"}</dd></div>
-          <div>
+          <div className="kpi-card tone-brand"><KpiIcon name="analyzed" /><dt>Project code</dt><dd>{project.project_code}</dd></div>
+          <div className="kpi-card tone-act"><KpiIcon name="categories" /><dt>Category</dt><dd>{project.category.name}{project.category.code ? ` · ${project.category.code}` : ""}</dd></div>
+          <div className="kpi-card tone-teal"><KpiIcon name="products" /><dt>Product</dt><dd>{project.product.name}{project.product.is_active ? "" : " (inactive)"}</dd></div>
+          <div className="kpi-card tone-violet">
+            <KpiIcon name="recipes" />
             <dt>Product version</dt>
             <dd>{project.version_label}{project.version?.saved_at ? ` · saved ${fmtDate(project.version.saved_at)}${project.version.saved_by ? ` by ${project.version.saved_by}` : ""}` : ""}</dd>
           </div>
-          <div><dt>Total consumer responses</dt><dd>{total ?? "Not set"}</dd></div>
+          <div className="kpi-card tone-pos"><KpiIcon name="responses" /><dt>Total consumer responses</dt><dd>{total ?? "Not set"}</dd></div>
         </dl>
       </section>
 
@@ -2459,7 +2497,7 @@ function ReportTab({ product, rounds, round, ReportView }) {
           </span>
         </div>
       </div>
-      <ReportView report={report} product={{ ...product, name: `${product.name} · Survey ${r.number}` }} forClient />
+      <ReportView report={report} product={{ ...product, name: `${product.name} · Survey ${r.number}` }} survey={r} rounds={rounds} forClient />
     </>
   );
 }
@@ -2657,10 +2695,10 @@ function RoundsSection({ product, detail, onStart, onChanged, onNotice, base = `
                 {r.rating != null && (
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => go(`${base}/report/${r.number}`)}>Open report</button>
                 )}
-                {r.status === "live" && (
+                {r.status === "live" && canDo("fmcg.sa.rounds.end") && (
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => end(r)} disabled={busy}>End survey</button>
                 )}
-                {r.number === latestNumber && !r.done && (
+                {r.number === latestNumber && !r.done && canDo("fmcg.sa.rounds.delete") && (
                   <button type="button" className="btn btn-secondary btn-sm acct-danger" onClick={() => remove(r)} disabled={busy}
                     title="Started by mistake? A survey can be deleted while it has no responses.">Delete</button>
                 )}
@@ -2745,7 +2783,7 @@ export function KickOffDialog({ project, plan, onClose, onStarted }) {
     }
   };
   return (
-    <Modal
+    <Modal icon="launch"
       title={`Kick off ${project.project_code}?`}
       subtitle={`${project.product.name} · Recipe v${project.product_version} · ${plan.target}${plan.total_target ? ` of ${plan.total_target}` : ""} consumers from ${plural(plan.plans.length, "survey plan")}.`}
       onClose={onClose}
@@ -2852,7 +2890,6 @@ export function CompareSection({ product, rounds, base = `products/${product.id}
               </tbody>
             </table>
           </div>
-          <p className="field-hint">Each column is one survey's own responses; surveys of the same recipe are never merged.</p>
         </section>
       </>
     );
@@ -2985,7 +3022,6 @@ function UpdatesPage({ onSeen }) {
       <header className="home-head">
         <div className="page-heading">
           <h1 id="org-updates-page">Updates</h1>
-          <p className="home-sub">Everything that happened on your products, newest first.</p>
         </div>
       </header>
       {state.loading && !state.data ? (

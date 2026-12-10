@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { lettersOnly } from "../services/text";
 import Modal from "./Modal";
-import { addTeamMember, getMemberProducts, resetMemberPassword, saveMemberProducts, signOutMember, updateTeamMember } from "../services/teamApi";
+import { addTeamMember, getMemberProducts, resetMemberPassword, retryIacSync, saveMemberProducts, signOutMember, updateTeamMember } from "../services/teamApi";
+import IacSyncBadge from "./IacSyncBadge";
 import { confirmDialog } from "./ConfirmDialog";
 import { listProducts } from "../services/catalogAdminApi";
 import { API_BASE_URL } from "../config";
 import Select from "./Select";
+import { useCan } from "../services/permissions";
 
 /*
   Team: the admin creates each executive's login, then shares it with them.
@@ -107,11 +109,8 @@ export function AddMemberDialog({ onClose, onAdded }) {
   };
 
   return (
-    <Modal
+    <Modal icon="person"
       title={form.role === "admin" ? "Add admin" : "Add team member"}
-      subtitle={form.role === "admin"
-        ? "Create their login. Admins sign in to this dashboard (and the app) with this mobile number or email and password."
-        : "Create their login. They sign in to the mobile app with this mobile number and password."}
       onClose={onClose}
       footer={
         <>
@@ -208,9 +207,8 @@ export function EditMemberDialog({ member, onClose, onSaved }) {
     }
   };
   return (
-    <Modal
+    <Modal icon="edit"
       title={`Edit ${member.name}`}
-      subtitle="Their details and sign-in mobile number. The password stays the same (use Reset password to change it)."
       onClose={onClose}
       footer={<>
         <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
@@ -266,7 +264,7 @@ export function CredentialsDialog({ member, password, linked, onClose, reset = f
     }
   };
   return (
-    <Modal
+    <Modal icon="person"
       title={reset ? "New password set" : `${member.name} is in the team`}
       subtitle="Share these login details with them. The password isn't shown again."
       onClose={onClose}
@@ -311,7 +309,7 @@ export function ResetPasswordDialog({ member, onClose, onDone }) {
     }
   };
   return (
-    <Modal
+    <Modal icon="key"
       title={`Reset ${member.name}'s password`}
       subtitle="Their old password stops working. Give them the new one."
       onClose={onClose}
@@ -392,9 +390,8 @@ export function AssignProductsDialog({ member, team = [], onClose, onSaved }) {
 
   const first = firstName(member.name);
   return (
-    <Modal
+    <Modal icon="product"
       title={`What can ${member.name} survey?`}
-      subtitle={`Tick the products ${first} surveys.`}
       onClose={onClose}
       footer={
         <>
@@ -464,6 +461,7 @@ export function AssignProductsDialog({ member, team = [], onClose, onSaved }) {
 export function AdminsPanel({ users = [], meId, onChanged, onNotice, onCredentials, onEdit, onDelete }) {
   const admins = users.filter((u) => u.role === "admin").sort((a, b) => a.name.localeCompare(b.name));
   const [busy, setBusy] = useState(null);
+  const { can } = useCan(); // actions iAppsControl allows (all of them unless it enforces permissions)
   const run = async (id, work, done) => {
     setBusy(id);
     try {
@@ -537,22 +535,30 @@ export function AdminsPanel({ users = [], meId, onChanged, onNotice, onCredentia
                       </div>
                     </td>
                     <td><span className="team-line">{when(u.last_login_at) || "Never signed in"}</span></td>
-                    <td><span className={`status-chip ${u.is_active ? "is-ok" : "is-neg"}`}>{u.is_active ? "Active" : "Disabled"}</span></td>
+                    <td>
+                      <span className={`status-chip ${u.is_active ? "is-ok" : "is-neg"}`}>{u.is_active ? "Active" : "Disabled"}</span>
+                      <IacSyncBadge sync={u.iac_sync}
+                        onRetry={() => run(u.id, () => retryIacSync(u.id), `${u.name} is being copied to iAppsControl again.`)} />
+                    </td>
                     <td className="cell-action">
                       <div className="team-actions icon-actions">
-                        {onEdit && (
+                        {onEdit && can("fmcg.team.edit") && (
                           <button type="button" className="icon-action" title="Edit details" aria-label={`Edit ${u.name}`}
                             onClick={() => onEdit(u)}>{icon("M4 20h4l10.5-10.5a2.1 2.1 0 0 0-4-4L4 16v4zM13.5 6.5l4 4")}</button>
                         )}
                         <button type="button" className="icon-action" title="Reset password" aria-label={`Reset ${u.name}'s password`}
                           disabled={busy === u.id} onClick={() => reset(u)}>{icon("M11 12l8-8M16 7l2 2M14 9l2 2M8 19a4 4 0 1 0 0-8 4 4 0 0 0 0 8z")}</button>
-                        <button type="button" className="icon-action" title="Sign out everywhere" aria-label={`Sign ${u.name} out everywhere`}
-                          disabled={busy === u.id} onClick={() => signOut(u)}>{icon("M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 16l4-4-4-4M19 12H9")}</button>
-                        <button type="button" className={`icon-action${u.is_active ? " is-warn" : " is-good"}`} title={me ? "You can't disable your own account" : u.is_active ? "Disable" : "Reactivate"}
-                          aria-label={`${u.is_active ? "Disable" : "Reactivate"} ${u.name}`} disabled={me || busy === u.id} onClick={() => toggle(u)}>
-                          {icon("M12 3v8M7.5 6.2a7 7 0 1 0 9 0")}
-                        </button>
-                        {onDelete && (
+                        {can("fmcg.team.sign_out") && (
+                          <button type="button" className="icon-action" title="Sign out everywhere" aria-label={`Sign ${u.name} out everywhere`}
+                            disabled={busy === u.id} onClick={() => signOut(u)}>{icon("M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 16l4-4-4-4M19 12H9")}</button>
+                        )}
+                        {can("fmcg.team.edit") && (
+                          <button type="button" className={`icon-action${u.is_active ? " is-warn" : " is-good"}`} title={me ? "You can't disable your own account" : u.is_active ? "Disable" : "Reactivate"}
+                            aria-label={`${u.is_active ? "Disable" : "Reactivate"} ${u.name}`} disabled={me || busy === u.id} onClick={() => toggle(u)}>
+                            {icon("M12 3v8M7.5 6.2a7 7 0 1 0 9 0")}
+                          </button>
+                        )}
+                        {onDelete && can("fmcg.team.delete") && (
                           <button type="button" className="icon-action is-danger" title={me ? "You can't delete your own account" : "Delete"}
                             aria-label={`Delete ${u.name}`} disabled={me || busy === u.id} onClick={() => onDelete(u)}>
                             {icon("M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3")}

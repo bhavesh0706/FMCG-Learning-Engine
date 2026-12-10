@@ -29,6 +29,7 @@ from typing import Optional, Set
 from sqlalchemy.orm import Session
 
 from app.database.models import Product, ProductAssignment, SurveyRound, User
+from app.services.acting_role import role_of
 
 LIVE = "live"
 # Surveys recorded offline while a round was live may upload a little later.
@@ -92,7 +93,7 @@ def _people_by_round(db: Session, round_ids) -> dict:
 
 def visible_product_ids(db: Session, user) -> Optional[Set[int]]:
     """Products this person may see. None = no restriction (Super Admin)."""
-    role = getattr(user, "role", None)
+    role = role_of(user)  # "admin" while an admin page given in iAppsControl is used (acting_role.py)
     if user is None or role == "client":
         return None
     if role == "admin":
@@ -122,7 +123,7 @@ def round_for_survey(db: Session, user, product_id: int) -> Optional[SurveyRound
     it. A survey recorded offline during a round may still upload within
     LATE_UPLOAD_GRACE after the round closed (if that round was theirs).
     """
-    role = getattr(user, "role", None)
+    role = role_of(user)  # "admin" while an admin page given in iAppsControl is used (acting_role.py)
     if user is None or role == "client" or not getattr(user, "is_active", 1):
         return None
     current = current_round_of(db, product_id)

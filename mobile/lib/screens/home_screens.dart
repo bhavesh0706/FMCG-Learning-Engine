@@ -365,6 +365,39 @@ class MobileHomePage extends StatelessWidget {
   }
 }
 
+/// Newest project first: by the plan's start date (latest at the top), undated ones last (web: RoleTodo.jsx newestFirst).
+List<Map<String, dynamic>> newestFirst(List<Map<String, dynamic>> plans) => [...plans]
+  ..sort((a, b) {
+    final byStart = '${b['start_date'] ?? ''}'.compareTo('${a['start_date'] ?? ''}');
+    return byStart != 0 ? byStart : '${a['product_name'] ?? ''}'.compareTo('${b['product_name'] ?? ''}');
+  });
+
+/// A project's timeline: how far [today] is from its start to its end (0–1), or null without both dates.
+double? timelineProgress(Map<String, dynamic> p, DateTime today) {
+  final start = DateTime.tryParse('${p['start_date'] ?? ''}');
+  final end = DateTime.tryParse('${p['end_date'] ?? p['due_date'] ?? ''}');
+  if (start == null || end == null || end.isBefore(start)) return null;
+  final span = end.difference(start).inMinutes;
+  if (span <= 0) return today.isBefore(start) ? 0 : 1;
+  return (today.difference(start).inMinutes / span).clamp(0.0, 1.0);
+}
+
+/// The words at the end of a project's timeline (web: RoleTodo.jsx timelineStatus):
+/// "21 days left", "Last day", "Starts in 2 days" or "Ended 30 Nov". Kind: 0 running, 1 soon / not started, 2 ended.
+(String, int)? timelineStatus(Map<String, dynamic> p, DateTime now, String Function(dynamic) day) {
+  final start = DateTime.tryParse('${p['start_date'] ?? ''}');
+  final end = DateTime.tryParse('${p['end_date'] ?? p['due_date'] ?? ''}');
+  if (start == null || end == null || end.isBefore(start)) return null;
+  final today = DateTime(now.year, now.month, now.day);
+  final left = DateTime(end.year, end.month, end.day).difference(today).inDays;
+  final startsIn = DateTime(start.year, start.month, start.day).difference(today).inDays;
+  String days(int n) => '$n day${n == 1 ? '' : 's'}';
+  if (startsIn > 0) return (startsIn == 1 ? 'Starts tomorrow' : 'Starts in ${days(startsIn)}', 1);
+  if (left < 0) return ('Ended ${day(p['end_date'] ?? p['due_date'])}', 2);
+  if (left == 0) return ('Last day', 1);
+  return ('${days(left)} left', left <= 3 ? 1 : 0);
+}
+
 /// Home: "Assigned to you", the survey person's to-do like the Super Admin's "Complete your setup"
 /// (web: RoleTodo.jsx AssignedToYou). Projects kicked off with plans assigned to this person, and how
 /// many responses are still theirs to take. From the downloaded copy, so it works offline too.
@@ -386,7 +419,7 @@ class _AssignedToYouState extends State<_AssignedToYou> {
 
   Future<void> _load() async {
     try {
-      final plans = await OfflineCatalog.myActionPlans();
+      final plans = newestFirst(await OfflineCatalog.myActionPlans());
       if (mounted) setState(() => _plans = plans);
     } catch (_) {
       // nothing downloaded yet and offline: the section stays hidden
@@ -424,6 +457,7 @@ class _AssignedToYouState extends State<_AssignedToYou> {
     final finished = left == 0;
     final cities = (p['cities'] is List ? (p['cities'] as List) : const []).map((c) => '$c').toList();
     final until = _day(p['due_date'] ?? p['end_date']);
+    final timeline = timelineProgress(p, DateTime.now());
     final title = project.isEmpty ? '${p['product_name'] ?? ''}' : '${project['code']} · ${project['name']}';
     void take() => openSurvey(context,
         product: RecentProduct(
@@ -480,10 +514,61 @@ class _AssignedToYouState extends State<_AssignedToYou> {
                 [
                   target > 0 ? '$done of $target responses taken${finished ? '' : ' · $left to go'}' : '$done responses taken',
                   cities.isEmpty ? 'any city' : cities.join(', '),
-                  if (until.isNotEmpty) 'until $until',
+                  if (until.isNotEmpty && timeline == null) 'until $until',
                 ].join(' · '),
                 style: TextStyle(fontSize: 12.5, color: AppColors.muted),
               ),
+              // The project's timeline: start → end, with today marked
+              if (timeline != null) ...[
+                const SizedBox(height: 8),
+                Builder(builder: (context) {
+                  final st = timelineStatus(p, DateTime.now(), _day);
+                  final tone = st == null || st.$2 == 0 ? AppColors.brand : st.$2 == 1 ? AppColors.warn : AppColors.neg;
+                  final soft = st == null || st.$2 == 0 ? AppColors.brandSoft : st.$2 == 1 ? AppColors.warnSoft : AppColors.negSoft;
+                  final running = st != null && !st.$1.startsWith('Starts') && !st.$1.startsWith('Ended');
+                  return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (running) const SizedBox(height: 8), // room for "Today" above the dot
+                Row(children: [
+                  Text(_day(p['start_date']), style: TextStyle(fontSize: 11.5, color: AppColors.muted)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: LayoutBuilder(builder: (context, box) {
+                      final x = box.maxWidth * timeline;
+                      return SizedBox(
+                        height: 12,
+                        child: Stack(clipBehavior: Clip.none, alignment: Alignment.centerLeft, children: [
+                          Container(height: 6, decoration: BoxDecoration(color: AppColors.line, borderRadius: BorderRadius.circular(99))),
+                          Container(width: x, height: 6, decoration: BoxDecoration(color: tone.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(99))),
+                          Positioned(
+                            left: (x - 5).clamp(0.0, box.maxWidth - 10),
+                            child: Container(width: 10, height: 10, decoration: BoxDecoration(color: tone, shape: BoxShape.circle)),
+                          ),
+                          // "Today" above the dot while the project is running
+                          if (running)
+                            Positioned(
+                              left: (x - 16).clamp(0.0, box.maxWidth - 32),
+                              top: -13,
+                              child: SizedBox(width: 32, child: Text('Today', textAlign: TextAlign.center,
+                                  style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: tone))),
+                            ),
+                        ]),
+                      );
+                    }),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(_day(p['end_date'] ?? p['due_date']), style: TextStyle(fontSize: 11.5, color: AppColors.muted)),
+                ]),
+                if (st != null) ...[
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(color: soft, borderRadius: BorderRadius.circular(99)),
+                    child: Text(st.$1, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: tone)),
+                  ),
+                ],
+                  ]);
+                }),
+              ],
               if (!finished) ...[
                 const SizedBox(height: 8),
                 Align(alignment: Alignment.centerRight, child: FilledButton(onPressed: take, child: const Text('Take responses'))),

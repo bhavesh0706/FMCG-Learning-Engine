@@ -829,9 +829,24 @@ def category_codes_unique() -> None:
 
 
 def plan_codes() -> None:
-    """Existing survey plans get their PLA### code once: numbered within their project (or, without
-    a project, within their product and recipe version), oldest first. Safe to repeat."""
+    """Existing survey plans get their PLAN-### code once: numbered within their project (or, without
+    a project, within their product and recipe version), oldest first. Plans coded in the older
+    PLA### form become PLAN-### (same number), and so does a plan's name when it was its code.
+    Safe to repeat."""
     from collections import defaultdict
+
+    renamed = 0
+    with engine.begin() as conn:
+        for rid, code, name in conn.execute(text("SELECT record_no, plan_code, name FROM action_plans "
+                                                 "WHERE plan_code LIKE 'PLA%' AND plan_code NOT LIKE 'PLAN-%'")).all():
+            if not code[3:].isdigit():
+                continue
+            new = f"PLAN-{int(code[3:]):03d}"
+            conn.execute(text("UPDATE action_plans SET plan_code = :c, name = CASE WHEN name = :old THEN :c ELSE name END "
+                              "WHERE record_no = :r"), {"c": new, "old": code, "r": rid})
+            renamed += 1
+    if renamed:
+        print(f"Database updated: {renamed} survey plan code(s) changed to the PLAN-001 form")
 
     with engine.begin() as conn:
         rows = conn.execute(text("SELECT record_no, project_id, product_id, recipe_version, plan_code FROM action_plans "
@@ -839,8 +854,8 @@ def plan_codes() -> None:
         used, todo = defaultdict(set), []
         for rid, project, product, version, code in rows:
             scope = ("j", project) if project else ("p", product, version)
-            if code and code.startswith("PLA") and code[3:].isdigit():
-                used[scope].add(int(code[3:]))
+            if code and code.startswith("PLAN-") and code[5:].isdigit():
+                used[scope].add(int(code[5:]))
             else:
                 todo.append((rid, scope))
         for rid, scope in todo:
@@ -848,6 +863,6 @@ def plan_codes() -> None:
             while n in used[scope]:
                 n += 1
             used[scope].add(n)
-            conn.execute(text("UPDATE action_plans SET plan_code = :c WHERE record_no = :r"), {"c": f"PLA{n:03d}", "r": rid})
+            conn.execute(text("UPDATE action_plans SET plan_code = :c WHERE record_no = :r"), {"c": f"PLAN-{n:03d}", "r": rid})
     if todo:
-        print(f"Database updated: {len(todo)} survey plan(s) got a plan code (PLA001, PLA002 ... per project)")
+        print(f"Database updated: {len(todo)} survey plan(s) got a plan code (PLAN-001, PLAN-002 ... per project)")

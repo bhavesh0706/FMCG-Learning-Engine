@@ -800,11 +800,9 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
     <section className="survey" aria-labelledby="survey-title" data-enter-scope>
       <header className="survey-head">
         <h1 id="survey-title">Take survey</h1>
-        <p className="survey-sub">
-          {product && step > 0
-            ? `${product.name}${versionLabel(product) ? ` · ${versionLabel(product)}` : ""}`
-            : "Product, respondent and answers here; the customer's recording comes next."}
-        </p>
+        {product && step > 0 && (
+          <p className="survey-sub">{`${product.name}${versionLabel(product) ? ` · ${versionLabel(product)}` : ""}`}</p>
+        )}
       </header>
 
       <ol className="stepper" aria-label="Survey progress">

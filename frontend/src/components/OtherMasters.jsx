@@ -5,6 +5,7 @@ import Modal from "./Modal";
 import Select from "./Select";
 import KpiIcon from "./KpiIcon";
 import { confirmDialog } from "./ConfirmDialog";
+import { useCan } from "../services/permissions";
 import {
   addMasterValue, createMasterTable, deleteMasterTable, deleteMasterValue, listMasterTables, listMasterValues, masterError,
   updateMasterTable, updateMasterValue,
@@ -61,7 +62,7 @@ function TableDialog({ table, onClose, onSaved }) {
     }
   };
   return (
-    <Modal title={table ? `Edit “${table.name}”` : "Create master table"} subtitle={table ? "Change its details and what people may do with it." : "A new list of values people can pick from in the app."}
+    <Modal icon="master" title={table ? `Edit “${table.name}”` : "Create master table"}
       onClose={onClose}
       footer={<>
         <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
@@ -145,7 +146,7 @@ function ValueDialog({ table, value, parentOptions, onClose, onSaved }) {
     }
   };
   return (
-    <Modal title={value ? `Edit “${value.code}”` : `Add a value to ${table.name}`} subtitle={value ? `A value of ${table.name}` : "It appears in every list that uses this table."} onClose={onClose}
+    <Modal icon="master" title={value ? `Edit “${value.code}”` : `Add a value to ${table.name}`} onClose={onClose}
       footer={<>
         <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
         <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
@@ -177,7 +178,6 @@ function ValueDialog({ table, value, parentOptions, onClose, onSaved }) {
               <span className="field-label">Value description</span>
               <input className="input" value={form.description} maxLength={255} autoFocus={Boolean(value)} placeholder="e.g. Fixed"
                 onChange={(e) => setForm({ ...form, description: e.target.value })} />
-              <span className="field-hint">What people see in lists.</span>
             </label>
           </div>
         </section>
@@ -279,13 +279,17 @@ function Pager({ total, page, pages, size, onSize, onPage }) {
 }
 
 export default function OtherMasters() {
+  const { can } = useCan(); // actions iAppsControl allows (all of them unless it enforces permissions)
+  // Values of the built-in lists (LOV) and of other tables are separate actions there
+  const canAddValue = can("fmcg.masters.value_add") || can("fmcg.masters.lov_add");
+  const canEditValue = can("fmcg.masters.value_edit") || can("fmcg.masters.lov_edit");
   const [tables, setTables] = useState(null);
   const [error, setError] = useState("");
   const [q, setQ] = useState("");
   const [selectedId, setSelectedId] = useState(null);
   const [detail, setDetail] = useState(null); // { table, values, parent_options }
   const [dialog, setDialog] = useState(null);
-  const [notice, setNotice] = useState("");
+  const [, setNotice] = useState(""); // success messages are no longer shown
   const [vq, setVq] = useState(""); // search in the selected table's values
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(() => {
@@ -389,19 +393,14 @@ export default function OtherMasters() {
       <header className="home-head">
         <div className="page-heading">
           <h1 id="om-title">Master</h1>
-          <p className="home-sub">The lookup tables behind every list in the app, and their values.</p>
         </div>
         <div className="catalog-head-actions">
-          <button type="button" className="btn btn-primary" onClick={() => setDialog({ type: "table" })}>Create table</button>
+          {can("fmcg.masters.table_create") && (
+            <button type="button" className="btn btn-primary" onClick={() => setDialog({ type: "table" })}>Create table</button>
+          )}
         </div>
       </header>
 
-      {notice && (
-        <p className="alert alert-ok org-notice" role="status">
-          <span>{notice}</span>
-          <button type="button" className="link-btn" onClick={() => setNotice("")}>Dismiss</button>
-        </p>
-      )}
       {error && (
         <div className="catalog-notice is-error" role="alert">
           <span>{error}</span>
@@ -450,7 +449,9 @@ export default function OtherMasters() {
               {!shown.length && <li className="muted small">No tables match “{q}”.</li>}
             </ul>
           )}
-          <button type="button" className="sidebar-add" onClick={() => setDialog({ type: "table" })}>+ Create table</button>
+          {can("fmcg.masters.table_create") && (
+            <button type="button" className="sidebar-add" onClick={() => setDialog({ type: "table" })}>+ Create table</button>
+          )}
         </aside>
 
         <section className="panel catalog-main" aria-labelledby="om-table-title">
@@ -472,10 +473,16 @@ export default function OtherMasters() {
                   </p>
                 </div>
                 <div className="catalog-main-actions">
-                  <button type="button" className="btn btn-primary btn-sm" disabled={Boolean(addProblem)} title={addProblem}
-                    onClick={() => setDialog({ type: "value" })}>Add value</button>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDialog({ type: "table", table: t })}>Edit table</button>
-                  <button type="button" className="btn btn-danger btn-sm" onClick={askDeleteTable}>Delete table</button>
+                  {canAddValue && (
+                    <button type="button" className="btn btn-primary btn-sm" disabled={Boolean(addProblem)} title={addProblem}
+                      onClick={() => setDialog({ type: "value" })}>Add value</button>
+                  )}
+                  {can("fmcg.masters.table_edit") && (
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDialog({ type: "table", table: t })}>Edit table</button>
+                  )}
+                  {can("fmcg.masters.table_delete") && (
+                    <button type="button" className="btn btn-danger btn-sm" onClick={askDeleteTable}>Delete table</button>
+                  )}
                 </div>
               </div>
               {addProblem && <p className="field-hint om-why">New values can't be added: {addProblem}</p>}
@@ -524,14 +531,18 @@ export default function OtherMasters() {
                           <td><span className={`status-chip ${v.is_active ? "is-ok" : "is-neutral"}`}>{v.is_active ? "Active" : "Inactive"}</span></td>
                           <td className="muted small">{fmt(v.mod_at || v.created_at)}{(v.mod_by || v.created_by) ? ` · ${v.mod_by || v.created_by}` : ""}</td>
                           <td className="om-row-actions">
-                            <button type="button" className="link-btn" disabled={Boolean(editProblem)} title={editProblem}
-                              onClick={() => setDialog({ type: "value", value: v })}>Edit</button>
-                            {(
+                            {canEditValue && (
+                              <button type="button" className="link-btn" disabled={Boolean(editProblem)} title={editProblem}
+                                onClick={() => setDialog({ type: "value", value: v })}>Edit</button>
+                            )}
+                            {canEditValue && (
                               <button type="button" className="link-btn" disabled={Boolean(editProblem)} title={editProblem}
                                 onClick={() => toggleValue(v)}>{v.is_active ? "Deactivate" : "Activate"}</button>
                             )}
-                            <button type="button" className="link-btn danger-link" disabled={Boolean(editProblem)} title={editProblem || v.delete_problem || "Delete"}
-                              onClick={() => deleteValue(v)}>Delete</button>
+                            {can("fmcg.masters.value_delete") && (
+                              <button type="button" className="link-btn danger-link" disabled={Boolean(editProblem)} title={editProblem || v.delete_problem || "Delete"}
+                                onClick={() => deleteValue(v)}>Delete</button>
+                            )}
                           </td>
                         </tr>
                       ))}

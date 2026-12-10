@@ -64,7 +64,7 @@ body {
   }
 
   .brand-name {
-    font-size: 15px;
+    font-size: 18px;
   }
 
   /* The bell sits in the row again (App.css moved it absolutely for the old two-row bar) */
@@ -842,24 +842,23 @@ body {
     display: none;
   }
 
-  /* Catalog setup cards, two per row: the icon sits above the text so words don't wrap
-     into a narrow column */
+  /* Catalog setup cards: same phone sizes as the number cards below */
   .setup-step.kpi-card {
-    flex-direction: column;
-    gap: 10px;
-    padding: 14px;
+    padding: 14px 56px 14px 14px;
   }
-  .setup-step.kpi-card .kpi-icon {
-    width: 36px;
-    height: 36px;
+  .setup-step.kpi-card > .kpi-icon {
+    top: 12px;
+    right: 12px;
+    width: 34px;
+    height: 34px;
     border-radius: 10px;
   }
-  .setup-step.kpi-card .kpi-icon svg {
+  .setup-step.kpi-card > .kpi-icon svg {
     width: 18px;
     height: 18px;
   }
   .kpi-number {
-    font-size: 24px !important;
+    font-size: 26px !important;
   }
 
   /* KPI number cards: smaller icon tile on phones */

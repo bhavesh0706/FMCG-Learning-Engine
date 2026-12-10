@@ -37,7 +37,9 @@ import {
   restoreSurvey,
 } from "./services/productFeedbackApi";
 import RejectSurveyDialog from "./components/RejectSurveyDialog";
-import { deleteTeamMember, getTeam, signOutMember, updateTeamMember } from "./services/teamApi";
+import { deleteTeamMember, getTeam, retryIacSync, signOutMember, updateTeamMember } from "./services/teamApi";
+import IacSyncBadge from "./components/IacSyncBadge";
+import { PAGE_MENU, canDo, menuLabel, menuNav, setCurrentMenu, staffPages, useCan, usePermissions } from "./services/permissions";
 import ActivityLog from "./components/ActivityLog";
 import CatalogPage from "./components/CatalogPage";
 import AdminProjects from "./components/AdminProjects";
@@ -47,7 +49,8 @@ import NotificationBell from "./components/NotificationBell";
 import Sidebar from "./components/Sidebar";
 import { useSidebarCollapsed, useWideScreen } from "./services/sidebarState";
 import OtherMasters from "./components/OtherMasters";
-import { buildClientSections, clientHeadline, downloadConsolidatedPdf, normalizeNarrative } from "./services/consolidatedReportPdf";
+import { buildClientSections, clientHeadline, normalizeNarrative } from "./services/consolidatedReportPdf";
+import { downloadDesignedReport } from "./services/consolidatedReportDesigned";
 import axios from "axios";
 import { AddMemberDialog, AdminsPanel, CredentialsDialog, EditMemberDialog, ResetPasswordDialog } from "./components/TeamDialogs";
 import ProductChecks from "./components/ProductChecks";
@@ -909,11 +912,6 @@ function InsightsPanel({ insights, counts, hasSummary }) {
 
       {!hasSummary && <p className="empty">No summary was returned for this video.</p>}
 
-      <p className="footnote">
-        {insights.derived
-          ? "Liked and issue points are taken from the customer feedback found in each part."
-          : "Praise and issue tags are based on keywords in the transcript."}
-      </p>
     </article>
   );
 }
@@ -966,7 +964,6 @@ function HistoryList({ items, loading, error, onOpen, onRefresh, onAnalyze }) {
         <div>
           <p className="eyebrow">Admin</p>
           <h1>Survey history</h1>
-          <p className="history-subtitle">Every customer feedback video analyzed so far, with its summary, parts and transcript.</p>
         </div>
         <div className="history-header-actions">
           <button type="button" className="btn btn-secondary" onClick={onRefresh} disabled={loading}>
@@ -1258,7 +1255,7 @@ export function FeedbackDetail({ record, onBack, onRecordUpdated, readOnly = fal
         </div>
         <div className="results-actions">
           <SentimentPill sentiment={sentiment} />
-          {!readOnly && (
+          {!readOnly && canDo("fmcg.history.reanalyze") && (
             <button
               type="button"
               className="btn btn-secondary"
@@ -1946,9 +1943,6 @@ function HomeDashboard({
       <header className="home-head">
         <div className="page-heading">
           <h1 id="home-title">Overview</h1>
-          <p className="home-sub">
-            {canSurvey ? "Track every product's field feedback and start new surveys." : "Every product's field feedback and its consolidated report."}
-          </p>
         </div>
         {canSurvey && (
           <button type="button" className="btn btn-primary" onClick={() => onNewSurvey(null)}>
@@ -1986,7 +1980,6 @@ function HomeDashboard({
           <KpiIcon name="analyzed" />
           <span className="h-stat-label">Feedback analyzed</span>
           <span className="h-stat-value">{surveyStats ? formatCount(analyzedCount) : "…"}</span>
-          <span className="h-stat-note">customer surveys with a finished analysis</span>
         </div>
         <div className={`h-stat kpi-card ${products.length && withFeedback.length === products.length ? "tone-pos" : "tone-act"}`}>
           <KpiIcon name="coverage" />
@@ -2332,11 +2325,6 @@ function ProductHistory({ onOpenProduct, onOpenUnlinked, onOpenFeedback, tab = "
       <header className="home-head">
         <div className="page-heading">
           <h1 id="history-title">Survey history</h1>
-          <p className="home-sub">
-            {tab === "products"
-              ? "Grouped by product. Open one to see each customer's feedback and the consolidated report."
-              : "Every analyzed survey from every product, newest first."}
-          </p>
         </div>
       </header>
 
@@ -2517,12 +2505,13 @@ const TEAM_FILTERS = {
 };
 
 function TeamPage() {
+  const { can } = useCan(); // actions iAppsControl allows (all of them unless it enforces permissions)
   const [tab, setTab] = useState("members"); // "members" | "admins" | "activity"
   const [data, setData] = useState({ loading: true, error: "", users: [] });
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState("all");
   const [saving, setSaving] = useState({});
-  const [notice, setNotice] = useState("");
+  const [, setNotice] = useState(""); // success messages are no longer shown
   const [dialog, setDialog] = useState(null); // { type: "add" | "credentials" | "reset" | "products", member?, password?, linked? }
   const [productNames, setProductNames] = useState({}); // id -> name, for the Products column
   const [liveIds, setLiveIds] = useState([]); // products with a live round (the Super Admin started it)
@@ -2623,6 +2612,17 @@ function TeamPage() {
     }
   };
 
+  // Copy an account to iAppsControl again (only shown while the backend's iAppsControl sync is on).
+  const retrySync = async (user) => {
+    try {
+      await retryIacSync(user.id);
+      setNotice(`${user.name} is being copied to iAppsControl again.`);
+    } catch (err) {
+      setNotice(err?.response?.data?.detail || `Couldn't retry ${user.name}. Try again.`);
+    }
+    load({ silent: true });
+  };
+
   // Delete a member's account. Their surveys, reports and recordings stay, under their name.
   const deleteMember = async (user) => {
     const surveys = user.stats?.total || 0;
@@ -2658,8 +2658,8 @@ function TeamPage() {
   const TABS = [
     ["members", "Survey persons", people.length],
     ["admins", "Admins", admins.length],
-    ["activity", "Activity log", null],
-  ];
+    can("fmcg.team.audit") && ["activity", "Activity log", null],
+  ].filter(Boolean);
   const icon = (d) => <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d={d} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 
   return (
@@ -2667,14 +2667,15 @@ function TeamPage() {
       <header className="home-head">
         <div className="page-heading">
           <h1 id="team-title">Team</h1>
-          <p className="home-sub">The people who survey consumers and the admins who manage them.</p>
         </div>
         <div className="catalog-head-actions">
           <button type="button" className="icon-action team-refresh" onClick={() => load()} disabled={data.loading}
             title="Refresh" aria-label="Refresh the team">
             {icon("M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6")}
           </button>
-          <button type="button" className="btn btn-primary" onClick={() => setDialog({ type: "add" })}>Add team member</button>
+          {can("fmcg.team.create") && (
+            <button type="button" className="btn btn-primary" onClick={() => setDialog({ type: "add" })}>Add team member</button>
+          )}
         </div>
       </header>
 
@@ -2686,11 +2687,6 @@ function TeamPage() {
         ))}
       </div>
 
-      {notice && (
-        <p className="team-notice" role="status" onAnimationEnd={() => setNotice("")} key={notice}>
-          {notice}
-        </p>
-      )}
 
       {tab === "activity" && <ActivityLog />}
       {tab === "admins" && !data.loading && (
@@ -2772,24 +2768,35 @@ function TeamPage() {
                         </span>
                       </td>
                       <td>
-                        <Switch checked={!!u.can_view_history} disabled={saving[u.id]} label={`Survey history for ${u.name}`}
+                        <Switch checked={!!u.can_view_history} disabled={saving[u.id] || !can("fmcg.team.edit")} label={`Survey history for ${u.name}`}
                           onChange={(v) => change(u, { can_view_history: v }, v ? `${u.name} can now see their survey history in the app.` : `${u.name} now sees only their own numbers.`)} />
                       </td>
-                      <td><span className={`status-chip ${u.is_active ? "is-ok" : "is-neg"}`}>{u.is_active ? "Active" : "Disabled"}</span></td>
+                      <td>
+                        <span className={`status-chip ${u.is_active ? "is-ok" : "is-neg"}`}>{u.is_active ? "Active" : "Disabled"}</span>
+                        <IacSyncBadge sync={u.iac_sync} onRetry={() => retrySync(u)} />
+                      </td>
                       <td className="cell-action">
                         <div className="team-actions icon-actions">
-                          <button type="button" className="icon-action" title="Edit details" aria-label={`Edit ${u.name}`}
-                            onClick={() => setDialog({ type: "edit", member: u })}>{icon("M4 20h4l10.5-10.5a2.1 2.1 0 0 0-4-4L4 16v4zM13.5 6.5l4 4")}</button>
+                          {can("fmcg.team.edit") && (
+                            <button type="button" className="icon-action" title="Edit details" aria-label={`Edit ${u.name}`}
+                              onClick={() => setDialog({ type: "edit", member: u })}>{icon("M4 20h4l10.5-10.5a2.1 2.1 0 0 0-4-4L4 16v4zM13.5 6.5l4 4")}</button>
+                          )}
                           <button type="button" className="icon-action" title="Reset password" aria-label={`Reset ${u.name}'s password`}
                             onClick={() => setDialog({ type: "reset", member: u })}>{icon("M11 12l8-8M16 7l2 2M14 9l2 2M8 19a4 4 0 1 0 0-8 4 4 0 0 0 0 8z")}</button>
-                          <button type="button" className="icon-action" title="Sign out everywhere" aria-label={`Sign ${u.name} out everywhere`}
-                            disabled={saving[u.id]} onClick={() => signOutEverywhere(u)}>{icon("M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 16l4-4-4-4M19 12H9")}</button>
-                          <button type="button" className={`icon-action${u.is_active ? " is-warn" : " is-good"}`} title={u.is_active ? "Disable" : "Reactivate"}
-                            aria-label={`${u.is_active ? "Disable" : "Reactivate"} ${u.name}`} disabled={saving[u.id]} onClick={() => toggleActive(u)}>
-                            {icon("M12 3v8M7.5 6.2a7 7 0 1 0 9 0")}
-                          </button>
-                          <button type="button" className="icon-action is-danger" title="Delete" aria-label={`Delete ${u.name}`}
-                            disabled={saving[u.id]} onClick={() => deleteMember(u)}>{icon("M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3")}</button>
+                          {can("fmcg.team.sign_out") && (
+                            <button type="button" className="icon-action" title="Sign out everywhere" aria-label={`Sign ${u.name} out everywhere`}
+                              disabled={saving[u.id]} onClick={() => signOutEverywhere(u)}>{icon("M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 16l4-4-4-4M19 12H9")}</button>
+                          )}
+                          {can("fmcg.team.edit") && (
+                            <button type="button" className={`icon-action${u.is_active ? " is-warn" : " is-good"}`} title={u.is_active ? "Disable" : "Reactivate"}
+                              aria-label={`${u.is_active ? "Disable" : "Reactivate"} ${u.name}`} disabled={saving[u.id]} onClick={() => toggleActive(u)}>
+                              {icon("M12 3v8M7.5 6.2a7 7 0 1 0 9 0")}
+                            </button>
+                          )}
+                          {can("fmcg.team.delete") && (
+                            <button type="button" className="icon-action is-danger" title="Delete" aria-label={`Delete ${u.name}`}
+                              disabled={saving[u.id]} onClick={() => deleteMember(u)}>{icon("M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3")}</button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -2799,24 +2806,6 @@ function TeamPage() {
             </table>
           </div>
         )}
-        <details className="team-help">
-          <summary>How these settings work</summary>
-          <p>
-            <strong>Survey history</strong> on: the person's mobile app shows the History tab, with the ratings and
-            summaries of their own surveys. Off: the app shows only their numbers and whether each survey was analyzed.
-            On the web, survey persons always see the full analysis of the surveys they took (My surveys).
-          </p>
-          <p>
-            <strong>Can survey</strong> shows the live surveys a person is allocated to: the Super Admin starts every survey,
-            and you allocate its team in Projects → the project → Survey plan.
-          </p>
-          <p>
-            Actions: <strong>Edit</strong> their details · <strong>Reset password</strong> · <strong>Sign out everywhere</strong> (a
-            lost or shared phone) · <strong>Disable / Reactivate</strong> (paused: can't sign in, nothing is deleted) ·
-            <strong> Delete</strong> (the account goes; their surveys stay under their name). Survey persons stay signed in for
-            7 days and admins for 24 hours while the app isn't used.
-          </p>
-        </details>
       </section>
 
       {dialog?.type === "add" && (
@@ -3001,11 +2990,6 @@ function MySurveys({ user, onTakeSurvey }) {
       <header className="home-head">
         <div className="page-heading">
           <h1 id="my-title">My surveys</h1>
-          <p className="home-sub">
-            {data.canView
-              ? "Every survey you've taken, with its analysis."
-              : "Every survey you've taken and whether it has been analyzed."}
-          </p>
         </div>
         <div className="head-actions">
           {data.items.length > 0 && (
@@ -3014,7 +2998,7 @@ function MySurveys({ user, onTakeSurvey }) {
               <FilterGlyph /> Filter{activeFilters > 0 && <span className="filter-count">{activeFilters}</span>}
             </button>
           )}
-          <button type="button" className="btn btn-primary" onClick={onTakeSurvey}>Take a survey</button>
+          {onTakeSurvey && <button type="button" className="btn btn-primary" onClick={onTakeSurvey}>Take a survey</button>}
         </div>
       </header>
 
@@ -3075,7 +3059,6 @@ function MySurveys({ user, onTakeSurvey }) {
           <KpiIcon name="today" />
           <span className="h-stat-label">Today</span>
           <span className="h-stat-value">{formatCount(todayCount)}</span>
-          <span className="h-stat-note">taken today</span>
         </div>
         <div className={`h-stat kpi-card ${inProgress ? "tone-act" : "tone-pos"}`}>
           <KpiIcon name="coverage" />
@@ -3097,8 +3080,12 @@ function MySurveys({ user, onTakeSurvey }) {
         ) : !data.items.length ? (
           <div className="catalog-empty">
             <strong>No surveys yet</strong>
-            <p>Take your first survey: choose the product, fill in the customer's details and answers, then record their feedback.</p>
-            <button type="button" className="btn btn-primary" onClick={onTakeSurvey}>Take a survey</button>
+            {onTakeSurvey ? (
+              <>
+                <p>Take your first survey: choose the product, fill in the customer's details and answers, then record their feedback.</p>
+                <button type="button" className="btn btn-primary" onClick={onTakeSurvey}>Take a survey</button>
+              </>
+            ) : <p>Surveys you take will be listed here.</p>}
           </div>
         ) : (
           <div className="table-wrap">
@@ -3869,13 +3856,13 @@ function AllSurveysList({ onOpenFeedback }) {
                         </span>
                       </td>
                       <td className="cell-action">
-                        {s.status === "rejected" ? (
+                        {s.status === "rejected" ? canDo("fmcg.history.restore") && (
                           <button type="button" className="btn btn-secondary btn-sm"
                             title={s.rejection?.reason ? `Rejected: ${s.rejection.reason}` : "Rejected"}
                             onClick={(e) => { e.stopPropagation(); restore(s); }}>
                             Restore
                           </button>
-                        ) : s.status !== "draft" ? (
+                        ) : s.status !== "draft" && canDo("fmcg.history.reject") ? (
                           <button type="button" className="btn btn-danger-ghost btn-sm"
                             aria-label={`Reject the feedback of ${s.respondent_label}`}
                             onClick={(e) => { e.stopPropagation(); setRejecting(s); }}>
@@ -3992,7 +3979,7 @@ function SummaryTable({ head, rows }) {
   );
 }
 
-function ClientSummary({ stats, narrative, n, report, product, forClient = false }) {
+function ClientSummary({ stats, narrative, n, report, product, forClient = false, survey = null, rounds = [] }) {
   const cs = stats.client_summary || {};
   // Same sections as the downloaded PDF (services/consolidatedReportPdf.js).
   const sections = buildClientSections(stats, narrative, n);
@@ -4004,7 +3991,10 @@ function ClientSummary({ stats, narrative, n, report, product, forClient = false
     // Let the button show "Preparing…" before the (synchronous) PDF build.
     setTimeout(() => {
       try {
-        downloadConsolidatedPdf({ report, product });
+        // The designed consolidated report (services/consolidatedReportDesigned.js); a Super Admin's
+        // own organisation name goes on the cover.
+        const me = getSession()?.user;
+        downloadDesignedReport({ report, product, survey, rounds, org: me?.role === "client" ? me.name : "" });
       } finally {
         setBusy(false);
       }
@@ -4083,7 +4073,7 @@ function ClientSummary({ stats, narrative, n, report, product, forClient = false
   );
 }
 
-function ConsolidatedReportView({ report, product, forClient = false }) {
+function ConsolidatedReportView({ report, product, forClient = false, survey = null, rounds = [] }) {
   const [breakdown, setBreakdown] = useState("gender");
   const st = report.stats || {};
   // Saved narratives come in a few shapes (see normalizeNarrative); display them all safely.
@@ -4093,7 +4083,7 @@ function ConsolidatedReportView({ report, product, forClient = false }) {
 
   return (
     <div className="report">
-      <ClientSummary stats={st} narrative={nv} n={n} report={report} product={product} forClient={forClient} />
+      <ClientSummary stats={st} narrative={nv} n={n} report={report} product={product} forClient={forClient} survey={survey} rounds={rounds} />
 
       {/* Rating and sentiment are in the page header; positives, issues, conclusion,
           actions, suggestions and recipe changes are in the client summary above. */}
@@ -4565,10 +4555,6 @@ function ProductFeedbackPage({ productId, initialRound = null, onBack, onOpenFee
 
       {comparing ? (
         <div className="pf-compare">
-          <p className="rounds-explainer">
-            Each survey is one batch of customer responses for one version of {product.name}. Pick two surveys to see
-            what changed in the recipe and how customers responded.
-          </p>
           <CompareSection product={product} rounds={rounds} />
         </div>
       ) : (
@@ -4587,7 +4573,6 @@ function ProductFeedbackPage({ productId, initialRound = null, onBack, onOpenFee
               {summary.avg_rating != null ? summary.avg_rating.toFixed(1) : "—"}
               {summary.avg_rating != null && <RatingStars rating={summary.avg_rating} showValue={false} compact />}
             </span>
-            <span className="h-stat-note">from individual analyses</span>
           </div>
           <div className="h-stat h-stat-wide kpi-card tone-teal">
             <KpiIcon name="sentiment" />
@@ -4664,7 +4649,7 @@ function ProductFeedbackPage({ productId, initialRound = null, onBack, onOpenFee
             </div>
             {genError && <p className="alert alert-error report-error" role="alert">{genError}</p>}
             {report && !generating && (
-              <ConsolidatedReportView report={report} product={shown ? { ...product, name: `${product.name} · Survey ${shown.number}` } : product} />
+              <ConsolidatedReportView report={report} product={shown ? { ...product, name: `${product.name} · Survey ${shown.number}` } : product} survey={shown} rounds={rounds} />
             )}
           </>
         )}
@@ -4791,6 +4776,19 @@ const ROLE_PAGES = {
   executive: ["survey", "analyze", "mine"], // "analyze" = step 4 of a survey in progress
 };
 const ROLE_START = { admin: "home", executive: "survey" };
+const SURVEY_LIST_PAGES = ["home", "history", "projects"]; // pages that show everyone's surveys
+// The desktop sidebar's built-in pages (used when iAppsControl doesn't decide the pages)
+const SIDEBAR_ITEM = {
+  survey: { label: "Take survey", icon: "survey" }, mine: { label: "My surveys", icon: "mine" },
+  home: { label: "Home", icon: "home" }, history: { label: "Survey history", icon: "history" },
+  projects: { label: "Projects", icon: "projects" }, catalog: { label: "Categories", icon: "catalog" },
+  team: { label: "Team", icon: "team" }, masters: { label: "Master", icon: "masters" },
+};
+const SIDEBAR_GROUPS = [
+  { label: "Surveys", pages: ["survey", "mine"] },
+  { label: "Field work", pages: ["home", "history", "projects", "catalog"] },
+  { label: "Settings", pages: ["team", "masters"] },
+];
 const PAGE_SLUG = { home: "home", survey: "take-survey", analyze: "record", mine: "my-surveys", history: "survey-history", projects: "projects", catalog: "catalog", team: "team", masters: "other-masters" };
 const SLUG_PAGE = Object.fromEntries(Object.entries(PAGE_SLUG).map(([k, v]) => [v, k]));
 // The current page's icon in the desktop header (components/NavIcon.jsx)
@@ -4876,14 +4874,27 @@ function AppContent({ user }) {
   const [sidebarCollapsed, toggleSidebar] = useSidebarCollapsed();
   const role = roleOf(user);
   const isAdminUser = role === "admin";
-  const allowedPages = ROLE_PAGES[role];
-  const startPage = ROLE_START[role];
+  // This person's pages: exactly what iAppsControl gives them when it decides (a page can be given to one
+  // employee, whatever their role), otherwise the role's pages (services/permissions.js, staffPages).
+  const permissions = usePermissions();
+  const allowedPages = useMemo(() => staffPages(ROLE_PAGES[role], permissions), [role, permissions]);
+  const startPage = allowedPages.includes(ROLE_START[role]) ? ROLE_START[role] : allowedPages[0] || ROLE_START[role];
+  // Pages that list everyone's surveys (the full list of recordings is loaded for them)
+  const seesAllSurveys = isAdminUser || SURVEY_LIST_PAGES.some((p) => allowedPages.includes(p));
   setHomePath(PAGE_SLUG[startPage]); // where the page Back button ends up when nothing came before
   // home | survey | analyze | history | catalog | team, limited to this person's role
   const [view, setView] = useState(() => {
     const fromAddress = pageFromHash();
-    return fromAddress && ROLE_PAGES[roleOf(user)].includes(fromAddress) ? fromAddress : ROLE_START[roleOf(user)];
+    const pages = staffPages(ROLE_PAGES[roleOf(user)]);
+    if (fromAddress && pages.includes(fromAddress)) return fromAddress;
+    return pages.includes(ROLE_START[roleOf(user)]) ? ROLE_START[roleOf(user)] : pages[0] || ROLE_START[roleOf(user)];
   });
+  // The page the person is on goes with every request (services/currentPage.js). Declared before the
+  // effects that load a page's data, so their requests already carry it.
+  useEffect(() => {
+    setCurrentMenu(PAGE_MENU[view]);
+  }, [view]);
+  useEffect(() => () => setCurrentMenu(null), []);
   const [accessNotice, setAccessNotice] = useState("");
   const [homeKey, setHomeKey] = useState(0); // new key = refreshed dashboard
   const [surveyInProgress, setSurveyInProgress] = useState(false); // survey form has entries
@@ -4995,8 +5006,16 @@ function AppContent({ user }) {
     };
   }, [selectedPart]);
 
+  // The page on screen, for loadFeedbackHistory (which is created once)
+  const viewRef = useRef(view);
+  useEffect(() => {
+    viewRef.current = view;
+  }, [view]);
+
   const loadFeedbackHistory = useCallback(async ({ silent = false } = {}) => {
-    if (!isAdminUser) return; // the full list of recordings is admin-only
+    if (!seesAllSurveys) return; // the full list of recordings: admins, or Home / Survey history / Projects given in iAppsControl
+    // Given one of those pages in iAppsControl (not an admin): its requests get admin rights only from that page
+    if (!isAdminUser && !SURVEY_LIST_PAGES.includes(viewRef.current)) return;
     setHistoryLoading(true);
     if (!silent) setHistoryError("");
     try {
@@ -5008,7 +5027,12 @@ function AppContent({ user }) {
     } finally {
       setHistoryLoading(false);
     }
-  }, []);
+  }, [seesAllSurveys, isAdminUser]);
+
+  // Not an admin, but given Home / Survey history / Projects: load the list when one of them opens
+  useEffect(() => {
+    if (!isAdminUser && SURVEY_LIST_PAGES.includes(view)) loadFeedbackHistory({ silent: true });
+  }, [view, isAdminUser, loadFeedbackHistory]);
 
   useAutoRefresh(
     useCallback(
@@ -5153,6 +5177,17 @@ function AppContent({ user }) {
     setView("mine");
     setSelectedFeedback(null);
     window.scrollTo({ top: 0 });
+  };
+
+  // Desktop sidebar: Menu Management's groups / labels / order / icons when iAppsControl decides the pages.
+  // Record feedback is step 4 of a survey, not a page of its own in the sidebar.
+  const sidebarNav = useMemo(() => menuNav(allowedPages.filter((p) => p !== "analyze" && SIDEBAR_ITEM[p]), permissions),
+    [allowedPages, permissions]);
+  const sidebarActive = (page) => view === page || (page === "survey" && view === "analyze");
+  const sidebarGo = {
+    survey: goSurvey, mine: goMine, home: goHome, history: () => goHistory(), projects: () => goProjects(),
+    catalog: goCatalog, team: goTeam,
+    masters: () => { setView("masters"); setSelectedFeedback(null); window.scrollTo({ top: 0 }); },
   };
 
   // The recording step without a survey in progress has nothing to show: go to My surveys.
@@ -5578,23 +5613,15 @@ function AppContent({ user }) {
             mark: <img className="brand-logo" src="/logo.svg" alt="" width="30" height="30" />,
             name: "ShelfVoice",
           }}
-          groups={[
-            { label: "Surveys", items: [
-              allowedPages.includes("survey") && { key: "survey", label: "Take survey", icon: "survey", active: view === "survey" || view === "analyze", onClick: goSurvey },
-              allowedPages.includes("mine") && { key: "mine", label: "My surveys", icon: "mine", active: view === "mine", onClick: goMine },
-            ].filter(Boolean) },
-            { label: "Field work", items: [
-              allowedPages.includes("home") && { key: "home", label: "Home", icon: "home", active: view === "home", onClick: goHome },
-              allowedPages.includes("history") && { key: "history", label: "Survey history", icon: "history", active: view === "history", onClick: goHistory },
-              allowedPages.includes("projects") && { key: "projects", label: "Projects", icon: "projects", active: view === "projects", onClick: () => goProjects() },
-              allowedPages.includes("catalog") && { key: "catalog", label: "Categories", icon: "catalog", active: view === "catalog", onClick: goCatalog },
-            ].filter(Boolean) },
-            { label: "Settings", items: [
-              allowedPages.includes("team") && { key: "team", label: "Team", icon: "team", active: view === "team", onClick: goTeam },
-              allowedPages.includes("masters") && { key: "masters", label: "Master", icon: "masters", active: view === "masters",
-                onClick: () => { setView("masters"); setSelectedFeedback(null); window.scrollTo({ top: 0 }); } },
-            ].filter(Boolean) },
-          ]}
+          groups={sidebarNav
+            // iAppsControl decides the pages: groups, labels, order and icons from its Menu Management
+            ? sidebarNav.map((g) => ({ label: g.label, items: g.items.map((it) => ({
+              key: it.page, ...SIDEBAR_ITEM[it.page], label: it.label || SIDEBAR_ITEM[it.page].label,
+              icon: it.icon || SIDEBAR_ITEM[it.page].icon, active: sidebarActive(it.page), onClick: sidebarGo[it.page],
+            })) })).filter((g) => g.items.length)
+            : SIDEBAR_GROUPS.map((g) => ({ label: g.label, items: g.pages.filter((p) => allowedPages.includes(p)).map((p) => ({
+              key: p, ...SIDEBAR_ITEM[p], active: sidebarActive(p), onClick: sidebarGo[p],
+            })) }))}
         />
       )}
 
@@ -5605,7 +5632,7 @@ function AppContent({ user }) {
             <div className="topbar-lead">
               <span className="topbar-page">
                 <NavIcon name={PAGE_ICON[view] || "home"} />
-                {PAGE_NAME[view] || "Home"}
+                {menuLabel(view, permissions) || PAGE_NAME[view] || "Home"}
               </span>
             </div>
           ) : (
@@ -5714,14 +5741,14 @@ function AppContent({ user }) {
               )}
             </nav>}
             <NotificationBell
-              onOpenHistory={isAdminUser ? goHistory : undefined}
+              onOpenHistory={allowedPages.includes("history") ? goHistory : undefined}
               onOpenSurvey={allowedPages.includes("survey")
                 // A notification about one product opens Take survey with that product chosen.
                 ? (pid, cid) => (pid && cid ? startNewSurvey({ id: pid, category_id: cid }) : goSurvey())
                 : undefined}
-              onOpenRounds={isAdminUser ? (pid) => openCatalogProduct(pid, "rounds") : undefined}
-              onOpenProduct={isAdminUser ? (pid) => openCatalogProduct(pid, "details") : undefined}
-              onOpenProject={isAdminUser ? (id) => goProjects(id) : undefined}
+              onOpenRounds={allowedPages.includes("catalog") ? (pid) => openCatalogProduct(pid, "rounds") : undefined}
+              onOpenProduct={allowedPages.includes("catalog") ? (pid) => openCatalogProduct(pid, "details") : undefined}
+              onOpenProject={allowedPages.includes("projects") ? (id) => goProjects(id) : undefined}
             />
             <UserMenu user={user} />
           </div>
@@ -5741,9 +5768,15 @@ function AppContent({ user }) {
       )}
 
       <main className="container" id="main" tabIndex={-1}>
+        {allowedPages.length === 0 && (
+          <div className="empty-state" role="status">
+            <h2>No pages assigned</h2>
+            <p>Your role in iAppsControl doesn't include any ShelfVoice page yet. Ask the person who manages roles there to add them, then sign in again.</p>
+          </div>
+        )}
         {/* The survey stays mounted while other tabs are open, so a half-finished
             survey isn't lost when the executive checks history. */}
-        <div hidden={view !== "survey"}>
+        <div hidden={view !== "survey" || !allowedPages.includes("survey")}>
           <ResultsBoundary resetKey="survey" onRetry={goSurvey}>
             <SurveyWorkflow
               key={surveyKey}
@@ -5756,7 +5789,7 @@ function AppContent({ user }) {
           </ResultsBoundary>
         </div>
 
-        {view === "home" ? (
+        {!allowedPages.includes(view) ? null : view === "home" ? (
           <ResultsBoundary resetKey={`home-${homeKey}`} onRetry={goHome}>
             <HomeDashboard
               key={homeKey}
@@ -5767,7 +5800,7 @@ function AppContent({ user }) {
               onContinueSurvey={continueSurvey}
               onOpenFeedback={openFeedback}
               onViewHistory={() => goHistory("surveys")} // "View all" means every survey, not grouped by product
-              canSurvey={!isAdminUser}
+              canSurvey={false} // Home is the admin dashboard, also when iAppsControl gives it to a survey person
             />
           </ResultsBoundary>
         ) : view === "projects" ? (
@@ -5790,7 +5823,7 @@ function AppContent({ user }) {
           </ResultsBoundary>
         ) : view === "survey" ? null : view === "mine" ? (
           <ResultsBoundary resetKey="my-surveys" onRetry={goMine}>
-            <MySurveysPage user={user} onTakeSurvey={goSurvey} />
+            <MySurveysPage user={user} onTakeSurvey={allowedPages.includes("survey") ? goSurvey : null} />
           </ResultsBoundary>
         ) : view === "history" ? (
           selectedFeedbackLoading ? (
@@ -6299,14 +6332,24 @@ export default function App() {
   useEffect(() => onSessionChange(setSession), []);
   useLov(Boolean(session?.token)); // LOV lists from the database (services/lov.js)
   // Latest role and permissions from the server whenever the app opens, and every
-  // 30 minutes while it stays open (this also renews the sign-in before it expires).
+  // 30 minutes while it stays open (this also renews the sign-in before it expires). While
+  // iAppsControl decides pages, every 2 minutes and when the tab is shown again, so a change made
+  // there reaches the sidebar without signing in again.
   const token = session?.token;
+  const iacOn = Boolean(session?.permissions && session.permissions.mode !== "off");
   useEffect(() => {
     if (!token) return undefined;
     refreshMe(API_BASE_URL);
-    const timer = setInterval(() => refreshMe(API_BASE_URL), 30 * 60 * 1000);
-    return () => clearInterval(timer);
-  }, [token]);
+    const timer = setInterval(() => refreshMe(API_BASE_URL), (iacOn ? 1 : 30) * 60 * 1000);
+    const onShow = () => {
+      if (iacOn && document.visibilityState === "visible") refreshMe(API_BASE_URL, { fresh: true });
+    };
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onShow);
+    };
+  }, [token, iacOn]);
 
   if (!session) return <LoginPage apiBase={API_BASE_URL} onSignedIn={() => {}} />;
   // The organization (users.role = "client") has its own portal: components/OrgPortal.jsx.

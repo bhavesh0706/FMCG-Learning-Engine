@@ -1,4 +1,4 @@
-"""Survey plans get a PLA### code numbered within their project: each project starts at PLA001."""
+"""Survey plans get a PLAN-### code numbered within their project: each project starts at PLAN-001."""
 
 from conftest import PLAN_DATES, _unique, auth, make_user
 
@@ -26,13 +26,35 @@ def _add(client, org, prj, _label=None):
 def test_each_project_numbers_its_plans_from_pla001(client, db):
     org = make_user(db, role="client")
     first = _project(client, org)
-    assert _add(client, org, first, "Noida team")["code"] == "PLA001"
+    assert _add(client, org, first, "Noida team")["code"] == "PLAN-001"
     b = _add(client, org, first, "Delhi team")
-    assert b["code"] == "PLA002"
+    assert b["code"] == "PLAN-002"
     second = _project(client, org)
-    assert _add(client, org, second, "Pune team")["code"] == "PLA001", "a new project starts again at PLA001"
+    assert _add(client, org, second, "Pune team")["code"] == "PLAN-001", "a new project starts again at PLAN-001"
     # a deleted plan's number is given again within its project
     assert client.delete(f"/action-plans/{b['id']}", headers=auth(org)).status_code == 200
-    assert _add(client, org, first, "Gurgaon team")["code"] == "PLA002"
+    assert _add(client, org, first, "Gurgaon team")["code"] == "PLAN-002"
     codes = [p["code"] for p in client.get(f"/org/projects/{first}/plans", headers=auth(org)).json()["plans"]]
-    assert sorted(codes) == ["PLA001", "PLA002"]
+    assert sorted(codes) == ["PLAN-001", "PLAN-002"]
+
+def test_plans_coded_pla001_before_become_plan_001(client, db):
+    """Plans made before the PLAN-001 form keep their number; a name that was the code follows it,
+    a name someone typed stays. New plans continue after the existing numbers."""
+    from sqlalchemy import text
+
+    from app.database.database import engine
+    from app.database.migrations import plan_codes
+
+    org = make_user(db, role="client")
+    prj = _project(client, org)
+    a = _add(client, org, prj)
+    b = _add(client, org, prj)
+    with engine.begin() as conn:  # as saved by the earlier version
+        conn.execute(text("UPDATE action_plans SET plan_code = 'PLA001', name = 'PLA001' WHERE record_no = :r"), {"r": a["id"]})
+        conn.execute(text("UPDATE action_plans SET plan_code = 'PLA002', name = 'North team' WHERE record_no = :r"), {"r": b["id"]})
+    plan_codes()
+    plan_codes()  # safe to repeat
+    plans = {p["id"]: p for p in client.get(f"/org/projects/{prj}/plans", headers=auth(org)).json()["plans"]}
+    assert (plans[a["id"]]["code"], plans[a["id"]]["name"]) == ("PLAN-001", "PLAN-001")
+    assert (plans[b["id"]]["code"], plans[b["id"]]["name"]) == ("PLAN-002", "North team")
+    assert _add(client, org, prj)["code"] == "PLAN-003"

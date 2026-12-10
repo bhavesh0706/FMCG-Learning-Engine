@@ -96,6 +96,15 @@ services:
       FMCG_TRUST_PROXY: "1"
       FMCG_MAX_UPLOAD_MB: ${FMCG_MAX_UPLOAD_MB:-500}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # Copy accounts to iAppsControl (off unless IAC_SYNC_ENABLED=true in .env)
+      IAC_SYNC_ENABLED: ${IAC_SYNC_ENABLED:-false}
+      IAC_BASE_URL: ${IAC_BASE_URL:-}
+      IAC_SERVICE_USER: ${IAC_SERVICE_USER:-}
+      IAC_SERVICE_PASSWORD: ${IAC_SERVICE_PASSWORD:-}
+      IAC_APP_ID: ${IAC_APP_ID:-FMCG}
+      # iAppsControl decides pages and actions per role: off | report | enforce
+      IAC_PERMISSIONS: ${IAC_PERMISSIONS:-off}
+      IAC_PERMISSIONS_CACHE_SECONDS: ${IAC_PERMISSIONS_CACHE_SECONDS:-30}
       # Same settings as before, all optional
       FMCG_WHISPER_MODEL: ${FMCG_WHISPER_MODEL:-large-v3-turbo}
       FMCG_WHISPER_FALLBACK_MODEL: ${FMCG_WHISPER_FALLBACK_MODEL:-small}

@@ -230,6 +230,11 @@ app.include_router(recordings_router)
 # Start the background analysis worker (works on every FastAPI version).
 analysis_worker.start()
 
+# Copy accounts to iAppsControl in the background (only when IAC_SYNC_ENABLED=true).
+from app.services import iappscontrol_sync  # noqa: E402
+
+iappscontrol_sync.start()
+
 
 # ============================================================
 # ROOT

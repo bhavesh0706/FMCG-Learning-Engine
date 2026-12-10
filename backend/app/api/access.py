@@ -35,6 +35,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from app.api.auth import user_for_token
+from app.services import iappscontrol_permissions as iac_permissions
 from app.database.database import SessionLocal
 
 WRITE = {"POST", "PUT", "PATCH", "DELETE"}
@@ -327,9 +328,15 @@ def install_access_control(app):
         if account.get("must_change_password") and not _matches(_PASSWORD_CHANGE, request.method, request.url.path):
             return JSONResponse(status_code=403, content={"detail": "Please choose your own password first.",
                                                           "code": "password_change_required"})
+        acting_admin = False
         if account["role"] == "client":
             if not client_may(request.method, request.url.path):
                 return JSONResponse(status_code=403, content={"detail": "The Super Admin portal can't open this page."})
+            # iAppsControl can narrow the Super Admin portal further (never widen it). Off by default.
+            if iac_permissions.mode() != "off" and not account.get("must_change_password"):
+                allowed, code = await run_in_threadpool(iac_permissions.check, account, request.method, request.url.path)
+                if not allowed:
+                    return _iac_refusal(code)
         elif organization_catalog(request.method, request.url.path):
             return JSONResponse(status_code=403, content={
                 "detail": "Products and categories are managed by the Super Admin in their portal.",
@@ -338,14 +345,38 @@ def install_access_control(app):
             return JSONResponse(status_code=403, content={
                 "detail": "Recipes and survey questions are managed by the Super Admin in their portal.",
                 "code": "organization_only"})
+        elif iac_permissions.mode() != "off" and not account.get("must_change_password"):
+            # Staff: iAppsControl decides their pages and actions (enforce), see iappscontrol_permissions.py
+            page = request.headers.get(iac_permissions.PAGE_HEADER) or request.query_params.get("sv_page")
+            decision = await run_in_threadpool(iac_permissions.decide_staff, account, request.method,
+                                               request.url.path, need == "admin", page)
+            if not decision.allowed:
+                if decision.by_iac or decision.code:
+                    return _iac_refusal(decision.code)
+                return JSONResponse(status_code=403, content={"detail": "This is only available to admins."})
+            if decision.as_admin:
+                # An admin page given to this person in iAppsControl: this request runs as admin.
+                acting_admin = True
+                account = {**account, "role": "admin", "acting_as_admin": True, "own_role": account["role"]}
         elif need == "admin" and account["role"] != "admin":
             return JSONResponse(status_code=403, content={"detail": "This is only available to admins."})
         request.state.account = account
         # Who is making changes: fills created_by / mod_by (app/database/audit_columns.py).
         from app.database.audit_columns import current_user_id
 
+        from app.services.acting_role import acting_admin as acting_admin_var
+
         reset = current_user_id.set(account.get("id"))
+        reset_acting = acting_admin_var.set(account.get("id") if acting_admin else None)
         try:
             return await call_next(request)
         finally:
+            acting_admin_var.reset(reset_acting)
             current_user_id.reset(reset)
+
+
+def _iac_refusal(code: Optional[str]) -> JSONResponse:
+    return JSONResponse(status_code=403, content={
+        "detail": "You don't have access to this. Ask the person who manages roles in iAppsControl to "
+                  "give it to you.",
+        "code": "iac_permission", "permission": code})

@@ -7,6 +7,7 @@ GET  /org/super-admins                       every Super Admin
 POST /org/super-admins                       {name, email, current_password} -> {user, password}
 POST /org/super-admins/{id}/reset-password   {current_password}              -> {user, password}
 PUT  /org/super-admins/{id}                  {is_active, current_password}   -> {user}
+POST /org/super-admins/{id}/iac-sync         copy the account to iAppsControl again (Retry)
 
 Only a signed-in Super Admin may use these (checked here, not only by the address), and
 every change needs that Super Admin's own current password. In the database a Super
@@ -26,7 +27,7 @@ from app.api.auth import EMAIL_RE, hash_password, sign_out_everywhere, verify_pa
 from app.api.ownership import account
 from app.database.database import get_db
 from app.database.models import User
-from app.services import audit
+from app.services import audit, iappscontrol_sync
 from app.tools.organization import starting_password
 
 router = APIRouter(prefix="/org/super-admins", tags=["Super Admin accounts"])
@@ -70,7 +71,9 @@ def _out(u: User, me_id: int) -> dict:
 def list_super_admins(request: Request, db: Session = Depends(get_db)):
     me = _me(request, db)
     rows = db.query(User).filter(User.role == ROLE).order_by(User.name).all()
-    return {"super_admins": [_out(u, me.id) for u in rows]}
+    sync = iappscontrol_sync.statuses(db, [u.id for u in rows])  # {} while the sync is off
+    return {"super_admins": [{**_out(u, me.id), "iac_sync": sync.get(u.id)} for u in rows],
+            "iac_sync_enabled": iappscontrol_sync.enabled()}
 
 
 class NewSuperAdmin(BaseModel):
@@ -134,3 +137,17 @@ def change_super_admin(user_id: int, body: Change, request: Request, db: Session
         audit.note(request, summary=f"{'Reactivated' if body.is_active else 'Disabled'} Super Admin {user.name} ({user.email})",
                    details={"user_id": user.id})
     return {"user": _out(user, me.id)}
+
+
+@router.post("/{user_id}/iac-sync")
+def retry_iac_sync(user_id: int, request: Request, db: Session = Depends(get_db)):
+    """Retry button: copy this Super Admin to iAppsControl again now (no password needed: nothing changes here)."""
+    me = _me(request, db)
+    user = db.get(User, user_id)
+    if user is None or user.role != ROLE:
+        raise HTTPException(status_code=404, detail="Super Admin not found.")
+    if not iappscontrol_sync.enabled():
+        raise HTTPException(status_code=409, detail="The iAppsControl sync is switched off (IAC_SYNC_ENABLED).")
+    iappscontrol_sync.request_sync(db, user.id)
+    audit.note(request, summary=f"Asked to copy Super Admin {user.name} to iAppsControl again", details={"user_id": user.id})
+    return {"user": {**_out(user, me.id), "iac_sync": iappscontrol_sync.statuses(db, [user.id]).get(user.id)}}

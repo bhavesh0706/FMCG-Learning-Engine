@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../main.dart';
+import '../services/permissions.dart';
 import '../services/session.dart';
 import '../services/survey_queue.dart';
 import 'admin_screens.dart';
@@ -31,9 +32,10 @@ Widget nextScreen() {
   // The organization doesn't record surveys: no microphone/camera step.
   if (Session.isClient) return const OrgShell();
   // Admins get the admin dashboard (Home, History, Catalog, Team); they don't take
-  // surveys, so no Survey tab and no microphone/camera step.
-  if (Session.isAdmin) return const AdminShell();
-  if (Session.isExecutive) {
+  // surveys, so no Survey tab and no microphone/camera step. When iAppsControl decides the pages,
+  // the pages given to the person choose the app (Permissions.adminApp).
+  if (Session.isAdmin || Session.isExecutive) {
+    if (Permissions.adminApp(isAdmin: Session.isAdmin)) return const AdminShell();
     if (!AppProfile.permissionsDone) return const PermissionsScreen();
     return const HomeShell();
   }
@@ -690,7 +692,7 @@ class AuthScreen extends StatefulWidget {
 /// choice: the account's role on the server decides the screens (nextScreen()).
 const _signInTitle = 'Sign in';
 const _signInSub = 'Enter your mobile number or email and your password. You go straight to the screens of your account.';
-const _signInLabel = 'Mobile number or email';
+const _signInLabel = 'Number or EMail';
 const _signInFoot = 'Accounts are created by your admin or the research team. The website uses the same login.';
 
 class _AuthScreenState extends State<AuthScreen> {
@@ -769,8 +771,16 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   Future<void> _forgot() async {
-    // Same help as the web: Admins and Super Admins reset by email; survey persons ask their admin.
-    final byEmail = await showDialog<bool>(
+    // Test servers (simple mode): straight to the 3 boxes for every role, like the web.
+    // Live server: Admins and Super Admins reset by email; survey persons ask their admin.
+    var simple = false;
+    try {
+      simple = await Session.passwordResetMode() == 'simple';
+    } catch (_) {
+      // Server unreachable: show the help below; the reset screen reports the problem itself.
+    }
+    if (!mounted) return;
+    final byEmail = simple ? true : await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Forgot your password?'),
@@ -852,7 +862,7 @@ class _AuthScreenState extends State<AuthScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (_signup) _field(_name, 'Full name', keyboard: TextInputType.name, autofill: const [AutofillHints.name]),
-            _field(_id, _signup ? 'Mobile number or email' : _signInLabel,
+            _field(_id, _signup ? 'Number or EMail' : _signInLabel,
                 keyboard: TextInputType.emailAddress,
                 autofill: const [AutofillHints.telephoneNumber, AutofillHints.email]),
             _field(_password, _signup ? 'Password (8+ letters and numbers)' : 'Password',
@@ -1231,7 +1241,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
     final subtitle = _mode == null
         ? 'One moment…'
         : _simple
-            ? '${widget.roleName} account: enter your mobile number or email and choose a new password.'
+            ? 'Enter your mobile number or email, then your new password twice.'
             : _step == 1
                 ? "${widget.roleName} account: we'll email you a 6-digit code to set a new password."
                 : 'Enter the code from the email and choose your new password.';
@@ -1246,7 +1256,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
           if (_mode == null && _error == null)
             const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
           if (_mode != null) ...[
-            _input(_id, _simple ? 'Mobile number or email' : 'Work email',
+            _input(_id, _simple ? 'Number or EMail' : 'Work email',
                 keyboard: TextInputType.emailAddress, readOnly: !_simple && _step == 2,
                 hint: _simple ? '98765 43210 or name@company.com' : 'name@company.com',
                 action: _step == 1 ? TextInputAction.done : TextInputAction.next),
@@ -1258,7 +1268,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                 ),
               if (!_simple) _input(_code, 'Code from the email', keyboard: TextInputType.number, hint: '6 digits', maxLength: 6),
               _input(_next, 'New password', secret: true, hint: '8+ characters, letters and numbers'),
-              _input(_repeat, 'Repeat new password', secret: true, action: TextInputAction.done),
+              _input(_repeat, 'Re-enter new password', secret: true, action: TextInputAction.done),
             ],
           ],
           if (_error != null)

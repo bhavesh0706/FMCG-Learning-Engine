@@ -285,7 +285,9 @@ def optional_user(authorization: Optional[str] = Header(default=None), db: Sessi
 
 
 def can_view_history(user: User) -> bool:
-    return user.role == "admin" or bool(user.can_view_history)
+    from app.services.acting_role import role_of
+
+    return role_of(user) == "admin" or bool(user.can_view_history)
 
 
 def history_guard(user: Optional[User] = Depends(optional_user)):
@@ -303,7 +305,9 @@ def admin_guard(user: Optional[User] = Depends(optional_user)):
     Company-wide data (product reports, other people's surveys): admins only.
     Requests without a token (the web app, until it gets its own login) are allowed.
     """
-    if user is not None and user.role != "admin":
+    from app.services.acting_role import role_of
+
+    if user is not None and role_of(user) != "admin":
         raise HTTPException(status_code=403, detail="Only admins can see company-wide feedback.")
 
 
@@ -335,6 +339,16 @@ def _parse_identifier(identifier: str):
     if len(digits) != 10:
         raise HTTPException(status_code=400, detail="Enter a 10-digit mobile number or an email address.")
     return "mobile", digits
+
+
+def _add_permissions(out: dict, user: User) -> None:
+    """Phase 2: the pages and actions iAppsControl allows this person ("permissions"), so the
+    web and mobile apps show only those. Left out while IAC_PERMISSIONS is off."""
+    from app.services import iappscontrol_permissions
+
+    permissions = iappscontrol_permissions.for_account(user)
+    if permissions is not None:
+        out["permissions"] = permissions
 
 
 def _user_out(user: User) -> dict:
@@ -558,6 +572,7 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     audit.record_from_request(request, action="auth.login", account=_account_of(user), target_type="user",
                               target_id=user.id, summary="Signed in")
     out = {"token": make_token(user), "user": _user_out(user)}
+    _add_permissions(out, user)
     if body.remember_device:
         out["refresh_token"] = issue_refresh_token(db, user, body.device)
         db.commit()
@@ -591,7 +606,9 @@ def refresh(body: RefreshIn, request: Request, db: Session = Depends(get_db)):
     row.used_at, row.revoked_at, row.revoked_reason = now, now, "rotated"
     new_refresh = issue_refresh_token(db, user, row.device, family=row.family)
     db.commit()
-    return {"token": make_token(user), "refresh_token": new_refresh, "user": _user_out(user)}
+    out = {"token": make_token(user), "refresh_token": new_refresh, "user": _user_out(user)}
+    _add_permissions(out, user)
+    return out
 
 
 @router.post("/logout")
@@ -729,8 +746,8 @@ class SimpleResetIn(BaseModel):
 @router.post("/password-reset/simple")
 def password_reset_simple(body: SimpleResetIn, request: Request, db: Session = Depends(get_db)):
     """
-    Simple mode only (no real emails yet; off in production): an Admin or Super Admin
-    sets a new password with their mobile number or email. Every sign-in ends.
+    Simple mode (the default on every server, also production): any account (survey person, Admin,
+    Super Admin) sets a new password with its mobile number or email. Every sign-in ends.
     """
     from app.services.password_reset import account_for_identifier, reset_mode
 
@@ -738,7 +755,7 @@ def password_reset_simple(body: SimpleResetIn, request: Request, db: Session = D
         raise HTTPException(status_code=403, detail="Use Forgot password: a code is emailed to you.")
     user = account_for_identifier(db, body.identifier)
     if user is None:
-        raise HTTPException(status_code=400, detail="No Admin or Super Admin account uses this mobile number or email.")
+        raise HTTPException(status_code=400, detail="No active account uses this mobile number or email.")
     check_password(body.new_password)
     user.password_hash = hash_password(body.new_password)
     user.must_change_password = 0
@@ -765,13 +782,22 @@ def my_password_code(user: User = Depends(current_user), db: Session = Depends(g
 
 
 @router.get("/me")
-def me(authorization: Optional[str] = Header(default=None), user: User = Depends(current_user)):
+def me(authorization: Optional[str] = Header(default=None), user: User = Depends(current_user),
+       fresh: bool = Query(default=False)):
     """
     The account's latest details. When the token is more than a day old (or was
     issued by an older version without a date), a fresh token is included as
     "token": apps that store it stay signed in while they are being used.
+    fresh=1 (the apps send it when they're shown again): ask iAppsControl again now, so a
+    permission change made there shows at once (at most every few seconds per person).
     """
+    if fresh:
+        from app.services import iappscontrol_permissions
+
+        if iappscontrol_permissions.mode() != "off":
+            iappscontrol_permissions.refresh(user.id)
     out = {"user": _user_out(user)}
+    _add_permissions(out, user)
     claims = read_claims(_bearer(authorization)) or {}
     if time.time() - int(claims.get("iat", 0)) >= RENEW_AFTER_SECONDS:
         out["token"] = make_token(user)

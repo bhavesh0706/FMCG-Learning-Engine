@@ -30,7 +30,7 @@ export default function MastersDialog({ onClose }) {
     load();
   };
   return (
-    <Modal title="Master lists" subtitle="The choices survey persons pick from in the respondent form." onClose={onClose}
+    <Modal title="Master lists" onClose={onClose}
       footer={<button type="button" className="btn btn-primary" onClick={onClose}>Done</button>}>
       {error && <p className="form-error" role="alert">{error}</p>}
       {!lists ? <p className="muted">Loading…</p> : LISTS.map(([kind, label]) => (

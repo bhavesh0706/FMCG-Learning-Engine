@@ -74,16 +74,14 @@ function AdminProjectList({ onOpen }) {
       <header className="home-head">
         <div className="page-heading">
           <h1 id="admin-projects-title">Projects</h1>
-          <p className="home-sub">The Super Admin's projects. Open one to see its plan and allocate the survey team to each survey plan.</p>
         </div>
       </header>
       <div className="home-stats project-kpis">
-        {cards.map(([label, value, note], i) => (
+        {cards.map(([label, value], i) => (
           <div key={label} className={`h-stat kpi-card tone-${["brand", "pos", "teal", "act"][i]}`}>
             <KpiIcon name={["categories", "live", "analyzed", "draft"][i]} />
             <span className="h-stat-label">{label}</span>
             <span className="h-stat-value">{value}</span>
-            <span className="h-stat-note">{note}</span>
           </div>
         ))}
       </div>
@@ -104,7 +102,7 @@ function AdminProjectList({ onOpen }) {
                     <th scope="col">Project</th>
                     <th scope="col" className="col-category">Category</th>
                     <th scope="col">Product</th>
-                    <th scope="col">Recipe</th>
+                    <th scope="col">Recipe Version</th>
                     <th scope="col">Response target</th>
                     <th scope="col">Status</th>
                     <th scope="col">Survey</th>
@@ -144,7 +142,7 @@ function AdminProjectList({ onOpen }) {
 function AdminProjectPage({ projectId, onBack }) {
   const [state, reload] = useLoad(() => Promise.all([adminProject(projectId), adminProjectPlans(projectId)]), projectId);
   const [dialog, setDialog] = useState(null);
-  const [notice, setNotice] = useState("");
+  const [, setNotice] = useState(""); // success messages are no longer shown
   // #/projects/12?plan=5 (a plan clicked on the dashboard): that plan's team dialog opens at once.
   const plans = state.data?.[1];
   useEffect(() => {
@@ -187,15 +185,14 @@ function AdminProjectPage({ projectId, onBack }) {
           <p className="home-sub">Product: {project.product.name}{project.product.sku ? ` · ${project.product.sku}` : ""} · recipe v{project.product_version}</p>
         </div>
       </header>
-      {notice && <p className="alert alert-ok" role="status">{notice}</p>}
       <section className="panel project-summary">
         <MoreText className="project-desc" text={project.description} />
         <dl className="ap-facts project-facts">
-          <div><dt>Project code</dt><dd>{project.project_code}</dd></div>
-          <div><dt>Category</dt><dd>{project.category.name}</dd></div>
-          <div><dt>Product</dt><dd>{project.product.name}</dd></div>
-          <div><dt>Recipe version</dt><dd>{project.version_label}{project.version?.saved_at ? ` · saved ${fmtDate(project.version.saved_at)}` : ""}</dd></div>
-          <div><dt>Total consumer responses</dt><dd>{project.total_target ?? "Not set"}</dd></div>
+          <div className="kpi-card tone-brand"><KpiIcon name="analyzed" /><dt>Project code</dt><dd>{project.project_code}</dd></div>
+          <div className="kpi-card tone-act"><KpiIcon name="categories" /><dt>Category</dt><dd>{project.category.name}</dd></div>
+          <div className="kpi-card tone-teal"><KpiIcon name="products" /><dt>Product</dt><dd>{project.product.name}</dd></div>
+          <div className="kpi-card tone-violet"><KpiIcon name="recipes" /><dt>Recipe version</dt><dd>{project.version_label}{project.version?.saved_at ? ` · saved ${fmtDate(project.version.saved_at)}` : ""}</dd></div>
+          <div className="kpi-card tone-pos"><KpiIcon name="responses" /><dt>Total consumer responses</dt><dd>{project.total_target ?? "Not set"}</dd></div>
         </dl>
       </section>
       <section className="panel" aria-labelledby="admin-plan-title">

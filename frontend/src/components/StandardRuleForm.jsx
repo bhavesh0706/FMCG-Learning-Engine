@@ -200,7 +200,7 @@ export default function StandardRuleForm({ productId = null, rule = null, onSave
           return ingredientsTaken(rules, kind, rule?.id ?? null).has(norm(next.ingredient)) ? { ...next, ingredient: "", name: next.name === suggestName(kind, next.ingredient) ? "" : next.name } : next;
         });
       }}>
-        {Object.entries(KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        {Object.entries(KINDS).filter(([k]) => baseKind(k) !== "custom" || k === f.kind).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         {/* A rule being edited keeps its type even if that type was deleted from Master. */}
         {!KINDS[f.kind] && <option value={f.kind}>{KIND_DEFAULTS[f.kind] || f.kind}</option>}
       </Select>

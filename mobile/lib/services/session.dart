@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'api_service.dart';
 import 'notification_service.dart';
 import 'offline_auth.dart';
+import 'permissions.dart';
 import 'recording_vault.dart';
 import 'survey_api.dart';
 import 'survey_queue.dart';
@@ -201,6 +202,7 @@ class Session {
         }
         token = stored;
         user.value = restored;
+        Permissions.current.value = AppPermissions.fromJson(saved['permissions']);
         if (legacy != null) await _save(); // rewrite session.json without the token
       } else if (stored == null && saved != null && saved['offline'] == true && saved['user'] is Map) {
         // An offline session (no server token): reopened only while offline sign-in is
@@ -216,6 +218,7 @@ class Session {
           // sign-ins) the password is asked to upload.
           needsOnlineSignIn.value = (await _readRefresh()) == null;
           user.value = restored;
+          Permissions.current.value = AppPermissions.fromJson(saved['permissions']);
         } else if (await f.exists()) {
           await f.delete();
         }
@@ -232,7 +235,8 @@ class Session {
     final f = await _file();
     if (user.value != null && token == null && offlineMode.value) {
       await _deleteToken();
-      await f.writeAsString(jsonEncode({'user': user.value!.toJson(), 'offline': true, 'identifier': _offlineIdentifier}));
+      await f.writeAsString(jsonEncode({'user': user.value!.toJson(), 'offline': true, 'identifier': _offlineIdentifier,
+          'permissions': Permissions.current.value?.toJson()}));
       return;
     }
     if (token == null || user.value == null) {
@@ -241,7 +245,7 @@ class Session {
       return;
     }
     await _writeToken(token!);
-    await f.writeAsString(jsonEncode({'user': user.value!.toJson()}));
+    await f.writeAsString(jsonEncode({'user': user.value!.toJson(), 'permissions': Permissions.current.value?.toJson()}));
   }
 
   static Future<String?> _readToken() async {
@@ -275,6 +279,8 @@ class Session {
     if (!signedInUser.hasKnownRole) throw _unknownRole; // never fall back to a role
     token = '${data['token']}';
     user.value = signedInUser;
+    // Pages and actions iAppsControl allows (phase 2); null when it isn't used
+    Permissions.current.value = AppPermissions.fromJson(data['permissions']);
     final refresh = data['refresh_token'];
     if (refresh is String && refresh.isNotEmpty) await _secure.write(key: _refreshKey, value: refresh);
     // The public key recordings are encrypted with, kept for offline surveys.
@@ -582,10 +588,12 @@ class Session {
   }
 
   /// Latest permissions from the server (an admin may have changed them).
-  static Future<void> refreshMe() async {
+  /// [fresh] asks the server to check iAppsControl now (used when the app is reopened).
+  static Future<void> refreshMe({bool fresh = false}) async {
     if (token == null) return;
     try {
-      final r = await _dio.get('/auth/me', options: _auth);
+      final r = await _dio.get('/auth/me',
+          queryParameters: fresh ? {'fresh': 1} : null, options: _auth);
       final data = Map<String, dynamic>.from(r.data as Map);
       final latest = SessionUser.fromJson(Map<String, dynamic>.from(data['user'] as Map));
       if (!latest.hasKnownRole) {
@@ -593,6 +601,7 @@ class Session {
         return;
       }
       user.value = latest; // a role changed on the server takes effect here
+      Permissions.current.value = AppPermissions.fromJson(data['permissions']);
       // The server sends a fresh token once the current one is a day old, so
       // people who use the app regularly stay signed in.
       final renewed = data['token'];
@@ -654,6 +663,7 @@ class Session {
     _pendingIdentifier = null;
     _pendingPassword = null;
     user.value = null;
+    Permissions.current.value = null;
     stats.value = null;
     AppProfile.permissionsDone = false;
     await AppProfile.save();

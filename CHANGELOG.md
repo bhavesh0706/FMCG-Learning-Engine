@@ -1,5 +1,58 @@
 # Changelog
 
+## Unreleased — iAppsControl permissions (phase 2)
+
+iAppsControl decides which pages (menus) and actions each role may use, the same way HRMS works.
+Off unless `IAC_PERMISSIONS=report` or `enforce` (needs the user sync below).
+
+- Every request is checked after ShelfVoice's own role rules, which stay in force: iAppsControl can only
+  narrow access, never widen it. An endpoint that isn't one of the FMCG actions in iAppsControl (Menu Grid
+  Entry) isn't restricted by it. Refusals answer 403 with `code: "iac_permission"` and the missing
+  permission code.
+- `report` mode asks iAppsControl but blocks nothing; what it would block is logged and listed for admins at
+  `GET /admin/iac/permission-report`. `enforce` applies it.
+- Answers are cached per person for `IAC_PERMISSIONS_CACHE_SECONDS` (default 30); a role change made in
+  ShelfVoice applies as soon as the sync copies it. If iAppsControl can't be reached, the last answer is
+  reused; with none, ShelfVoice's own rules decide (nobody is locked out by an outage).
+- Sign-in, session renewal and `/auth/me` include `permissions` (menus, actions, and what iAppsControl
+  controls). The web app and the mobile app hide the pages and buttons the role doesn't include (enforce
+  only); the mobile app keeps them with the session for offline use.
+- `fmcg_shared_reads.sql`: 4 read actions several roles' pages need (product list, categories, a recipe),
+  to run in iAppsControl before switching to `enforce`.
+- iAppsControl decides each staff member's pages completely (`enforce`), like HRMS: by role or for one
+  employee (pages given directly), and across staff roles. A survey person given an admin page sees on it
+  what an admin sees: the apps send the page a request comes from (`X-ShelfVoice-Page`), and only a page
+  iAppsControl gave the person counts (services/acting_role.py). The Super Admin portal stays for the
+  organization. `report` mode never gives more; it lists `would_allow` as well as `would_refuse`.
+- The sync gives the standard FMCG role only when an account is first copied or its ShelfVoice role
+  changes, and keeps roles set for an employee in iAppsControl.
+- The web sidebar and the phone's admin tabs show exactly the person's pages, with Menu Management's labels,
+  order, groups and icons (`permissions.nav`, `permissions.full`), refreshed every minute without
+  signing in again, and asked afresh (`GET /auth/me?fresh=1`) when the app or tab is shown again, so a change made
+  in iAppsControl shows at once.
+- `python -m app.tools.iac_check`: one read-only health check of the whole integration (settings, sign-in,
+  roles, every account's copy and role, actions pointing to real endpoints, each role's permissions).
+
+## Unreleased — iAppsControl user sync
+
+Accounts are copied to iAppsControl (the central user / role manager used by HRMS) automatically,
+so nobody creates them there by hand. Off unless `IAC_SYNC_ENABLED=true`.
+
+- Every account change (added, role, active, mobile, email, deleted) is queued in the new
+  `iac_user_sync` table in the same transaction, through one database hook: the Team page, Super Admins,
+  first-time setup, sign-up and the command-line tools are all covered. The `users` table is unchanged.
+- A background thread copies it a few seconds later: the user is found (same login ID, email or mobile)
+  or created with a random password (the ShelfVoice password is never sent), given the FMCG application
+  and exactly one role: executive → `FMCG_SURVEYOR`, admin → `FMCG_ADMIN`, Super Admin → `FMCG_SUPER_ADMIN`.
+- Disabled accounts keep their role as INACTIVE; deleted accounts lose their FMCG role and access.
+  The iAppsControl account is never deleted. It is set INACTIVE only when nothing else uses it (no other
+  app, no role, no HRMS employee ID, no validity dates), and set ACTIVE again if the person is re-added.
+  The iAppsControl user and its other applications' roles are never changed.
+- Failures are retried after 1, 5 and 30 minutes. Team page and Super Admins: **Synced / Not synced**
+  with **Retry** (`POST /admin/users/{id}/iac-sync`, `POST /org/super-admins/{id}/iac-sync`).
+- `python -m app.tools.iac_backfill` (dry run, `--apply`, `--retry-failed`) for existing accounts.
+- Settings: `IAC_SYNC_ENABLED`, `IAC_BASE_URL`, `IAC_SERVICE_USER`, `IAC_SERVICE_PASSWORD`, `IAC_APP_ID`.
+
 ## 1.4.0 — Organization portal and survey rounds (19 Oct 2026)
 
 The client is the organization (the company whose products are surveyed). It now has

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useCan } from "../services/permissions";
 import { approveReport, errorText, listReportReviews, REPORT_LABELS, REPORT_TONES, returnReport } from "../services/nextApi";
 
 /* Admin: survey reports submitted by survey persons (requirements point 9).
@@ -10,6 +11,7 @@ function when(iso) {
 }
 
 function ReviewCard({ r, onDone }) {
+  const { can } = useCan(); // actions iAppsControl allows (all of them unless it enforces permissions)
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -42,8 +44,12 @@ function ReviewCard({ r, onDone }) {
       {r.report_status === "pending_admin" && (
         <div className="pc-actions">
           <input className="input" placeholder="Note (required to return)" value={note} onChange={(e) => setNote(e.target.value)} />
-          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => act(true)}>Approve and forward</button>
-          <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => act(false)}>Return with note</button>
+          {can("fmcg.report.approve") && (
+            <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => act(true)}>Approve and forward</button>
+          )}
+          {can("fmcg.report.return") && (
+            <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => act(false)}>Return with note</button>
+          )}
         </div>
       )}
       {error && <p className="form-error" role="alert">{error}</p>}

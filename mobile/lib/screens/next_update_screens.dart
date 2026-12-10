@@ -16,7 +16,8 @@ import '../services/org_api.dart';
 import '../services/session.dart';
 import 'org_screens.dart';
 import '../widgets/search_dropdown.dart';
-import '../services/name_input.dart';
+import '../services/name_input.dart';
+import '../services/permissions.dart';
 
 /*
   Next update (requirements PDF), the app side of the web's new screens:
@@ -39,6 +40,7 @@ class NextApi {
     ..interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
       final token = Session.token;
       if (token != null && token.isNotEmpty) options.headers['Authorization'] = 'Bearer $token';
+      options.headers.addAll(Permissions.pageHeaders()); // the page on screen (iAppsControl)
       handler.next(options);
     }));
 

@@ -1161,6 +1161,7 @@ class _AllocateSheetState extends State<_AllocateSheet> {
   String? get _problem {
     for (final r in _chosen) {
       final name = _nameOf(r.uid);
+      if (r.cities.isEmpty) return '$name: choose their city.';
       if (r.share == null) return '$name: choose their responses.';
       if (r.share! < (_done[r.uid] ?? 0)) return '$name already submitted ${_done[r.uid]}: give them at least ${_done[r.uid]}.';
     }
@@ -1226,12 +1227,12 @@ class _AllocateSheetState extends State<_AllocateSheet> {
         Padding(
           padding: const EdgeInsets.only(right: 8),
           child: Row(children: [
-            // The Admin decides where this survey person surveys: any city (empty = anywhere)
+            // The Admin decides where this survey person surveys (required)
             Expanded(
               child: TextFormField(
                 initialValue: r.cities.join(', '),
                 textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(labelText: 'City', hintText: 'Any city', isDense: true),
+                decoration: const InputDecoration(labelText: 'City *', hintText: 'Choose a city', isDense: true),
                 onChanged: (v) => r.cities = v.split(',').map((c) => c.trim()).where((c) => c.isNotEmpty).toList(),
               ),
             ),
@@ -1286,7 +1287,10 @@ class _AllocateSheetState extends State<_AllocateSheet> {
         if (_people == null && _error == null) const Center(child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator())),
         if (_people != null) ...[
           for (var i = 0; i < _rows.length; i++) _rowView(i, _rows[i], remaining, elsewhere),
-          if (free > 0 && _rows.every((r) => r.uid != null))
+          if (free > 0 && _rows.every((r) => r.uid != null) && remaining <= 0 && _chosen.isNotEmpty)
+            Text('All $_target responses are given out. To add another survey person, lower someone\'s responses first.',
+                style: TextStyle(color: AppColors.muted, fontSize: 12)),
+          if (free > 0 && _rows.every((r) => r.uid != null) && remaining > 0)
             Align(
               alignment: Alignment.centerLeft,
               child: OutlinedButton.icon(

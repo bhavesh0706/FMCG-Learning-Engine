@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 
-import 'session.dart';
+import 'session.dart';
+import 'permissions.dart';
 
 /* ============================================================
    Where the backend is
@@ -55,6 +56,7 @@ class ApiService {
                 // The server requires sign-in for every request.
                 final token = Session.token;
                 if (token != null) options.headers['Authorization'] = 'Bearer $token';
+                options.headers.addAll(Permissions.pageHeaders()); // the page on screen (iAppsControl)
                 handler.next(options);
               })));
 

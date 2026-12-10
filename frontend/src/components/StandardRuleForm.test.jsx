@@ -57,10 +57,25 @@ describe("Recipe standards: adding and editing rules", () => {
     window.confirm = vi.fn(() => true); // confirmDialog falls back to window.confirm without a ConfirmHost
   });
 
-  const renderCard = async () => {
-    render(<StandardsCard standards={{ passed: true, failed_count: 0, results: [] }} productId={5} readOnly={false} />);
+  // The product has approved ingredients: rules can be added (without them, Add is blocked: see below).
+  const renderCard = async (approved = ["Sugar", "Cardamom", "Milk"]) => {
+    render(<StandardsCard standards={{ passed: true, failed_count: 0, results: [] }} productId={5} readOnly={false} approved={approved} />);
     await screen.findByText("Sugar usage %");
   };
+
+  it("a rule can't be added before the product has ingredients", async () => {
+    await renderCard([]);
+    expect(screen.getByRole("button", { name: "+ Add a rule for this product" }).disabled).toBe(true);
+    expect(screen.getByText("Add ingredients in Approved Ingredients first.")).toBeTruthy();
+  });
+
+  it("the Custom rule type isn't offered", async () => {
+    await renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "+ Add a rule for this product" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rule type" }));
+    expect(await screen.findByRole("option", { name: /Ingredient Usage %/ })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /Custom rule/ })).toBeNull();
+  });
   const editButtonOf = (name) => within(screen.getByText(name).closest("li")).getByRole("button", { name: "Edit" });
   const field = (label) => screen.getByLabelText(label);
 

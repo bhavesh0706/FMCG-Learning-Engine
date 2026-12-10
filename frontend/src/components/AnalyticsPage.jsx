@@ -77,7 +77,6 @@ export default function AnalyticsPage() {
       <div className="home-head">
         <div className="page-heading">
           <h1 id="analytics-title">Analytics</h1>
-          <p className="home-sub">PowerPoint reports from a prompt, for one, several or all products. Every number comes from the surveys.</p>
         </div>
       </div>
 

@@ -134,9 +134,13 @@ def test_simple_mode_resets_with_the_mobile_number_and_a_new_password(client, db
     assert client.post("/auth/password-reset/simple", json={"identifier": boss.email, "new_password": "NewPass2026"}).status_code == 200
 
 
-def test_simple_mode_refuses_survey_persons_unknown_numbers_and_weak_passwords(client, db, simple):
+def test_simple_mode_lets_survey_persons_reset_too(client, db, simple):
     person = make_user(db, role="executive")
-    assert client.post("/auth/password-reset/simple", json={"identifier": person.mobile, "new_password": "NewPass2026"}).status_code == 400
+    assert client.post("/auth/password-reset/simple", json={"identifier": person.mobile, "new_password": "NewPass2026"}).status_code == 200
+    assert client.post("/auth/login", json={"identifier": person.mobile, "password": "NewPass2026"}).status_code == 200
+
+
+def test_simple_mode_refuses_unknown_numbers_and_weak_passwords(client, db, simple):
     assert client.post("/auth/password-reset/simple", json={"identifier": "9000099999", "new_password": "NewPass2026"}).status_code == 400
     admin = make_user(db, role="admin")
     assert client.post("/auth/password-reset/simple", json={"identifier": admin.mobile, "new_password": "onlyletters"}).status_code in (400, 422)
@@ -149,12 +153,14 @@ def test_simple_mode_account_page_needs_only_the_new_password(client, db, simple
     assert client.post("/auth/login", json={"identifier": boss.email, "password": "NewPass2026"}).status_code == 200
 
 
-def test_production_uses_the_emailed_code_only(client, db, monkeypatch):
+def test_production_also_uses_the_three_boxes_unless_email_is_chosen(client, db, monkeypatch):
     monkeypatch.delenv("FMCG_PASSWORD_RESET", raising=False)
     monkeypatch.setenv("APP_ENV", "production")
+    assert client.get("/auth/setup-status").json()["password_reset"] == "simple"
+    monkeypatch.setenv("FMCG_PASSWORD_RESET", "email")
     admin = make_user(db, role="admin")
     assert client.get("/auth/setup-status").json()["password_reset"] == "email"
     assert client.post("/auth/password-reset/simple", json={"identifier": admin.mobile, "new_password": "NewPass2026"}).status_code == 403
     assert client.post("/auth/change-password", headers=auth(admin), json={"new_password": "NewPass2026"}).status_code == 400
-    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("FMCG_PASSWORD_RESET", "simple")
     assert client.get("/auth/setup-status").json()["password_reset"] == "simple"

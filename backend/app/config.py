@@ -114,6 +114,61 @@ CORS_ORIGINS = _origins("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:
 
 
 # ------------------------------------------------------------
+# iAppsControl (central user / role / menu manager, also used by HRMS)
+# ------------------------------------------------------------
+# When on, every ShelfVoice account is copied to iAppsControl a few seconds after it is
+# added or changed, with access to the FMCG app and its role (services/iappscontrol_sync.py).
+# Off (the default): ShelfVoice works exactly as before and nothing is sent.
+#   IAC_SYNC_ENABLED=true
+#   IAC_BASE_URL=http://localhost:5009        the iAppsControl backend (not its web page)
+#   IAC_SERVICE_USER=SVC_SHELFVOICE           the service account created in iAppsControl
+#   IAC_SERVICE_PASSWORD=...                  its password (never commit it)
+#   IAC_APP_ID=FMCG                           the application ID in iAppsControl
+
+IAC_SYNC_ENABLED = _bool("IAC_SYNC_ENABLED", False)
+IAC_BASE_URL = _str("IAC_BASE_URL", "").rstrip("/")
+IAC_SERVICE_USER = _str("IAC_SERVICE_USER", "")
+# Not stripped (spaces could be part of it).
+IAC_SERVICE_PASSWORD = os.environ.get("IAC_SERVICE_PASSWORD") or ""
+IAC_APP_ID = _str("IAC_APP_ID", "FMCG")
+if IAC_SYNC_ENABLED:
+    _missing = [n for n, v in (("IAC_BASE_URL", IAC_BASE_URL), ("IAC_SERVICE_USER", IAC_SERVICE_USER),
+                               ("IAC_SERVICE_PASSWORD", IAC_SERVICE_PASSWORD)) if not v]
+    if _missing:
+        raise ConfigError(
+            f"IAC_SYNC_ENABLED is on, but {', '.join(_missing)} is not set. Add it to {ENV_FILE}, "
+            "or set IAC_SYNC_ENABLED=false."
+        )
+    _parsed = urlparse(IAC_BASE_URL)
+    if _parsed.scheme not in ("http", "https") or not _parsed.netloc:
+        raise ConfigError(f"IAC_BASE_URL must be an http(s) address like http://localhost:5009, got {IAC_BASE_URL!r}.")
+    if APP_ENV == "production" and _parsed.scheme != "https" and _parsed.hostname not in ("localhost", "127.0.0.1"):
+        print("WARNING: IAC_BASE_URL is not https: the service account's password travels unencrypted.")
+    del _missing, _parsed
+
+# Phase 2: iAppsControl decides which pages (menus) and actions each role may use.
+#   IAC_PERMISSIONS=off      (default) only ShelfVoice's own role rules apply
+#   IAC_PERMISSIONS=report   iAppsControl is asked but nothing is blocked; what it WOULD block is
+#                            logged and listed for admins (GET /admin/iac/permission-report)
+#   IAC_PERMISSIONS=enforce  iAppsControl's answer is applied on top of ShelfVoice's own rules
+#   IAC_PERMISSIONS_CACHE_SECONDS=30    how long one person's permissions are reused before
+#                            iAppsControl is asked again (changes there show up within this time)
+# Needs IAC_SYNC_ENABLED=true: permissions are looked up through the account's sync link.
+IAC_PERMISSIONS = _str("IAC_PERMISSIONS", "off").lower()
+if IAC_PERMISSIONS not in ("off", "report", "enforce"):
+    raise ConfigError(f"IAC_PERMISSIONS must be off, report or enforce, got {IAC_PERMISSIONS!r}.")
+if IAC_PERMISSIONS != "off" and not IAC_SYNC_ENABLED:
+    raise ConfigError("IAC_PERMISSIONS needs IAC_SYNC_ENABLED=true (and its IAC_* settings), "
+                      "or set IAC_PERMISSIONS=off.")
+try:
+    IAC_PERMISSIONS_CACHE_SECONDS = int(_str("IAC_PERMISSIONS_CACHE_SECONDS", "30"))
+except ValueError as e:
+    raise ConfigError("IAC_PERMISSIONS_CACHE_SECONDS must be a whole number of seconds.") from e
+if not 10 <= IAC_PERMISSIONS_CACHE_SECONDS <= 3600:
+    raise ConfigError("IAC_PERMISSIONS_CACHE_SECONDS must be between 10 and 3600.")
+
+
+# ------------------------------------------------------------
 # MySQL database (read by app/database/database.py)
 # ------------------------------------------------------------
 # Names: MYSQL_* (also used by docker-compose). The older FMCG_DB_* names are accepted

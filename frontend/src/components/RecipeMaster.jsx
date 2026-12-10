@@ -61,7 +61,6 @@ export default function RecipeMaster({ onOpenProduct }) {
       <div className="home-head">
         <div className="page-heading">
           <h1 id="recipe-master-title">Recipe Master</h1>
-          <p className="home-sub">Every product's current recipe, its cost per kg and whether it meets its recipe standards. Open a product to set its standards.</p>
         </div>
       </div>
       {state.error && <p className="form-error" role="alert">{state.error}</p>}
@@ -77,7 +76,6 @@ export default function RecipeMaster({ onOpenProduct }) {
             <KpiIcon name="analyzed" />
             <span className="h-stat-label">Fully costed</span>
             <span className="h-stat-value">{kpis.costed}<small className="h-stat-of"> / {kpis.recipes}</small></span>
-            <span className="h-stat-note">every ingredient has a cost</span>
           </div>
           <div className={`h-stat kpi-card ${kpis.ruled && kpis.met < kpis.ruled ? "tone-act" : "tone-pos"}`}>
             <KpiIcon name="questions" />

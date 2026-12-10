@@ -50,7 +50,7 @@ from app.api.auth import (
 )
 from app.database.database import get_db
 from app.database.models import AuditLog, Product, User
-from app.services import audit
+from app.services import audit, iappscontrol_sync
 from app.services.notifications import notify_product_assigned
 from app.services.product_access import (
     AssignmentError,
@@ -94,16 +94,39 @@ def list_users(
     # What each survey person can survey now: assigned current rounds, plus existing
     # products open to everyone (services/product_access.py).
     assigned = {u.id: sorted(visible_product_ids(db, u) or []) for u in users if u.role == "executive"}
+    sync = iappscontrol_sync.statuses(db, [u.id for u in users])  # {} while the sync is off
     return {
         "users": [
             {
                 **_user_out(u),
                 "stats": survey_counts(db, surveys_of(u), tz_offset),
                 "assigned_products": sorted(assigned.get(u.id, [])),
+                "iac_sync": sync.get(u.id),
             }
             for u in users
-        ]
+        ],
+        "iac_sync_enabled": iappscontrol_sync.enabled(),
     }
+
+
+@router.get("/iac/permission-report")
+def iac_permission_report(limit: int = Query(default=200, ge=1, le=500)):
+    """Phase 2: recent requests iAppsControl refused (enforce), would have refused (report) or
+    couldn't answer (unknown). Use it in report mode to find actions missing from a role."""
+    from app.services import iappscontrol_permissions
+
+    return iappscontrol_permissions.report(limit)
+
+
+@router.post("/users/{user_id}/iac-sync")
+def retry_iac_sync(user_id: int, request: Request, db: Session = Depends(get_db)):
+    """The Team page's Retry button: copy this account to iAppsControl again now."""
+    user = _member_or_404(db, user_id)
+    if not iappscontrol_sync.enabled():
+        raise HTTPException(status_code=409, detail="The iAppsControl sync is switched off (IAC_SYNC_ENABLED).")
+    iappscontrol_sync.request_sync(db, user.id)
+    audit.note(request, target_id=user.id, summary=f"Asked to copy {user.name} (#{user.id}) to iAppsControl again")
+    return {"user_id": user.id, "iac_sync": iappscontrol_sync.statuses(db, [user.id]).get(user.id)}
 
 
 class ProductIds(BaseModel):

@@ -7,7 +7,6 @@ import ColorLegend from "./ColorLegend";
 import { WordCounter, overWords } from "./WordLimit";
 import { CostComparison, RecommendationsPanel } from "./RecipeEconomics";
 import { ActionPlansSection } from "./ActionPlans";
-import MastersDialog from "./MastersDialog";
 import KpiIcon from "./KpiIcon";
 import { fillMap, lovValues, onLovLoaded, patchMap } from "../services/lov";
 import { toKg, unitCode, unitGroups, unitTable } from "../services/units";
@@ -38,13 +37,13 @@ import {
   removeQuestion,
   reorderQuestions,
   saveRecipe,
-  getRecipeSources,
   updateCategory,
   updateProduct,
   updateQuestion,
   checkRecipeStandards,
 } from "../services/catalogAdminApi";
 import Select from "./Select";
+import { canDo } from "../services/permissions";
 
 /*
   Catalog (admin)
@@ -100,7 +99,8 @@ const MIN_Q = 5;
 const MAX_Q = 10;
 
 function Notice({ notice, onClose }) {
-  if (!notice) return null;
+  // Success messages ("Category updated.") are not shown: the change is visible on the page itself.
+  if (!notice || notice.tone === "ok") return null;
   return (
     <div className={`catalog-notice is-${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>
       <span>{notice.text}</span>
@@ -153,7 +153,6 @@ function CategoryDialog({ category, onClose, onSaved }) {
   return (
     <Modal
       title={category ? "Edit category" : "Add a category"}
-      subtitle={category ? null : "A category groups related products, e.g. Beverages, Personal Care, Snacks."}
       onClose={onClose}
       footer={
         <>
@@ -165,14 +164,13 @@ function CategoryDialog({ category, onClose, onSaved }) {
       }
     >
       <label className="field">
+        <span className="field-label">Category code</span>
+        <input className="input" value={code} readOnly disabled aria-readonly="true" placeholder="CAT-0001" />
+      </label>
+      <label className="field">
         <span className="field-label">Category name <span className="req" aria-hidden="true">*</span></span>
         <input className="input" value={name} autoFocus placeholder="e.g. Beverages"
           onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); save(); } }} />
-      </label>
-      <label className="field">
-        <span className="field-label">Category code</span>
-        <input className="input" value={code} readOnly disabled aria-readonly="true" placeholder="CAT-0001" />
-        <span className="muted small">{category ? "Fixed for this category." : "Given automatically: the next free number."}</span>
       </label>
       <label className="field">
         <span className="field-label">Description</span>
@@ -217,7 +215,7 @@ function VersionsCell({ product }) {
   );
 }
 
-export function ProductDialog({ categories, defaultCategoryId, lockCategory = false, onClose, onCreated, onNeedCategory }) {
+export function ProductDialog({ categories, defaultCategoryId, lockCategory = false, onClose, onCreated, onNeedCategory, onBack = null }) {
   // Opened from inside a category: the product goes into that category only
   const active = categories.filter((c) => c.is_active && (!lockCategory || String(c.id) === String(defaultCategoryId)));
   const [form, setForm] = useState({
@@ -238,7 +236,7 @@ export function ProductDialog({ categories, defaultCategoryId, lockCategory = fa
 
   if (!active.length) {
     return (
-      <Modal title="Add a product" onClose={onClose}
+      <Modal title="Add a product" onClose={onClose} onBack={onBack}
         footer={<button type="button" className="btn btn-primary" onClick={onNeedCategory}>Add a category first</button>}>
         <p>Products belong to a category. Create a category first, e.g. "Food & Confectionery".</p>
       </Modal>
@@ -266,8 +264,8 @@ export function ProductDialog({ categories, defaultCategoryId, lockCategory = fa
   return (
     <Modal
       title="Add a product"
-      subtitle="Next come its recipe standards and recipe; survey questions are set when its project is created."
       onClose={onClose}
+      onBack={onBack}
       footer={
         <>
           <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
@@ -301,7 +299,6 @@ export function ProductDialog({ categories, defaultCategoryId, lockCategory = fa
         <textarea className="input" rows={2} value={form.description} placeholder="Pack size, variant… (optional)" onChange={set("description")} />
         <WordCounter value={form.description} />
       </label>
-      <p className="muted small">The recipe version is automatic: the first recipe saved is v1, each change continues from it.</p>
       {error && <p className="form-error" role="alert">{error}</p>}
     </Modal>
   );
@@ -329,7 +326,7 @@ function DeleteForeverDialog({ kind, name, details, onClose, onConfirm }) {
     }
   };
   return (
-    <Modal
+    <Modal icon="delete"
       title={`Delete "${name}" permanently?`}
       subtitle="This can't be undone."
       onClose={onClose}
@@ -404,7 +401,11 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
 
   const notify = useCallback((tone, text) => setNotice({ tone, text }), []);
 
-  const category = categories.find((c) => c.id === categoryId) || null;
+  // Categories in sidebar order (inactive last). There is no "All products" view: the chosen
+  // category is shown, or the first one when none is chosen yet (or it was deleted).
+  const orderedCategories = useMemo(() => [...categories].sort((x, y) => Number(!x.is_active) - Number(!y.is_active)), [categories]);
+  const selectedId = categories.some((c) => c.id === categoryId) ? categoryId : (orderedCategories[0]?.id ?? "all");
+  const category = categories.find((c) => c.id === selectedId) || null;
   const product = products.find((p) => p.id === productId) || null;
 
   const activeProducts = products.filter((p) => p.is_active);
@@ -414,11 +415,11 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return products
-      .filter((p) => categoryId === "all" || p.category_id === categoryId)
+      .filter((p) => selectedId === "all" || p.category_id === selectedId)
       .filter((p) => showInactive || p.is_active)
       .filter((p) => !q || `${p.name} ${p.sku || ""} ${p.category_name || ""}`.toLowerCase().includes(q))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [products, categoryId, showInactive, query]);
+  }, [products, selectedId, showInactive, query]);
 
   const countIn = (cid) => products.filter((p) => p.category_id === cid && p.is_active).length;
 
@@ -480,7 +481,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
       tone: "brand",
       value: categories.filter((c) => c.is_active).length,
       text: categories.length ? "active categories" : "Group your products",
-      action: canManage && !categories.length ? { label: "Add category", run: () => setDialog({ type: "category" }) } : null,
+      action: canManage && canDo("fmcg.sa.category.create") && !categories.length ? { label: "Add category", run: () => setDialog({ type: "category" }) } : null,
     },
     {
       done: activeProducts.length > 0,
@@ -489,7 +490,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
       tone: "teal",
       value: activeProducts.length,
       text: activeProducts.length ? "active products" : "Add what you want feedback on",
-      action: canManage && !activeProducts.length ? { label: "Add product", run: () => setDialog({ type: "product" }) } : null,
+      action: canManage && canDo("fmcg.sa.product.create") && !activeProducts.length ? { label: "Add product", run: () => setDialog({ type: "product" }) } : null,
     },
     {
       done: activeProducts.length > 0 && readyCount === activeProducts.length,
@@ -516,7 +517,6 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
 
   const dialogs = (
     <>
-      {dialog?.type === "masters" && <MastersDialog onClose={() => setDialog(null)} />}
       {dialog?.type === "category" && (
         <CategoryDialog
           category={dialog.category}
@@ -526,9 +526,10 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
             setCategoryId(c.id);
             setProductId(null);
             await load();
-            if (!dialog.category && canManage) {
-              // Setup workflow: a new category goes straight on to its first product (category preselected)
-              notify("ok", `Category "${c.name}" created. Now add its first product.`);
+            if ((!dialog.category || dialog.fromProduct) && canManage) {
+              // Setup workflow: a new category goes straight on to its first product (category preselected).
+              // Also when the category was reopened with Back from Add Product: saving returns to the product.
+              notify("ok", dialog.fromProduct ? message : `Category "${c.name}" created. Now add its first product.`);
               setDialog({ type: "product" });
             } else {
               notify("ok", message);
@@ -556,10 +557,14 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
         <ProductDialog
           categories={categories}
           products={products}
-          defaultCategoryId={categoryId !== "all" ? categoryId : undefined}
-          lockCategory={categoryId !== "all"}
+          defaultCategoryId={selectedId !== "all" ? selectedId : undefined}
+          lockCategory={selectedId !== "all"}
           onClose={() => setDialog(null)}
           onNeedCategory={() => setDialog({ type: "category" })}
+          // Back: return to the popup of the category this product goes into (to check or change it)
+          onBack={categories.some((c) => String(c.id) === String(selectedId))
+            ? () => setDialog({ type: "category", category: categories.find((c) => String(c.id) === String(selectedId)), fromProduct: true })
+            : null}
           onCreated={async (p) => {
             setDialog(null);
             if (canManage) {
@@ -629,23 +634,15 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
       <header className="home-head">
         <div className="page-heading">
           <h1 id="catalog-title">Categories</h1>
-          <p className="home-sub">
-            {canManage
-              ? "Your categories and products. The research team is notified of every change."
-              : "The products executives survey. Categories and products are added and changed by the Super Admin."}
-          </p>
         </div>
         <div className="catalog-head-actions">
-          {!canManage && (
-            <button type="button" className="btn btn-secondary" onClick={() => setDialog({ type: "masters" })}>
-              Master lists
-            </button>
-          )}
           {canManage && (
             <>
-              <button type="button" className="btn btn-secondary" onClick={() => setDialog({ type: "category" })}>
-                Add category
-              </button>
+              {canDo("fmcg.sa.category.create") && (
+                <button type="button" className="btn btn-secondary btn-category-add" onClick={() => setDialog({ type: "category" })}>
+                  Add category
+                </button>
+              )}
             </>
           )}
         </div>
@@ -687,18 +684,11 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
         <aside className="panel catalog-sidebar" aria-label="Categories">
           <p className="sidebar-label">Categories</p>
           <ul className="sidebar-list">
-            <li>
-              <button type="button" className={categoryId === "all" ? "is-on" : ""} onClick={() => setCategoryId("all")}>
-                <span>All products</span>
-                <span className="sidebar-count">{activeProducts.length}</span>
-              </button>
-            </li>
             {/* Every category is listed: inactive ones last, marked "Inactive" (never offered for new products). */}
-            {[...categories]
-              .sort((x, y) => Number(!x.is_active) - Number(!y.is_active))
+            {orderedCategories
               .map((c) => (
                 <li key={c.id}>
-                  <button type="button" className={`${categoryId === c.id ? "is-on" : ""}${c.is_active ? "" : " is-inactive"}`}
+                  <button type="button" className={`${selectedId === c.id ? "is-on" : ""}${c.is_active ? "" : " is-inactive"}`}
                     onClick={() => setCategoryId(c.id)}>
                     <span>{c.name}</span>
                     <span className="sidebar-count">{c.is_active ? countIn(c.id) : <span className="status-chip is-neutral">Inactive</span>}</span>
@@ -706,7 +696,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
                 </li>
               ))}
           </ul>
-          {canManage && (
+          {canManage && canDo("fmcg.sa.category.create") && (
             <button type="button" className="sidebar-add" onClick={() => setDialog({ type: "category" })}>+ Add category</button>
           )}
           {/* Super Admin: inactive products are on the Products page (Show inactive products) */}
@@ -723,11 +713,9 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
             <div>
               <h2 className="panel-title" id="products-title">{category ? category.name : "All products"}</h2>
               {category?.project_id && <p className="muted">Category code: {category.project_id}</p>}
-              {category?.description ? <MoreText className="muted" text={category.description} /> : (
-                <p className="muted">
-                  {category ? `${countIn(category.id)} active products` : `${activeProducts.length} active products in ${categories.filter((c) => c.is_active).length} categories`}
-                </p>
-              )}
+              {category?.description ? <MoreText className="muted" text={category.description} /> : category ? (
+                <p className="muted">{`${countIn(category.id)} active products`}</p>
+              ) : null}
               <ColorLegend items={[
                 { swatch: <span className="version-chip is-latest">v2</span>, label: "Current version" },
                 { swatch: <span className="version-chip">v1</span>, label: "Earlier version" },
@@ -737,13 +725,17 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
             {category && canManage && (
               <div className="catalog-main-actions">
                 {/* An empty category shows its own Add product box below instead */}
-                {category.is_active && (visible.length > 0 || query) && (
+                {category.is_active && (visible.length > 0 || query) && canDo("fmcg.sa.product.create") && (
                   <button type="button" className="btn btn-primary btn-sm" onClick={() => setDialog({ type: "product" })}>Add product</button>
                 )}
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDialog({ type: "category", category })}>Edit category</button>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => toggleCategory(category)}>
-                  {category.is_active ? "Deactivate category" : "Reactivate category"}
-                </button>
+                {canDo("fmcg.sa.category.edit") && (
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDialog({ type: "category", category })}>Edit category</button>
+                )}
+                {canDo("fmcg.sa.category.deactivate") && (
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => toggleCategory(category)}>
+                    {category.is_active ? "Deactivate category" : "Reactivate category"}
+                  </button>
+                )}
                 {!category.is_active && (
                   <button
                     type="button"
@@ -776,7 +768,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
               <p>{query ? "Try a different name or product code." : canManage
                 ? "Add a product to start collecting feedback on it."
                 : "The Super Admin adds products in their portal."}</p>
-              {!query && canManage && (!category || category.is_active) && (
+              {!query && canManage && canDo("fmcg.sa.product.create") && (!category || category.is_active) && (
                 <button type="button" className="btn btn-primary" onClick={() => setDialog({ type: "product" })}>Add product</button>
               )}
             </div>
@@ -787,7 +779,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
                 <thead>
                   <tr>
                     <th scope="col">Product</th>
-                    {categoryId === "all" && <th scope="col" className="col-category">Category</th>}
+                    {selectedId === "all" && <th scope="col" className="col-category">Category</th>}
                     <th scope="col">Survey questions</th>
                     <th scope="col">Recipe</th>
                     <th scope="col" title="Each saved change to the recipe is a new product version">Versions</th>
@@ -808,7 +800,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
                             <span>{p.sku || "No product code"}</span>
                           </div>
                         </td>
-                        {categoryId === "all" && <td className="col-category">{p.category_name}</td>}
+                        {selectedId === "all" && <td className="col-category">{p.category_name}</td>}
                         <td>
                           <div className="cell-progress">
                             <div className="mini-progress" aria-hidden="true">
@@ -887,7 +879,7 @@ function ProductPage({ product, categories, startTab, onChanged, notify, onDelet
       </div>
       <section className="panel product-panel">
         {tab === "details" && (
-          <DetailsTab product={product} categories={categories} onChanged={onChanged} notify={notify} onDeleted={onDeleted} readOnly={!canManage} />
+          <DetailsTab product={product} categories={categories} onChanged={onChanged} notify={notify} onDeleted={onDeleted} readOnly={!canManage || !canDo("fmcg.sa.product.edit")} />
         )}
         {tab === "access" && (
           <>
@@ -1204,8 +1196,7 @@ export function QuestionsTab({ product, onChanged = () => {}, onNotice, readOnly
       <div className="tab-head">
         <div className="tab-intro">
           <strong>Survey questions</strong>
-          <p className="muted">{snapshot ? `What survey persons asked each customer about ${product.name} in this survey, in this order.`
-            : `What survey persons ask each customer about ${product.name}, in this order. Products need 5–10 questions.`}</p>
+          {!snapshot && <p className="muted">Products need 5–10 questions.</p>}
         </div>
         {!readOnly && (
         <span className="tab-intro-actions">
@@ -1386,7 +1377,6 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
   const [historyKey, setHistoryKey] = useState(0); // new value = version history reloads
   const [reloadKey, setReloadKey] = useState(0); // new value = the recipe is loaded again
   const [recipe, setRecipe] = useState(null);
-  const [sources, setSources] = useState(null); // recipes to start from (dialog open when set)
   const [saved, setSaved] = useState("");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState({ batch: false, ingredients: false, steps: false });
@@ -1415,6 +1405,9 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
   // Done in the ingredients editor: checked against the recipe standards first (nothing is saved)
   const [doneCheck, setDoneCheck] = useState({ busy: false, failures: [], problem: "" });
   const finishIngredients = async () => {
+    // The ingredients must add up to the batch size (within its tolerance) before Done.
+    const bc = batchCheck(recipe);
+    if (bc.checked && !bc.ok) return setDoneCheck({ busy: false, failures: [], problem: bc.message });
     setDoneCheck({ busy: true, failures: [], problem: "" });
     try {
       const res = await checkRecipeStandards(product.id, {
@@ -1435,6 +1428,8 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
     }
   };
   const reloadExtras = () => getRecipe(product.id).then((d) => setExtras(d)).catch(() => {});
+  // Batch Size › Save: checks the batch, then saves the recipe (the success message says which version).
+  const [batchError, setBatchError] = useState("");
 
   useEffect(() => {
     let alive = true;
@@ -1486,29 +1481,6 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
   const approvedList = extras?.approved_ingredients || [];
   const usedNames = new Set(recipe.ingredients.map((x) => String(x.name || "").trim().toLowerCase()).filter(Boolean));
   const dupNames = recipe.ingredients.map((x) => String(x.name || "").trim().toLowerCase()).filter((n, k, all) => n && all.indexOf(n) !== k);
-  const openSources = async () => {
-    try {
-      const d = await getRecipeSources(product.id);
-      setSources(d.sources || []);
-    } catch (err) {
-      onNotice({ tone: "error", text: catalogError(err, "Recipes couldn't be loaded.") });
-    }
-  };
-  // Load a chosen recipe into the editor (not saved until "Save recipe"): batch, ingredients, process, notes.
-  const startFrom = (src) => {
-    const r = src.recipe || {};
-    setRecipe((cur) => ({
-      ...cur,
-      ...batchFields(r, cur),
-      batch_size: r.batch_size || cur.batch_size,
-      ingredients: (r.ingredients || []).map((x) => ({ ...blankIngredient(), ...x })),
-      process: r.process || cur.process,
-      notes: r.notes || cur.notes,
-    }));
-    setEditing((e) => ({ ...e, batch: true, ingredients: true }));
-    setSources(null);
-    onNotice({ tone: "ok", text: `Loaded the recipe of ${src.label}. Check it, then save.` });
-  };
   const setList = (key, i, field, value) => {
     if (key === "ingredients") setDoneCheck((d) => (d.failures.length || d.problem ? { busy: false, failures: [], problem: "" } : d));
     return setRecipe((r) => ({ ...r, [key]: r[key].map((row, k) => (k === i ? { ...row, [field]: value } : row)) }));
@@ -1576,7 +1548,16 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
     !batchKgOf(recipe) && "the batch size and its unit",
     !String(recipe.batch_size || "").trim() && "the batch description",
   ].filter(Boolean);
+  const saveBatch = () => {
+    if (!batchKgOf(recipe)) return setBatchError("Enter the batch size (a whole number) and its unit.");
+    if (!String(recipe.batch_size || "").trim()) return setBatchError("Enter the batch description.");
+    const bc = batchCheck(recipe);
+    if (bc.checked && !bc.ok) return setBatchError(bc.message);
+    setBatchError("");
+    return save();
+  };
   const discard = () => {
+    setBatchError("");
     setNewVersion(false);
     setDecisions([]);
     setApprove(false);
@@ -1597,6 +1578,12 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
   const hasCosting = (recipe?.ingredients || []).some((i) => (i.name || "").trim()); // always shown with ingredients
   const costByName = new Map(costRows.map((r) => [String(r.name || "").trim().toLowerCase(), r]));
   const costOf = (ing) => costByName.get(String(ing.name || "").trim().toLowerCase()) || null;
+  // Unmet recipe standards (from Done, or a refused save), shown beside their ingredient in the
+  // One Batch box; rules about the whole recipe (no ingredient) are shown at the top of the box.
+  const unmet = doneCheck.failures.length ? doneCheck.failures : stdError && dirty && !readOnly ? stdError.failures : [];
+  const unmetFor = (name) => unmet.filter((f) => f.ingredient && String(f.ingredient).trim().toLowerCase() === String(name || "").trim().toLowerCase());
+  const unmetWhole = unmet.filter((f) => !f.ingredient || !recipe.ingredients.some((i) => String(i.name || "").trim().toLowerCase() === String(f.ingredient).trim().toLowerCase()));
+  const unmetText = (f) => `${f.name}${f.reason || f.detail ? `: ${f.reason || f.detail}` : ""}`;
   // Live costing from the recipe on screen (also before it's saved):
   //   Cost in Use = Cost per KG × Usage % (the ingredient's share of the batch weight)
   //   recipe cost per kg = sum of Cost in Use; batch cost = sum of (kg × Cost per KG)
@@ -1619,20 +1606,6 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
 
   return (
     <div className="recipe" data-enter-scope>
-      {sources && (
-        <Modal title="Start From An Existing Recipe" subtitle="Loads it into the editor; nothing is saved until you press Save recipe." onClose={() => setSources(null)}>
-          {!sources.length ? <p className="muted">No other recipes yet.</p> : (
-            <ul className="src-list">
-              {sources.map((src) => (
-                <li key={`${src.product_id}-${src.version ?? "current"}`}>
-                  <span><strong>{src.label}</strong><span className="muted small"> · {src.recipe.ingredients.length} ingredients{batchLabel(src.recipe) ? ` · ${batchLabel(src.recipe)}` : ""}</span></span>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => startFrom(src)}>Use</button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Modal>
-      )}
       {dupNames.length > 0 && (
         <p className="form-error" role="alert">“{dupNames[0]}” is in the recipe twice: add each ingredient once.</p>
       )}
@@ -1676,7 +1649,6 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
         <header className="recipe-card-head">
           <div>
             <h3><SectionIcon name="batch" />Batch size <span className="req" title="Required">*</span></h3>
-            <p className="muted">How much one production batch makes. The ingredient quantities below are for this batch.</p>
           </div>
           {!readOnly && !editing.batch && (
             // "Add" until a batch size is saved, then "Edit"
@@ -1711,6 +1683,12 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
               <input className="input" value={recipe.batch_size} maxLength={120} placeholder="e.g. 100 kg batch = 200 packets of 500 ml"
                 onChange={(e) => setRecipe({ ...recipe, batch_size: e.target.value })} />
             </label>
+            <div className="batch-save">
+              <button type="button" className="btn btn-primary btn-sm" onClick={saveBatch} disabled={busy}>
+                {busy ? "Saving…" : "Save"}
+              </button>
+              {batchError && <p className="form-error" role="alert">{batchError}</p>}
+            </div>
           </div>
         ) : (
           <p className={batchLabel(recipe) ? "recipe-value" : "muted"}>{batchLabel(recipe) || "Not set yet."}</p>
@@ -1722,7 +1700,6 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
         <header className="recipe-card-head">
           <div>
             <h3><SectionIcon name="ingredients" />Ingredients for one batch <span className="count-badge">{recipe.ingredients.filter((i) => i.name.trim()).length}</span></h3>
-            <p className="muted">What goes into the product, how much, why it's there, and its cost. Cost in Use = Cost per KG × share of the batch (its cost in 1 kg of product).</p>
           </div>
           <div className="recipe-card-actions">
             {!editing.ingredients && named.length > 0 && (
@@ -1781,6 +1758,9 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
                 <input className="input" aria-label="Purpose" placeholder="e.g. Sweetness" value={ing.notes}
                   onChange={(e) => setList("ingredients", i, "notes", e.target.value)} />
                 <button type="button" className="icon-btn danger" aria-label={`Remove ingredient ${i + 1}`} onClick={() => removeRow("ingredients", i)}>×</button>
+                {unmetFor(ing.name).length > 0 && (
+                  <p className="ing-unmet" role="alert">{unmetFor(ing.name).map(unmetText).join(" · ")}</p>
+                )}
               </div>
             ))}
             <div className="recipe-edit-foot">
@@ -1789,10 +1769,6 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
                 title={approvedList.length > 0 && approvedList.every((n) => usedNames.has(n.trim().toLowerCase())) ? "Every approved ingredient is already in the recipe" : ""}>
                 + Add ingredient
               </button>
-              {/* Only for a product without a recipe yet: start it from another product's recipe. */}
-              {!recipe.ingredients.some((x) => String(x.name || "").trim()) && (
-                <button type="button" className="link-btn" onClick={openSources}>Start from an existing recipe</button>
-              )}
               <button type="button" className="btn btn-secondary btn-sm" onClick={finishIngredients} disabled={doneCheck.busy}>
                 {doneCheck.busy ? "Checking…" : "Done"}
               </button>
@@ -1800,8 +1776,8 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
             {(doneCheck.problem || doneCheck.failures.length > 0) && (
               <div className="std-failures done-check" role="alert">
                 <strong>{doneCheck.problem || `The ingredients don't meet ${doneCheck.failures.length} recipe standard${doneCheck.failures.length === 1 ? "" : "s"}: change them, then click Done again.`}</strong>
-                {doneCheck.failures.length > 0 && (
-                  <ul>{doneCheck.failures.map((f) => <li key={f.rule_id || f.name}><strong>{f.name}</strong>: {f.reason || f.detail}</li>)}</ul>
+                {unmetWhole.length > 0 && (
+                  <ul>{unmetWhole.map((f) => <li key={f.rule_id || f.name}>{unmetText(f)}</li>)}</ul>
                 )}
               </div>
             )}
@@ -1825,7 +1801,10 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
                   const cost = costOf(ing, i);
                   return (
                     <tr key={i}>
-                      <td><strong>{ing.name}</strong></td>
+                      <td>
+                        <strong>{ing.name}</strong>
+                        {unmetFor(ing.name).length > 0 && <span className="ing-unmet">{unmetFor(ing.name).map(unmetText).join(" · ")}</span>}
+                      </td>
                       <td className="num-cell">{qtyText({ ...ing, unit: unitOf(ing) }) || "—"}</td>
                       {comparable && (
                         <td>
@@ -1865,7 +1844,12 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
             </table>
           </div>
         ) : (
-          <p className="recipe-empty">No ingredients yet. Add them so reports can point to an exact ingredient.</p>
+          <p className="recipe-empty">No ingredients yet.</p>
+        )}
+        {batchCheck(recipe).checked && (
+          <p className={`batch-check ${batchCheck(recipe).ok ? "is-ok" : "is-over"}`} role={batchCheck(recipe).ok ? "status" : "alert"}>
+            {batchCheck(recipe).message}
+          </p>
         )}
       </section>
 
@@ -1900,7 +1884,6 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
         <header className="recipe-card-head">
           <div>
             <h3><SectionIcon name="notes" />Notes</h3>
-            <p className="muted">Shelf life, storage, allergens, quality checks…</p>
           </div>
         </header>
         {readOnly ? (
@@ -1911,20 +1894,16 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
         )}
       </section>
 
-      {batchCheck(recipe).checked && (
-        <p className={`batch-check ${batchCheck(recipe).ok ? "is-ok" : "is-over"}`} role={batchCheck(recipe).ok ? "status" : "alert"}>
-          {batchCheck(recipe).message}
-        </p>
-      )}
-
       {stdError && dirty && !readOnly && (
         <div className="round-blocked recipe-std-error" role="alert">
           <p><strong>{stdError.message}</strong></p>
-          <ul className="recipe-std-fails">
-            {stdError.failures.map((f) => (
-              <li key={f.rule_id}><strong>{f.name}</strong>{f.reason ? `: ${f.reason}` : ""}</li>
-            ))}
-          </ul>
+          {/* Each unmet standard is shown beside its ingredient in the One Batch box; only rules
+              about the whole recipe are listed here. */}
+          {unmetWhole.length > 0 && (
+            <ul className="recipe-std-fails">
+              {unmetWhole.map((f) => <li key={f.rule_id}>{unmetText(f)}</li>)}
+            </ul>
+          )}
         </div>
       )}
 
@@ -1932,7 +1911,7 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
         <div className="recipe-savebar" role="status">
           <span>{missing.length ? `Add ${missing.join(", ").replace(/, ([^,]*)$/, " and $1")} to save the recipe.`
             : !batchCheck(recipe).ok ? "Fix the batch weight to save: the ingredients must weigh at least the batch, and no more than its tolerance."
-            : stdError ? "Not saved: change the recipe so it meets the standards listed above, then save again."
+            : stdError ? "Not saved: change the ingredients marked in the One Batch box so the recipe meets its standards, then save again."
             : "You have unsaved changes to the recipe."}</span>
           <span className="recipe-savebar-actions">
             <button type="button" className="btn btn-secondary btn-sm" onClick={discard} disabled={busy}>Discard</button>

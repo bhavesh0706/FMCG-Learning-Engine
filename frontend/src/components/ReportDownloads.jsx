@@ -2,6 +2,11 @@ import { useState } from "react";
 import Modal from "./Modal";
 import ReportPrompt from "./ReportPrompt";
 import { downloadReport, errorText } from "../services/nextApi";
+import { canDo } from "../services/permissions";
+
+// Report downloads are separate actions for admins (Survey history) and the Super Admin (Consumer report)
+const canExcel = () => canDo("fmcg.history.export_xlsx") || canDo("fmcg.sa.report.export_xlsx");
+const canPowerPoint = () => canDo("fmcg.history.export_pptx") || canDo("fmcg.sa.report.export_pptx");
 
 /* A product's report: Excel downloads directly; PowerPoint asks what the slides should contain. */
 export default function ReportDownloads({ productId, round, responses = null }) {
@@ -27,9 +32,13 @@ export default function ReportDownloads({ productId, round, responses = null }) 
   };
   return (
     <span className="report-downloads">
-      <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={excel}>{busy ? "Preparing…" : "Excel"}</button>
-      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setOpen(true)} disabled={noResponses}
-        title={noResponses ? "No consumer responses yet: a PowerPoint needs at least one" : undefined}>PowerPoint</button>
+      {canExcel() && (
+        <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={excel}>{busy ? "Preparing…" : "Excel"}</button>
+      )}
+      {canPowerPoint() && (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setOpen(true)} disabled={noResponses}
+          title={noResponses ? "No consumer responses yet: a PowerPoint needs at least one" : undefined}>PowerPoint</button>
+      )}
       {error && <span className="form-error" role="alert">{error}</span>}
       {open && (
         <Modal title="PowerPoint report" subtitle="Describe what the slides should contain. The numbers always come from the surveys."

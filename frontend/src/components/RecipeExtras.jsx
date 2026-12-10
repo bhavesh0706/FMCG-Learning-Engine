@@ -66,14 +66,13 @@ export function CostingCard({ costing }) {
 
 /* One titled box inside the Recipe standards card, so the check results, the approved
    ingredients and the rules read as three separate parts. */
-function StdBlock({ tone, icon, title, count, hint, aside, children }) {
+function StdBlock({ tone, icon, title, count, aside, children }) {
   return (
     <section className={`std-block tone-${tone}`}>
       <header className="std-block-head">
         <span className="std-block-icon" aria-hidden="true"><SectionIcon name={icon} /></span>
         <div className="std-block-title">
           <h4>{title}{count != null && <span className="count-badge">{count}</span>}</h4>
-          {hint && <p>{hint}</p>}
         </div>
         {aside && <div className="std-block-aside">{aside}</div>}
       </header>
@@ -88,8 +87,25 @@ function ApprovedIngredients({ productId, approved, recipeIngredients, onChanged
   const [picking, setPicking] = useState(false); // the "Add approved ingredients" popup
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [chosen, setChosen] = useState([]); // ticked chips, to remove several at once
   const key = (n) => String(n || "").trim().toLowerCase();
   const inRecipe = new Set(recipeIngredients.map(key));
+  const ticked = chosen.filter((n) => approved.includes(n)); // ignore names no longer in the list
+  const toggle = (n) => setChosen((c) => (c.includes(n) ? c.filter((x) => x !== n) : [...c, n]));
+  const allTicked = approved.length > 0 && ticked.length === approved.length;
+  const removeTicked = async () => {
+    const used = ticked.filter((n) => inRecipe.has(key(n)));
+    const ok = await confirmDialog({
+      title: `Remove ${ticked.length} ingredient${ticked.length === 1 ? "" : "s"}?`,
+      message: used.length
+        ? `The current recipe uses ${used.join(", ")}: the next recipe version must leave ${used.length === 1 ? "it" : "them"} out.`
+        : `${ticked.join(", ")} will no longer be approved for this product.`,
+      confirmLabel: "Remove", danger: true,
+    });
+    if (!ok) return;
+    await save(approved.filter((a) => !ticked.includes(a)));
+    setChosen([]);
+  };
   const save = async (list) => {
     setBusy(true);
     setError("");
@@ -121,9 +137,25 @@ function ApprovedIngredients({ productId, approved, recipeIngredients, onChanged
       )}>
     <div className="appr">
       {approved.length > 0 && (
+        <div className="appr-bulk">
+          <label className="appr-check">
+            <input type="checkbox" checked={allTicked} disabled={busy}
+              onChange={() => setChosen(allTicked ? [] : [...approved])} />
+            <span>Select all</span>
+          </label>
+          {ticked.length > 0 && (
+            <button type="button" className="btn btn-danger-soft btn-sm" disabled={busy} onClick={removeTicked}>
+              Remove selected ({ticked.length})
+            </button>
+          )}
+        </div>
+      )}
+      {approved.length > 0 && (
         <ul className="appr-chips">
           {approved.map((n) => (
-            <li key={n} className={inRecipe.has(key(n)) ? "is-used" : ""}>
+            <li key={n} className={`${inRecipe.has(key(n)) ? "is-used" : ""}${ticked.includes(n) ? " is-ticked" : ""}`}>
+              <input type="checkbox" className="appr-tick" aria-label={`Select ${n}`} checked={ticked.includes(n)}
+                disabled={busy} onChange={() => toggle(n)} />
               <span>{n}</span>
               {inRecipe.has(key(n)) && <span className="appr-used" title="Used in the current recipe">In recipe</span>}
               <button type="button" aria-label={`Remove ${n}`} title="Remove" disabled={busy} onClick={async () => {
@@ -173,7 +205,7 @@ function IngredientPicker({ approved, busy, onClose, onAdd }) {
   };
   const isNew = (n) => !master.some((m) => key(m) === key(n));
   return (
-    <Modal title="Add approved ingredients" subtitle="Tick ingredients from the master, or add a new one." onClose={onClose}
+    <Modal title="Add an ingredients" onClose={onClose}
       footer={<>
         <span className="muted small ap-count">{chosen.length} selected</span>
         <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
@@ -262,7 +294,6 @@ export function StandardsCard({ standards, productId, readOnly = true, onChanged
       <header className="recipe-card-head">
         <div>
           <h3 id="standards-title"><SectionIcon name="standards" />{readOnly ? "Recipe standards" : "Recipe standards for this product"}</h3>
-          <p className="muted">Rules the recipe must meet before it can be saved and surveyed.</p>
         </div>
       </header>
       {/* Check Results: only once a recipe is saved (before that there is nothing to check). */}
@@ -325,6 +356,11 @@ export function StandardsCard({ standards, productId, readOnly = true, onChanged
           {adding ? (
             <StandardRuleForm key={`add-${editor.key}`} productId={productId} approved={approved || []} rules={rules}
               onSaved={changed} onCancel={closeEditor} onDirtyChange={onDirtyChange} />
+          ) : (approved || []).length === 0 ? (
+            <>
+              <button type="button" className="btn btn-primary btn-sm std-add" disabled>+ Add a rule for this product</button>
+              <p className="form-hint-ok" role="status">Add ingredients in Approved Ingredients first.</p>
+            </>
           ) : (
             <button type="button" className="btn btn-primary btn-sm std-add" onClick={startAdding}>+ Add a rule for this product</button>
           )}
@@ -382,7 +418,12 @@ export function AttachmentsCard({ productId, attachments = [], readOnly, onChang
           <p className="muted">{hint}</p>
         </div>
         {!readOnly && (
-          <label className={`btn btn-secondary btn-sm${busy ? " is-busy" : ""}`}>
+          <label className={`btn btn-secondary btn-sm btn-attach${busy ? " is-busy" : ""}`}>
+            {!busy && (
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+              </svg>
+            )}
             {busy ? "Uploading…" : "Attach a file"}
             <input type="file" hidden disabled={busy} onChange={pick}
               accept=".pdf,.doc,.docx,.jpg,.jpeg" />

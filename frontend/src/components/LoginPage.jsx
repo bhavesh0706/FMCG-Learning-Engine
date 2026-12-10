@@ -120,7 +120,7 @@ const ROLE_FROM_LABEL = { Admin: "admin", "Super Admin": "client", Organization:
 const SIGN_IN_COPY = {
   title: "Sign in",
   sub: "Enter your mobile number or email and your password. You go straight to the screens of your account.",
-  label: "Mobile number or email",
+  label: "Number or EMail",
   placeholder: "98765 43210 or name@company.com",
   foot: "Accounts are created by your admin or the research team. The mobile app uses the same login.",
 };
@@ -201,7 +201,7 @@ function ResetPasswordCard({ apiBase, roleName, initialEmail, simple = false, on
         <h1 id="reset-title">Reset your password</h1>
         <p>
           {simple
-            ? `${roleName} account: enter your mobile number or email and choose a new password.`
+            ? "Enter your mobile number or email, then your new password twice."
             : step === 1
             ? `${roleName} account: we'll email you a 6-digit code to set a new password.`
             : "Enter the code from the email and choose your new password."}
@@ -215,7 +215,7 @@ function ResetPasswordCard({ apiBase, roleName, initialEmail, simple = false, on
       )}
 
       <label className="login-field">
-        <span>{simple ? "Mobile number or email" : "Work email"}</span>
+        <span>{simple ? "Number or EMail" : "Work email"}</span>
         <input className="login-input" type={simple ? "text" : "email"} value={email} autoComplete="username" inputMode="email"
           readOnly={!simple && step === 2} onChange={(e) => setEmail(e.target.value)}
           placeholder={simple ? "98765 43210 or name@company.com" : "name@company.com"} autoFocus={simple || step === 1} />
@@ -242,7 +242,7 @@ function ResetPasswordCard({ apiBase, roleName, initialEmail, simple = false, on
               onChange={(e) => setNext(e.target.value)} placeholder="8+ characters, letters and numbers" />
           </div>
           <div className="login-field">
-            <label htmlFor="reset-repeat">Repeat new password</label>
+            <label htmlFor="reset-repeat">Re-enter new password</label>
             <input id="reset-repeat" className="login-input" type={show ? "text" : "password"} value={repeat} autoComplete="new-password"
               onChange={(e) => setRepeat(e.target.value)} />
           </div>
@@ -302,6 +302,9 @@ export default function LoginPage({ apiBase, onSignedIn }) {
     setError("");
     setTimeout(() => passwordField.current?.focus(), 0);
   };
+
+  // The browser tab names the sign-in page, not the page used before signing out.
+  useEffect(() => { document.title = "Sign In · ShelfVoice"; }, []);
 
   useEffect(() => {
     let alive = true;
@@ -402,11 +405,7 @@ export default function LoginPage({ apiBase, onSignedIn }) {
             <>
               <div className="login-head">
                 <h1 id="login-title">{setup ? "Set up your workspace" : copy.title}</h1>
-                <p>
-                  {setup
-                    ? "Create the admin account. You'll add products and your survey team next."
-                    : copy.sub}
-                </p>
+                {setup && <p>Create the admin account. You&apos;ll add products and your survey team next.</p>}
               </div>
 
               {notice && <p className={`login-notice${notice.startsWith("Password changed") ? " is-ok" : ""}`} role="status">{notice}</p>}
@@ -420,7 +419,7 @@ export default function LoginPage({ apiBase, onSignedIn }) {
               )}
 
               <label className="login-field">
-                <span>{setup ? "Mobile number or email" : copy.label}</span>
+                <span>{setup ? "Number or EMail" : copy.label}</span>
                 <input ref={setup ? undefined : firstField} className="login-input" value={identifier}
                   inputMode="email" autoComplete="username"
                   onChange={(e) => setIdentifier(e.target.value)}
@@ -428,15 +427,7 @@ export default function LoginPage({ apiBase, onSignedIn }) {
               </label>
 
               <div className="login-field">
-                <span className="login-field-row">
-                  <label htmlFor="login-password">Password</label>
-                  {!setup && (
-                    <button type="button" className="login-link" aria-expanded={forgot}
-                      onClick={() => setForgot((f) => !f)}>
-                      Forgot password?
-                    </button>
-                  )}
-                </span>
+                <label htmlFor="login-password">Password</label>
                 <span className="login-password">
                   <input id="login-password" ref={passwordField} className="login-input" type={show ? "text" : "password"} value={password}
                     autoComplete={setup ? "new-password" : "current-password"}
@@ -447,6 +438,19 @@ export default function LoginPage({ apiBase, onSignedIn }) {
                     {show ? "Hide" : "Show"}
                   </button>
                 </span>
+                {!setup && (
+                  <span className="login-forgot-row">
+                    <button type="button" className="login-link" aria-expanded={forgot}
+                      onClick={() => {
+                        // Test servers: straight to the 3 boxes (number/email, new password, re-enter).
+                        // Live server: the help (Admins get an emailed code; survey persons ask their admin).
+                        if (resetMode === "simple") { setError(""); setForgot(false); setResetting(true); }
+                        else setForgot((f) => !f);
+                      }}>
+                      Forgot Password?
+                    </button>
+                  </span>
+                )}
               </div>
 
               {forgot && !setup && (

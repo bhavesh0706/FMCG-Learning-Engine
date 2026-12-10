@@ -33,7 +33,7 @@ export default function RejectSurveyDialog({ survey, onClose, onRejected }) {
   };
 
   return (
-    <Modal
+    <Modal icon="delete"
       size="md"
       title={`Reject ${survey.respondent_label}'s feedback?`}
       subtitle={[survey.product_name, survey.executive_name && `by ${survey.executive_name}`].filter(Boolean).join(" · ")}

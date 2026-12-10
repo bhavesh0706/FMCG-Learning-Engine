@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getProducts, getProductCheck, listProductChecks, reviewProductCheck } from "../services/feedbackApi";
 import RejectSurveyDialog from "./RejectSurveyDialog";
 import Select from "./Select";
+import { canDo } from "../services/permissions";
 
 /*
   Survey history > Product verification (admins).
@@ -131,7 +132,7 @@ function CheckCard({ check, products, onDone }) {
       {!reviewed && (
         <div className="pc-actions">
           <input className="input" placeholder="Remarks (optional)" value={remarks} onChange={(e) => setRemarks(e.target.value)} />
-          {mode === "correct" ? (
+          {!canDo("fmcg.history.product_check") ? null : mode === "correct" ? (
             <>
               <Select className="input" value={productId} onChange={(e) => setProductId(e.target.value)} aria-label="Correct product">
                 <option value="">Choose the product</option>

@@ -550,7 +550,7 @@ def test_kick_off_ends_the_survey_on_the_last_plans_end_date(client, db):
     client.post(f"/org/projects/{prj.id}/plans", headers=auth(org), json={"target": 5, "start_date": day(1), "end_date": day(7)})
     client.post(f"/org/projects/{prj.id}/plans", headers=auth(org), json={"target": 5, "start_date": day(1), "end_date": day(3)})
     state = client.get(f"/org/projects/{prj.id}/plans", headers=auth(org)).json()
-    assert state["survey_end_date"] == day(7) and state["survey_end_plan"] == "PLA001", "the plan that ends last"
+    assert state["survey_end_date"] == day(7) and state["survey_end_plan"] == "PLAN-001", "the plan that ends last"
     ok = start_project(client, db, prj.id, auth(org), {"due_date": day(2)})  # a date sent by an older client is ignored
     assert ok.status_code == 200, ok.text
     assert ok.json()["started"]["due_date"] == day(7)

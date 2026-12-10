@@ -87,14 +87,60 @@ export function AllocateTeamSection({ onOpenProject, onOpenPlan = (projectId) =>
   );
 }
 
+/** Newest project first: by the plan's start date (latest at the top); undated ones last. */
+export const newestFirst = (plans = []) => [...plans].sort((a, b) =>
+  String(b.start_date || "").localeCompare(String(a.start_date || "")) || String(a.product_name || "").localeCompare(String(b.product_name || "")));
+
+/** The project's timeline: start → end, and how far today is along it (0–100). */
+export function timelineOf(p, today = new Date()) {
+  const start = p.start_date ? new Date(`${p.start_date}T00:00:00`) : null;
+  const end = (p.end_date || p.due_date) ? new Date(`${p.end_date || p.due_date}T00:00:00`) : null;
+  if (!start || !end || end < start) return null;
+  const span = end - start || 1;
+  const pct = Math.max(0, Math.min(100, Math.round((100 * (today - start)) / span)));
+  // Whole days, counted on the calendar (not hours): today → end, and today → start
+  const day = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const daysLeft = Math.round((end - day) / 86400000);
+  const startsIn = Math.round((start - day) / 86400000);
+  const state = startsIn > 0 ? "upcoming" : daysLeft < 0 ? "ended" : "running";
+  return { start: p.start_date, end: p.end_date || p.due_date, pct, state, daysLeft, startsIn, soon: state === "running" && daysLeft <= 3 };
+}
+
+/** The words at the end of the timeline: how much time is left (or that it ended). */
+export function timelineStatus(t) {
+  if (!t) return "";
+  const days = (n) => `${n} day${n === 1 ? "" : "s"}`;
+  if (t.state === "upcoming") return t.startsIn === 1 ? "Starts tomorrow" : `Starts in ${days(t.startsIn)}`;
+  if (t.state === "ended") return `Ended ${dayLabel(t.end)}`;
+  if (t.daysLeft === 0) return "Last day";
+  return `${days(t.daysLeft)} left`;
+}
+
+function Timeline({ p }) {
+  const t = timelineOf(p);
+  if (!t) return null;
+  return (
+    <span className={`assigned-timeline is-${t.state}${t.soon ? " is-soon" : ""}`}
+      title={`Project dates ${dayLabel(t.start)} → ${dayLabel(t.end)}. The dot is today.`}>
+      <span className="tl-date">{dayLabel(t.start)}</span>
+      <span className="tl-track" aria-hidden="true">
+        <span className="tl-done" style={{ width: `${t.pct}%` }} />
+        <span className="tl-today" style={{ left: `${t.pct}%` }}>{t.state === "running" && <span className="tl-today-label">Today</span>}</span>
+      </span>
+      <span className="tl-date">{dayLabel(t.end)}</span>
+      <span className="tl-status">{timelineStatus(t)}</span>
+    </span>
+  );
+}
+
 /** Survey person (Take survey page): the projects assigned to them that are collecting now, as a
-    compact list (one short row each, the first three shown) so the product pickers stay in view. */
+    compact list (one short row each, the first three shown) so the product pickers stay in view.
+    Newest project first, each with its timeline (start → end, today marked). */
 export function AssignedToYou({ plans = [], onTake, disabled = false, limit = 3 }) {
   const [all, setAll] = useState(false);
   if (!plans.length) return null;
   const left = (p) => (p.my_target ? Math.max(0, p.my_target - (p.my_done || 0)) : null);
-  // Still to take first; then the ones whose share is done
-  const sorted = [...plans].sort((a, b) => (left(b) ? 1 : 0) - (left(a) ? 1 : 0));
+  const sorted = newestFirst(plans);
   const shown = all || !limit ? sorted : sorted.slice(0, limit);
   return (
     <section className="assigned-compact" aria-labelledby="assigned-title">
@@ -113,7 +159,8 @@ export function AssignedToYou({ plans = [], onTake, disabled = false, limit = 3 
               <span className="assigned-main">
                 <strong title={p.project?.name || p.product_name}>{p.project ? `${p.project.code} · ${p.project.name}` : p.product_name}</strong>
                 <span className="muted small">{p.product_name}{p.recipe_version ? ` · v${p.recipe_version}` : ""}
-                  {p.cities?.length ? ` · ${p.cities.join(", ")}` : ""}{until ? ` · until ${dayLabel(until)}` : ""}</span>
+                  {p.cities?.length ? ` · ${p.cities.join(", ")}` : ""}{until && !timelineOf(p) ? ` · until ${dayLabel(until)}` : ""}</span>
+                <Timeline p={p} />
               </span>
               <span className="assigned-count" title={`${p.my_done || 0} of ${p.my_target || "?"} responses taken`}>
                 <span className="assigned-bar" aria-hidden="true"><span style={{ width: `${pct}%` }} /></span>

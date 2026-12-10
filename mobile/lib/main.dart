@@ -18,6 +18,7 @@ import 'services/offline_catalog.dart';
 import 'services/notification_service.dart';
 import 'services/recording_store.dart';
 import 'services/session.dart';
+import 'services/permissions.dart';
 import 'services/survey_queue.dart';
 import 'widgets/media_player.dart';
 
@@ -327,7 +328,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _refreshAccount();
+      _refreshAccount(fresh: true); // reopened: ask iAppsControl afresh
       Notifications.start(); // checks at once, then every 30 s
     } else if (state == AppLifecycleState.paused) {
       Notifications.stop(); // no checks while the app is in the background
@@ -354,10 +355,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       ));
   }
 
-  Future<void> _refreshAccount() async {
+  Future<void> _refreshAccount({bool fresh = false}) async {
     OfflineCatalog.loadMeta();
     if (Session.offlineMode.value) await Session.restoreOnline(); // signed in offline: try the server
-    await Session.refreshMe();
+    await Session.refreshMe(fresh: fresh);
     await Session.refreshStats();
     if (Session.canViewHistory) ServerHistory.refresh();
     SurveyQueue.reconcileWithServer(); // drop surveys deleted on the server
@@ -387,10 +388,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   // Bottom bar index -> tab. Bar: Home(0) · Survey(1) · [History(2)] · Settings(last).
   void _select(int index) {
     if (index == 1) {
+      if (!Permissions.canOpen(kMenuSurveyTake)) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text("Taking surveys isn't part of your role. Ask the person who manages roles in iAppsControl.")));
+        return;
+      }
       openSurvey(context); // the big middle button
       return;
     }
-    final allowed = Session.canViewHistory;
+    // History: allowed by an admin, and part of the role in iAppsControl (when it enforces permissions)
+    final allowed = Session.canViewHistory && Permissions.canOpen(kMenuSurveyMine);
     final tab = index == 0 ? 0 : (allowed && index == 2 ? 1 : 2);
     if (tab == 1) ServerHistory.refresh(); // fresh list each time History opens
     setState(() => _tab = tab);
@@ -398,7 +405,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final allowed = Session.canViewHistory;
+    // History: allowed by an admin, and part of the role in iAppsControl (when it enforces permissions)
+    final allowed = Session.canViewHistory && Permissions.canOpen(kMenuSurveyMine);
     return Scaffold(
       appBar: AppBar(
         backgroundColor: AppColors.brandDark,

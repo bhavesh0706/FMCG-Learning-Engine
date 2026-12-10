@@ -644,51 +644,6 @@ class _RecipeEditorPageState extends State<RecipeEditorPage> {
     }
   }
 
-  /// "Start from an existing recipe": loads another product's recipe (or a saved version) into the editor.
-  Future<void> _startFrom() async {
-    List<Json> sources;
-    try {
-      sources = asJsonList((await OrgApi.request('GET', '/products/${widget.productId}/recipe/sources'))['sources']);
-    } catch (e) {
-      if (mounted) showMessage(context, '$e', error: true);
-      return;
-    }
-    if (!mounted) return;
-    final pick = await showModalBottomSheet<Json>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => ListView(padding: const EdgeInsets.all(16), children: [
-        Text('Start From An Existing Recipe', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: AppColors.ink)),
-        const SizedBox(height: 4),
-        Text('Loads it into the editor; nothing is saved until you press Save.', style: TextStyle(color: AppColors.muted)),
-        const SizedBox(height: 10),
-        if (sources.isEmpty) Text('No other recipes yet.', style: TextStyle(color: AppColors.muted)),
-        for (final src in sources)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(str(src['label'])),
-            subtitle: Text('${asJsonList(asJson(src['recipe'])['ingredients']).length} ingredients'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(ctx).pop(src),
-          ),
-      ]),
-    );
-    if (pick == null || !mounted) return;
-    final r = asJson(pick['recipe']);
-    setState(() {
-      _removed.addAll(_ingredients.expand((row) => row));
-      _ingredients.clear();
-      for (final i in asJsonList(r['ingredients'])) {
-        _ingredients.add([for (final k in ['name', 'quantity', 'unit', 'notes', 'cost_per_kg']) TextEditingController(text: str(i[k]))]);
-      }
-      if (str(r['batch_size']).isNotEmpty) _batch.text = str(r['batch_size']);
-      if (str(r['process']).isNotEmpty) _process.text = str(r['process']);
-      if (str(r['notes']).isNotEmpty) _notes.text = str(r['notes']);
-    });
-    showMessage(context, 'Loaded ${str(pick['label'])}. Check it, then save.');
-  }
-
   @override
   void initState() {
     super.initState();
@@ -850,9 +805,6 @@ class _RecipeEditorPageState extends State<RecipeEditorPage> {
               icon: const Icon(Icons.add),
               label: const Text('Add ingredient'),
             ),
-            // Only for a product without a recipe yet: start it from another product's recipe.
-            if (_used.isEmpty)
-              TextButton.icon(onPressed: _startFrom, icon: const Icon(Icons.copy_all_outlined), label: const Text('Start from an existing recipe')),
           ]),
           _section('Production process'),
           _field(_process, 'Write the process step by step (optional; files can be attached too)', lines: 6),

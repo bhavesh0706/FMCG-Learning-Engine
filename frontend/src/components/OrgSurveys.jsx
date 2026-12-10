@@ -5,6 +5,7 @@ import Breadcrumb from "./Breadcrumb";
 import { navigate, useRouteId } from "../services/navHistory";
 import { getFeedbackById } from "../services/feedbackApi";
 import { errorText, getOrgSurvey, listOrgSurveys, REPORT_LABELS, REPORT_TONES, reviewOrgSurvey } from "../services/nextApi";
+import { canDo } from "../services/permissions";
 
 /* Super Admin: every survey in the application with its report and review status
    (requirements point 9). "Mark reviewed" for reports forwarded by an admin. */
@@ -87,7 +88,9 @@ function Detail({ id, onChanged, onFeedback, compact = false }) {
       {d.report_status === "forwarded" && (
         <div className="pc-actions" data-enter-scope>
           <input className="input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
-          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={review}>Mark reviewed</button>
+          {canDo("fmcg.sa.surveys.review") && (
+            <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={review}>Mark reviewed</button>
+          )}
         </div>
       )}
       {error && <p className="form-error" role="alert">{error}</p>}
@@ -182,7 +185,6 @@ export default function OrgSurveys() {
             <KpiIcon name="coverage" />
             <span className="h-stat-label">Pending Admin review</span>
             <span className="h-stat-value">{state.counts.pending_admin ?? 0}</span>
-            <span className="h-stat-note">reports the Admin hasn't reviewed yet</span>
           </button>
         </div>
       )}

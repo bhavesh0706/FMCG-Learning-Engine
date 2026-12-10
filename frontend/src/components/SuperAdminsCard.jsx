@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { lettersOnly } from "../services/text";
 import Modal from "./Modal";
-import { addSuperAdmin, listSuperAdmins, orgError, resetSuperAdminPassword, setSuperAdminActive } from "../services/orgApi";
+import { addSuperAdmin, listSuperAdmins, orgError, resetSuperAdminPassword, retrySuperAdminSync, setSuperAdminActive } from "../services/orgApi";
+import IacSyncBadge from "./IacSyncBadge";
+import { canDo } from "../services/permissions";
 
 /*
   Super Admins (Account page): every Super Admin login of the organization, add one,
@@ -36,7 +38,7 @@ function Credentials({ result, onClose }) {
     }
   };
   return (
-    <Modal title={result.reset ? "New starting password" : "Super Admin added"} subtitle="Shown only now. Send it privately."
+    <Modal icon="admin" title={result.reset ? "New starting password" : "Super Admin added"} subtitle="Shown only now. Send it privately."
       onClose={onClose} footer={<button type="button" className="btn btn-primary" onClick={onClose}>Done</button>}>
       <div className="credentials-box">
         <p><strong>{result.user.name}</strong></p>
@@ -67,7 +69,7 @@ function AddDialog({ onClose, onAdded }) {
     }
   };
   return (
-    <Modal title="Add Super Admin" subtitle="They manage products, recipes, standards, survey questions and surveys, and see every response."
+    <Modal title="Add Super Admin"
       onClose={onClose}
       footer={<>
         <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
@@ -117,7 +119,7 @@ function ConfirmWithPassword({ title, text, confirmLabel, danger, onClose, onCon
 export default function SuperAdminsCard() {
   const [state, setState] = useState({ loading: true, error: "", rows: [] });
   const [dialog, setDialog] = useState(null);
-  const [notice, setNotice] = useState("");
+  const [, setNotice] = useState(""); // success messages are no longer shown
   const load = useCallback(() => {
     listSuperAdmins()
       .then((r) => setState({ loading: false, error: "", rows: r.super_admins || [] }))
@@ -132,9 +134,10 @@ export default function SuperAdminsCard() {
           <h2 id="acct-super-admins">Super Admins</h2>
           <p className="muted">Everyone who can manage this organization's products, recipes, standards, questions and surveys.</p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={() => setDialog({ type: "add" })}>Add Super Admin</button>
+        {canDo("fmcg.sa.account.add") && (
+          <button type="button" className="btn btn-primary" onClick={() => setDialog({ type: "add" })}>Add Super Admin</button>
+        )}
       </div>
-      {notice && <p className="form-status-ok" role="status">{notice}</p>}
       {state.error && <p className="form-error" role="alert">{state.error}</p>}
       {state.loading ? <p className="muted">Loading…</p> : (
         <ul className="admins-list">
@@ -148,6 +151,15 @@ export default function SuperAdminsCard() {
                 </span>
               </span>
               <span className={`status-chip ${u.is_active ? "is-ok" : "is-neg"}`}>{u.is_active ? "Active" : "Disabled"}</span>
+              <IacSyncBadge sync={u.iac_sync} onRetry={async () => {
+                try {
+                  await retrySuperAdminSync(u.id);
+                  setNotice(`${u.name} is being copied to iAppsControl again.`);
+                } catch (err) {
+                  setNotice(orgError(err, "The retry didn't work. Try again."));
+                }
+                load();
+              }} />
               {!u.is_me && (
                 <span className="admins-actions">
                   <button type="button" className="link-btn" onClick={() => setDialog({ type: "reset", user: u })}>Reset password</button>

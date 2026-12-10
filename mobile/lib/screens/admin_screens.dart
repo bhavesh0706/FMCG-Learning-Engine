@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -17,6 +18,7 @@ import 'next_update_screens.dart' show ActionPlansView, MastersPage, RecipeExtra
 import '../widgets/search_dropdown.dart';
 import 'project_screens.dart' show ProjectDetailPage, ProjectsPage;
 import '../services/name_input.dart';
+import '../services/permissions.dart';
 
 /* ============================================================
    Admin (role "admin") in the app
@@ -34,21 +36,45 @@ class AdminShell extends StatefulWidget {
   State<AdminShell> createState() => _AdminShellState();
 }
 
+/// One tab of the admin app, and its menu in iAppsControl.
+class _AdminTab {
+  const _AdminTab(this.menu, this.title, this.label, this.icon, this.selectedIcon);
+  final String menu;
+  final String title; // app bar
+  final String label; // bottom bar
+  final IconData icon;
+  final IconData selectedIcon;
+}
+
+const _kAdminTabs = [
+  _AdminTab(kMenuAdminHome, 'Overview', 'Home', Icons.home_outlined, Icons.home),
+  _AdminTab(kMenuAdminHistory, 'Survey history', 'History', Icons.history, Icons.history),
+  _AdminTab(kMenuAdminProjects, 'Projects', 'Projects', Icons.folder_outlined, Icons.folder),
+  _AdminTab(kMenuAdminCatalog, 'Categories', 'Categories', Icons.category_outlined, Icons.category),
+  _AdminTab(kMenuAdminTeam, 'Team', 'Team', Icons.groups_outlined, Icons.groups),
+];
+
 class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
-  int _tab = 0;
-  static const _titles = ['Overview', 'Survey history', 'Projects', 'Categories', 'Team'];
+  String _menu = kMenuAdminHome; // the tab on screen
+  Timer? _permissionsTimer;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     Notifications.start(); // bell count, checked every 30 s while the app is open
+    // While iAppsControl decides the pages, a change made there reaches the tabs within a minute.
+    _permissionsTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (Permissions.current.value?.mode == 'enforce') Session.refreshMe();
+    });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     Notifications.stop();
+    _permissionsTimer?.cancel();
+    Permissions.currentMenu = null;
     super.dispose();
   }
 
@@ -56,14 +82,39 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       Notifications.start();
+      if (Permissions.current.value != null) Session.refreshMe(fresh: true); // latest pages from iAppsControl
     } else if (state == AppLifecycleState.paused) {
       Notifications.stop();
     }
   }
 
+  void _select(String menu) => setState(() => _menu = menu);
+
+  Widget _page(String menu) => switch (menu) {
+        kMenuAdminHome => AdminHomePage(onViewAll: () => _select(kMenuAdminHistory)),
+        kMenuAdminHistory => const MobileHistoryPage(), // admins: Surveys and Products tabs, reports
+        kMenuAdminProjects => const ProjectsPage(admin: true), // teams and their shares are allocated here
+        kMenuAdminCatalog => const AdminCatalogPage(),
+        _ => const AdminTeamPage(),
+      };
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<AppPermissions?>(
+        valueListenable: Permissions.current,
+        builder: (context, p, _) {
+          // iAppsControl decides the pages: only the ones given to this person (by role or to them
+          // directly), labelled as in its Menu Management. Otherwise every tab, each narrowed by roleGate.
+          final full = p?.isFull ?? false;
+          final tabs = [for (final t in _kAdminTabs) if (!full || p!.menus.contains(t.menu)) t];
+          final current = tabs.firstWhere((t) => t.menu == _menu, orElse: () => tabs.isEmpty ? _kAdminTabs.first : tabs.first);
+          Permissions.currentMenu = tabs.isEmpty ? null : current.menu; // sent with every request
+          return _scaffold(context, p, tabs, current);
+        },
+      );
+
+  Widget _scaffold(BuildContext context, AppPermissions? p, List<_AdminTab> tabs, _AdminTab current) {
     final name = Session.user.value?.name ?? 'Admin';
+    final title = tabs.isEmpty ? 'ShelfVoice' : (p?.label(current.menu) ?? current.title);
     return Scaffold(
       backgroundColor: AppColors.bg,
       appBar: AppBar(
@@ -71,7 +122,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
         title: Row(children: [
           const BrandLogo(size: 30),
           const SizedBox(width: 10),
-          Expanded(child: Text(_titles[_tab], overflow: TextOverflow.ellipsis)),
+          Expanded(child: Text(title, overflow: TextOverflow.ellipsis)),
         ]),
         actions: [
           const NotificationBellButton(),
@@ -88,27 +139,32 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
           const SizedBox(width: 6),
         ],
       ),
-      body: IndexedStack(index: _tab, children: [
-        AdminHomePage(onViewAll: () => setState(() => _tab = 1)),
-        const MobileHistoryPage(), // admins: Surveys and Products tabs, reports
-        const ProjectsPage(admin: true), // read-only projects; teams and their shares are allocated here
-        const AdminCatalogPage(),
-        const AdminTeamPage(),
-      ]),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) {
-          HapticFeedback.selectionClick();
-          setState(() => _tab = i);
-        },
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
-          NavigationDestination(icon: Icon(Icons.history), selectedIcon: Icon(Icons.history), label: 'History'),
-          NavigationDestination(icon: Icon(Icons.folder_outlined), selectedIcon: Icon(Icons.folder), label: 'Projects'),
-          NavigationDestination(icon: Icon(Icons.category_outlined), selectedIcon: Icon(Icons.category), label: 'Categories'),
-          NavigationDestination(icon: Icon(Icons.groups_outlined), selectedIcon: Icon(Icons.groups), label: 'Team'),
-        ],
-      ),
+      body: tabs.isEmpty
+          ? const Center(
+              child: Padding(
+                padding: EdgeInsets.all(32),
+                child: Text(
+                  'No pages have been given to you yet. Ask the person who manages roles in iAppsControl.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            )
+          // A page the role in iAppsControl leaves out shows a notice instead (when it only narrows the role)
+          : IndexedStack(index: tabs.indexOf(current), children: [for (final t in tabs) roleGate(t.menu, _page(t.menu))]),
+      bottomNavigationBar: tabs.length < 2
+          ? null
+          : NavigationBar(
+              selectedIndex: tabs.indexOf(current),
+              onDestinationSelected: (i) {
+                HapticFeedback.selectionClick();
+                _select(tabs[i].menu);
+              },
+              destinations: [
+                for (final t in tabs)
+                  NavigationDestination(
+                      icon: Icon(t.icon), selectedIcon: Icon(t.selectedIcon), label: p?.label(t.menu) ?? t.label),
+              ],
+            ),
     );
   }
 }

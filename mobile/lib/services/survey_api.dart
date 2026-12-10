@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 
 import 'api_service.dart';
-import 'session.dart';
+import 'session.dart';
+import 'permissions.dart';
 
 /* ============================================================
    Catalog models
@@ -259,6 +260,7 @@ class SurveyApi {
     _dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
       final token = Session.token;
       if (token != null) options.headers['Authorization'] = 'Bearer $token';
+      options.headers.addAll(Permissions.pageHeaders()); // the page on screen (iAppsControl)
       handler.next(options);
     }));
   }

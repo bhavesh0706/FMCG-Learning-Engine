@@ -386,7 +386,9 @@ def recent_surveys(
 ):
     q = db.query(SurveyResponse)
     # An executive only ever sees their own surveys, whatever they ask for.
-    if user is not None and user.role != "admin":
+    from app.services.acting_role import role_of
+
+    if user is not None and role_of(user) != "admin":
         q = q.filter(surveys_of(user))
     if executive and executive.strip():
         q = q.filter(func.lower(SurveyResponse.executive_name) == executive.strip().lower())

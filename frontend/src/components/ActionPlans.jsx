@@ -85,7 +85,7 @@ export function CitiesInput({ value = [], onChange, options, placeholder = "Choo
 
 /* A survey person's cities: the app's dropdown with search, ticking several (or typing a new one). */
 function AllocCity({ label, cities, options, onChange }) {
-  return <ComboInput className="input" aria-label={label} placeholder="Any city" multi values={cities} options={options} onChange={onChange} />;
+  return <ComboInput className="input" aria-label={label} placeholder="Choose a city" multi values={cities} options={options} onChange={onChange} />;
 }
 
 /* The plan form: responses, dates, cities, audience, notes. */
@@ -142,12 +142,12 @@ export function PlanFields({ value, onChange, idPrefix = "plan", limit = null, m
 
 // `create` (optional) saves a new plan: by default into the product's live survey.
 // `limit`: the most consumers this plan may have (the product's total minus the other plans).
-// The code the next plan of these plans gets (lowest free PLA###, like the server)
+// The code the next plan of these plans gets (lowest free PLAN-###, like the server)
 export const nextPlanCode = (plans) => {
-  const used = new Set((plans || []).map((p) => Number(String(p.code || "").slice(3))).filter(Boolean));
+  const used = new Set((plans || []).map((p) => Number(String(p.code || "").match(/^PLAN?-?(\d+)$/)?.[1])).filter(Boolean));
   let n = 1;
   while (used.has(n)) n += 1;
-  return `PLA${String(n).padStart(3, "0")}`;
+  return `PLAN-${String(n).padStart(3, "0")}`;
 };
 
 export function PlanDialog({ productId, plan, onClose, onSaved, create, update, title, limit = null, total = null, nextCode = null }) {
@@ -175,15 +175,15 @@ export function PlanDialog({ productId, plan, onClose, onSaved, create, update, 
     }
   };
   return (
-    <Modal title={plan ? `Edit “${plan.name}”` : title || "Add an action plan"}
-      subtitle="Its own target and dates; the Admin then allocates the team and their cities." onClose={onClose}
+    <Modal icon="project" title={plan ? `Edit “${plan.name}”` : title || "Add an action plan"}
+      onClose={onClose}
       footer={<>
         <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
         <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>{busy ? "Saving…" : plan ? "Save plan" : "Add plan"}</button>
       </>}>
       <label className="field plan-code-field">
         <span className="field-label">Plan name</span>
-        <input className="input" value={plan?.name || nextCode || ""} readOnly disabled aria-readonly="true" placeholder="PLA001" />
+        <input className="input" value={plan?.name || nextCode || ""} readOnly disabled aria-readonly="true" placeholder="PLAN-001" />
       </label>
       {limit != null && (
         <p className="field-hint ap-limit">Up to <strong>{limit}</strong> consumer responses for this plan (response target {total}).</p>
@@ -328,7 +328,10 @@ export function AllocateDialog({ plan, plans, onClose, onSaved }) {
   const takenProblem = chosenRows.flatMap((r) => r.cities).map((c) => taken.get(c.toLowerCase())).filter(Boolean)
     .map((t) => `${t.city} is already in “${t.plan}”, which has the same dates and audience: choose another city.`)[0] || "";
   const shareProblem = takenProblem || chosenRows.map((r) => {
-    if (!r.share) return `${nameOf(r.uid)}: choose their responses.`;
+    if (!r.cities.length) return `${nameOf(r.uid)}: choose their city.`;
+    if (!r.share) return remaining <= 0
+      ? `All ${plan.target} responses are given out: lower someone's responses to give ${nameOf(r.uid)} some.`
+      : `${nameOf(r.uid)}: choose their responses.`;
     if (Number(r.share) < (done[r.uid] || 0)) return `${nameOf(r.uid)} already submitted ${done[r.uid]}: give them at least ${done[r.uid]}.`;
     return "";
   }).find(Boolean) || (remaining < 0 ? `That's ${-remaining} more than the plan's ${plan.target}.` : "");
@@ -347,11 +350,23 @@ export function AllocateDialog({ plan, plans, onClose, onSaved }) {
   const setRow = (i, patch) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const addRow = () => setRows((rs) => [...rs, { uid: "", cities: [], share: "" }]);
   const removeRow = (i) => setRows((rs) => rs.filter((_, j) => j !== i));
+  // Shares the whole target: 20 over 3 people is 7 + 7 + 6. The updater must not change outside
+  // state (React may run it twice), so each row's share comes from its position among the chosen rows.
   const splitEvenly = () => {
     if (!chosenRows.length) return;
-    const each = Math.floor((plan.target || 0) / chosenRows.length);
-    let extra = (plan.target || 0) - each * chosenRows.length;
-    setRows((rs) => rs.map((r) => (r.uid ? { ...r, share: String(each + (extra-- > 0 ? 1 : 0)) } : r)));
+    const total = plan.target || 0;
+    setRows((rs) => {
+      const count = rs.filter((r) => r.uid).length;
+      const each = Math.floor(total / count);
+      const extra = total - each * count;
+      let n = 0;
+      return rs.map((r) => {
+        if (!r.uid) return r;
+        const share = each + (n < extra ? 1 : 0);
+        n += 1;
+        return { ...r, share: String(share) };
+      });
+    });
   };
   const save = async () => {
     if (rows.some((r) => !r.uid)) return setError("Choose a survey person in every row, or remove the empty row.");
@@ -366,8 +381,7 @@ export function AllocateDialog({ plan, plans, onClose, onSaved }) {
   };
   const free = (people || []).filter((u) => !rows.some((r) => r.uid === String(u.id)));
   return (
-    <Modal title={`Team for “${plan.name}”`}
-      subtitle="Choose each survey person, the city they survey in and their responses (no city: anywhere)."
+    <Modal icon="team" title={`Team for “${plan.name}”`}
       onClose={onClose}
       footer={<>
         <span className="muted small ap-count">{chosenRows.length} chosen</span>
@@ -396,8 +410,11 @@ export function AllocateDialog({ plan, plans, onClose, onSaved }) {
           )}
           {rows.map((r, i) => {
             const mine = Number(r.share) || 0;
-            const most = Math.max(remaining + mine, done[r.uid] || 0, 1);
+            // Only numbers that still fit in the plan's target: with nothing left, no numbers at all
+            // (lower another person's responses first). Never below what this person already submitted.
+            const most = Math.max(remaining + mine, done[r.uid] || 0);
             const least = Math.max(1, done[r.uid] || 0);
+            const choices = Array.from({ length: Math.max(0, most - least + 1) }, (_, k) => least + k);
             const taken = r.uid && elsewhere[r.uid];
             return (
               <div key={i} className="alloc-row">
@@ -415,8 +432,8 @@ export function AllocateDialog({ plan, plans, onClose, onSaved }) {
                 </span>
                 <Select className="input" aria-label={`Responses for survey person ${i + 1}`} value={r.share}
                   onChange={(e) => setRow(i, { share: e.target.value })}>
-                  <option value="">Responses</option>
-                  {Array.from({ length: Math.max(0, most - least + 1) }, (_, k) => least + k).map((n) => (
+                  <option value="">{choices.length ? "Responses" : "None left"}</option>
+                  {choices.map((n) => (
                     <option key={n} value={String(n)}>{n}{done[r.uid] ? ` (${done[r.uid]} done)` : ""}</option>
                   ))}
                 </Select>
@@ -426,8 +443,11 @@ export function AllocateDialog({ plan, plans, onClose, onSaved }) {
               </div>
             );
           })}
-          {free.length > 0 && rows.every((r) => r.uid) && (
+          {free.length > 0 && rows.every((r) => r.uid) && remaining > 0 && (
             <button type="button" className="btn btn-secondary btn-sm alloc-add" onClick={addRow}>+ Add survey person</button>
+          )}
+          {free.length > 0 && rows.every((r) => r.uid) && remaining <= 0 && chosenRows.length > 0 && (
+            <p className="muted small">All {plan.target} responses are given out. To add another survey person, lower someone's responses first.</p>
           )}
           {!people.length && <p className="muted">No active survey persons. Add them on the Team page.</p>}
         </div>
@@ -435,7 +455,7 @@ export function AllocateDialog({ plan, plans, onClose, onSaved }) {
       {/* A step still to do (e.g. "choose their responses") is a friendly hint, not an error. */}
       {error ? <p className="form-error" role="alert">{error}</p>
         : shareProblem && chosenRows.length > 0 ? (
-          <p className={!takenProblem && chosenRows.some((r) => !r.share) && remaining >= 0 ? "form-hint-ok" : "form-error"} role="status">{shareProblem}</p>
+          <p className={!takenProblem && chosenRows.some((r) => !r.share || !r.cities.length) && remaining >= 0 ? "form-hint-ok" : "form-error"} role="status">{shareProblem}</p>
         ) : null}
       <details className="alloc-history" onToggle={(e) => {
         if (e.currentTarget.open && history === null) {

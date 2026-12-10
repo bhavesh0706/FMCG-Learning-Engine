@@ -279,6 +279,104 @@ pip install -r requirements.txt
 deactivate
 ```
 
+
+### 9.3 Optional: copy accounts to iAppsControl
+
+Only when this server should keep iAppsControl (the central user / role manager used by HRMS)
+up to date. Off by default; without it ShelfVoice works exactly as before.
+
+In iAppsControl, first: the application `FMCG`, the roles `FMCG_SURVEYOR`, `FMCG_ADMIN` and
+`FMCG_SUPER_ADMIN`, and a service account `SVC_SHELFVOICE` with access to FMCG and **no role**.
+
+Add to `backend/.env` (the password only on the server, never in git):
+
+```bash
+IAC_SYNC_ENABLED=true
+IAC_BASE_URL=http://<iappscontrol-server>:5009   # the iAppsControl backend, https if it's on another server
+IAC_SERVICE_USER=SVC_SHELFVOICE
+IAC_SERVICE_PASSWORD=<the service account's password>
+IAC_APP_ID=FMCG
+```
+
+Restart the backend (`pm2 restart fmcg-backend --update-env`). From then on, every account added or
+changed is copied a few seconds later; the Team page and the Super Admins card show **Synced** or
+**Not synced** with a **Retry** button. Failed copies are retried after 1, 5 and 30 minutes.
+
+Accounts that existed before, once:
+
+```bash
+cd $APP_DIR/backend && source venv/bin/activate
+python -m app.tools.iac_backfill            # dry run: what would be linked / created, changes nothing
+python -m app.tools.iac_backfill --apply    # copy them all
+python -m app.tools.iac_backfill --retry-failed
+```
+
+A user who already exists in iAppsControl (same login ID, email or mobile, e.g. an HRMS employee)
+is reused, not created again. Only their FMCG access and FMCG role are changed; their HRMS roles are
+never changed, and the iAppsControl user is never deleted.
+
+When someone is deleted in ShelfVoice, their iAppsControl user is set INACTIVE only if nothing else
+uses it: no other app, no role, no HRMS employee ID and no validity dates. Anyone with other access
+stays ACTIVE. If that person is added to ShelfVoice again, the same user is set ACTIVE again.
+
+### 9.4 Optional: let iAppsControl decide pages and actions per role
+
+Needs 9.3 (the sync) first. In iAppsControl the FMCG menus, actions (Menu Grid Entry) and the role
+permissions must be set up; run `fmcg_shared_reads.sql` there once as well (4 lists several pages need).
+
+Start in report mode: nothing is blocked, but every request iAppsControl would refuse is recorded.
+
+```bash
+IAC_PERMISSIONS=report            # then, once the report stays empty: enforce
+IAC_PERMISSIONS_CACHE_SECONDS=30  # changes made in iAppsControl apply within this time (at once when an app is reopened)
+```
+
+Restart the backend, use the app normally for a few days (every role), then check the report as an
+admin: `GET /admin/iac/permission-report`. Each `would_refuse` entry is an action a role needs but
+doesn't have in iAppsControl: add it there (Menu Permission), or confirm it should be refused. When the
+report stays empty, set `IAC_PERMISSIONS=enforce` and restart.
+
+With `enforce`, iAppsControl decides each staff member's pages and actions, like HRMS:
+
+- **By role or per employee.** A person's pages are the menus their FMCG role(s) hold plus any given to
+  them directly (Application Users → the user → Menu Permission / Route Permission). To show one
+  employee only one page, take their standard role away and give them that page directly, or give
+  them a role that holds only that page.
+- **Across staff roles.** Any staff page (Take survey, My surveys, Home, Survey history, Projects,
+  Categories, Team, Master) can be given to any admin or survey person. A survey person given an admin
+  page sees on it what an admin sees: the apps send the page a request comes from (header
+  `X-ShelfVoice-Page`), and the server gives that request admin rights only if iAppsControl gave the
+  person that page. The Super Admin portal stays for the organization's login, and products,
+  categories, recipes and survey questions stay changeable only there.
+- **The sync keeps it.** The sync gives the standard role (FMCG_SURVEYOR / FMCG_ADMIN /
+  FMCG_SUPER_ADMIN) only when an account is first copied or its ShelfVoice role changes; roles set for
+  an employee in iAppsControl are never undone.
+- **The sidebar** (web) and the admin app's tabs (phone) show exactly the person's pages, with the
+  labels, order and groups of Menu Management (Display Text, Order, parent header; known icon names
+  are used too). The apps refresh them every minute, and ask iAppsControl afresh when the app or browser tab is shown again, so a change shows at once without signing in again.
+  On the phone, anyone given an admin page gets the admin app; someone given only survey pages gets
+  the survey app (chosen when the app starts).
+- **A new page** is built in ShelfVoice's code first (and linked to its menu name in
+  `frontend/src/services/permissions.js` and `mobile/lib/services/permissions.dart`), then added in
+  iAppsControl (menu, its actions, who gets it).
+
+In `report` mode ShelfVoice's own role rules decide and nothing is given or taken away; the report
+lists what iAppsControl would refuse (`would_refuse`) and what it would newly allow (`would_allow`). If
+iAppsControl can't be reached, the last answer received is reused; for someone it never answered,
+ShelfVoice's own rules decide. `IAC_PERMISSIONS=off` returns to ShelfVoice's rules alone at any time.
+
+To check the whole integration at once (read-only, changes nothing on either side):
+
+```bash
+cd backend && source .venv/bin/activate
+python -m app.tools.iac_check
+```
+
+It checks the settings, the sign-in, the FMCG app and roles, that every account is copied with the
+right role, that every action in Menu Grid Entry points to a real ShelfVoice endpoint, each role's pages
+and actions, and that each role's everyday screens are allowed. It ends with `ALL CHECKS PASSED` or the
+list of problems.
+
 ---
 
 ## 10. Database: seed a new one, or restore a dump

@@ -6,7 +6,8 @@ const api = axios.create({ baseURL: API_BASE_URL });
 
 const tzOffset = () => -new Date().getTimezoneOffset(); // minutes ahead of UTC (India = 330)
 
-// GET /admin/users -> { users: [{ id, name, mobile, email, role, is_active, can_view_history, last_login_at, stats }] }
+// GET /admin/users -> { users: [{ id, name, mobile, email, role, is_active, can_view_history, last_login_at, stats, iac_sync }],
+//                      iac_sync_enabled }  (iac_sync: null while the iAppsControl sync is off)
 export async function getTeam() {
   const res = await api.get("/admin/users", { params: { tz_offset: tzOffset() } });
   return res.data;
@@ -48,6 +49,12 @@ export async function saveMemberProducts(id, productIds) {
   window.dispatchEvent(new Event("fmcg:data-changed"));
   return res.data;
 }
+// POST /admin/users/{id}/iac-sync -> { user_id, iac_sync }: copy the account to iAppsControl again now (Retry)
+export async function retryIacSync(id) {
+  const res = await api.post(`/admin/users/${id}/iac-sync`);
+  return res.data;
+}
+
 // Sign a member out of every device (lost phone); their password stays the same.
 export async function signOutMember(id) {
   const res = await api.post(`/admin/users/${id}/sign-out`);

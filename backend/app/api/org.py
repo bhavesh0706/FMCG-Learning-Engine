@@ -262,6 +262,7 @@ def overview(request: Request, db: Session = Depends(get_db)):
     items = _updates(db, user, viewer)
     return {
         "numbers": {
+            "categories": db.query(Category).filter(Category.is_active == 1).count(),
             "products": len(rows),
             "surveyed": sum(1 for r in rows if r["responses"]),
             "responses": sum(r["responses"] for r in rows),
