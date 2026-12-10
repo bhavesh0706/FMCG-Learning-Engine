@@ -16,7 +16,6 @@ from conftest import auth, make_user
 from app import config
 from app.database.models import IacUserSync
 from app.services import iappscontrol_permissions as perms
-from app.services import iappscontrol_sync as sync
 from test_iac_sync import FakeIac, _run  # noqa: F401  (fixture helpers shared with the sync tests)
 from app.services.iappscontrol_client import IacClient
 
