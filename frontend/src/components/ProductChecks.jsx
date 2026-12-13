@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { getProducts, getProductCheck, listProductChecks, reviewProductCheck } from "../services/feedbackApi";
 import RejectSurveyDialog from "./RejectSurveyDialog";
 import Select from "./Select";
@@ -188,33 +188,61 @@ export default function ProductChecks({ onCounts }) {
     getProducts().then((res) => setProducts(res?.products || [])).catch(() => {});
   }, []);
 
+  // Search + product filter over the loaded list (the status dropdown picks which list loads)
+  const [q, setQ] = useState("");
+  const [product, setProduct] = useState("all");
+  const productNames = useMemo(
+    () => [...new Set(state.checks.map((c) => c.selected_product?.name).filter(Boolean))].sort(),
+    [state.checks],
+  );
+  const shown = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return state.checks.filter((c) => {
+      if (product !== "all" && c.selected_product?.name !== product) return false;
+      if (!needle) return true;
+      return [c.selected_product?.name, c.detected_product?.name, c.survey?.customer, c.survey?.executive_name]
+        .some((v) => String(v || "").toLowerCase().includes(needle));
+    });
+  }, [state.checks, q, product]);
+
   return (
     <section className="pc" aria-label="Product verification">
       <p className="muted pc-intro">
         After each analysis we check that the customer talked about the product that was selected. Mismatches stay out of the
         reports until you confirm, correct or mark them invalid.
       </p>
-      <div className="segmented page-tabs" role="tablist" aria-label="Product verification filter">
-        {FILTERS.map(([key, label]) => (
-          <button key={key} type="button" role="tab" aria-selected={filter === key} className={filter === key ? "is-on" : ""} onClick={() => setFilter(key)}>
-            {label}
-            {key !== "reviewed" && state.counts[key] != null && <span className="seg-count"> {state.counts[key]}</span>}
-          </button>
-        ))}
+      <div className="panel home-products pc-panel">
+        <div className="table-toolbar">
+          <input type="search" className="search" placeholder="Search product, customer or survey person" value={q}
+            onChange={(e) => setQ(e.target.value)} aria-label="Search product verification" />
+          <Select className="input toolbar-select" value={product} onChange={(e) => setProduct(e.target.value)} aria-label="Filter by product">
+            <option value="all">All products</option>
+            {productNames.map((p) => <option key={p} value={p}>{p}</option>)}
+          </Select>
+          <Select className="input toolbar-select" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Verification status" title="Verification status">
+            {FILTERS.map(([key, label]) => (
+              <option key={key} value={key}>
+                {`${label}${key !== "reviewed" && state.counts[key] != null ? ` (${state.counts[key]})` : ""}`}
+              </option>
+            ))}
+          </Select>
+        </div>
+        {state.error && <p className="form-error" role="alert">{state.error}</p>}
+        {state.loading ? (
+          <p className="muted table-empty">Loading…</p>
+        ) : shown.length === 0 ? (
+          <div className="table-empty pc-empty-in">
+            <strong>
+              {state.checks.length ? "No surveys match these filters" : filter === "pending" ? "Nothing to review" : filter === "unverified" ? "No unverified surveys" : "No reviews yet"}
+            </strong>
+            {!state.checks.length && filter === "pending" && <p className="muted">Every analyzed survey talks about the product that was selected.</p>}
+          </div>
+        ) : (
+          <div className="pc-list">
+            {shown.map((c) => <CheckCard key={c.response_id} check={c} products={products} onDone={load} />)}
+          </div>
+        )}
       </div>
-      {state.error && <p className="form-error" role="alert">{state.error}</p>}
-      {state.loading ? (
-        <p className="muted">Loading…</p>
-      ) : state.checks.length === 0 ? (
-        <div className="panel pc-empty">
-          <strong>{filter === "pending" ? "Nothing to review" : filter === "unverified" ? "No unverified surveys" : "No reviews yet"}</strong>
-          <span className="muted">{filter === "pending" ? "Every analyzed survey talks about the product that was selected." : ""}</span>
-        </div>
-      ) : (
-        <div className="pc-list">
-          {state.checks.map((c) => <CheckCard key={c.response_id} check={c} products={products} onDone={load} />)}
-        </div>
-      )}
     </section>
   );
 }

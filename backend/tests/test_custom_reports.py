@@ -51,6 +51,11 @@ def data(client, db):
     r2 = [_survey(client, db, person, flakes, city, "Retailer", 5.0, f"{flakes.name} round two"),
           _survey(client, db, person, flakes, city, "End consumer", 2.0, f"{flakes.name} round two too sweet")]
     _survey(client, db, person, oats, city, "Retailer", 4.5, f"{oats.name} is filling")
+    # Each survey's report, as the worker builds it (approved for the Super Admin by conftest).
+    from app.api.product_feedback import build_round_report
+
+    for (round_id,) in db.query(SurveyRound.id).filter(SurveyRound.product_id.in_([flakes.id, oats.id])):
+        build_round_report(db, round_id)
     return {"flakes": flakes, "oats": oats, "city": city, "r1": r1, "r2": r2}
 
 

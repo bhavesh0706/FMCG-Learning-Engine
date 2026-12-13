@@ -105,7 +105,15 @@ def feedback_or_404(db: Session, request: Request, feedback_id: int) -> Feedback
     record = db.get(FeedbackRecord, feedback_id)
     if record is None:
         _not_found(f"Feedback record {feedback_id}")
-    if is_admin(request) or is_client(request):
+    if is_admin(request):
+        return record
+    if is_client(request):
+        # The Super Admin sees a consumer's feedback only once it is in a report an Admin approved.
+        from app.services.report_approval import visible_response_ids
+
+        survey = db.get(SurveyResponse, record.response_id) if record.response_id else None
+        if survey is None or record.response_id not in visible_response_ids(db, [survey.product_id]):
+            _not_found(f"Feedback record {feedback_id}")
         return record
     if record.response_id is None:  # older uploads without a survey: admins only
         _not_found(f"Feedback record {feedback_id}")

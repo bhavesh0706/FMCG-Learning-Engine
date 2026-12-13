@@ -344,6 +344,11 @@ class SurveyResponse(AuditMixin, Base):
     reject_reason = Column(String(1000), nullable=True)
     retake_requested = Column(Integer, nullable=False, default=0)
 
+    # Approved by an Admin (Survey history > All surveys): only approved feedback goes into the
+    # consolidated reports. Waiting while approved_at is empty.
+    approved_at = Column(DateTime, nullable=True)
+    approved_by_name = Column(String(150), nullable=True)
+
 
 class SurveyAnswer(AuditMixin, Base):
     """A respondent's answer to one survey question."""
@@ -440,6 +445,13 @@ class SurveyRound(AuditMixin, Base):
     # The product's total consumer responses when this survey ended: the next survey of the
     # project can start only once the Super Admin raises the total above it (and plans the increase).
     total_at_close = Column(Integer, nullable=True)
+
+    # The survey's consolidated report, approved by an Admin and sent to the Super Admin
+    # (Survey history > Report approvals). report_approved_ids: the surveys the approved report
+    # had; when the report changes (feedback approved or rejected later) it needs approving again.
+    report_approved_at = Column(DateTime, nullable=True)
+    report_approved_by_name = Column(String(150), nullable=True)
+    report_approved_ids = Column(JSON, nullable=True)
 
 
 class RecipeVersion(AuditMixin, Base):

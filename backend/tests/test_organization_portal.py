@@ -135,8 +135,11 @@ def test_organization_sees_every_active_product_and_nothing_else(client, db, org
     ids = [p["id"] for p in client.get("/org/products", headers=auth(org)).json()["products"]]
     assert product.id in ids and hidden.id not in ids
     assert client.get(f"/org/products/{hidden.id}", headers=auth(org)).status_code == 404
-    for path in ("/admin/users", f"/product-feedback/{product.id}", "/product-feedback/surveys", "/feedback", "/notifications"):
+    for path in ("/admin/users", f"/product-feedback/{product.id}", "/product-feedback/surveys", "/feedback"):
         assert client.get(path, headers=auth(org)).status_code == 403, path
+    # The Super Admin's own notification bell and the Master page (moved from the Admin)
+    for path in ("/notifications", "/admin/other-masters"):
+        assert client.get(path, headers=auth(org)).status_code == 200, path
     assert client.get("/org/overview", headers=auth(alice)).status_code == 403  # survey persons never
 
 

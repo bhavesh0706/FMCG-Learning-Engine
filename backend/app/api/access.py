@@ -151,6 +151,10 @@ CLIENT_ALLOWED = [
     ({"GET"}, r"^/product-feedback/\d+/export\.(xlsx|pptx)$"),
     ({"GET"}, r"^/masters$"),
     ({"GET"}, r"^/lov(/version)?$"),
+    # Master (master tables and their values): moved from the Admin to the Super Admin's portal
+    (None, r"^/admin/other-masters(/|$)"),
+    # The notification bell (report sent, survey completed or ended, team allocated)
+    (None, r"^/notifications(/|$)"),
     ({"GET"}, r"^/surveys/responses/\d+/report/history$"),
     # Survey questions of a product: read, add, edit, reorder, remove
     ({"GET", "POST"}, r"^/products/\d+/questions$"),

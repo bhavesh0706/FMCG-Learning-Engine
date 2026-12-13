@@ -12,6 +12,8 @@ import { getRecipe } from "../services/catalogAdminApi";
 import { removeStandard } from "../services/nextApi";
 import { StandardsCard } from "./RecipeExtras";
 import AnalyticsPage from "./AnalyticsPage";
+import NotificationBell from "./NotificationBell";
+import OtherMasters from "./OtherMasters";
 import OrgSurveys from "./OrgSurveys";
 import RecipeMaster from "./RecipeMaster";
 import Sidebar from "./Sidebar";
@@ -395,10 +397,10 @@ function PortalShell({ user, ReportView }) {
   }, [refreshUnread, page]);
 
   useEffect(() => {
-    if (!window.location.hash || !["overview", "products", "catalog", "projects", "recipes", "surveys", "analytics", "updates", "account"].includes(parts[0])) {
+    if (!window.location.hash || !["overview", "products", "catalog", "projects", "recipes", "surveys", "analytics", "updates", "masters", "account"].includes(parts[0])) {
       // a redirect: replaces the entry, keeping the app's history intact. The first section the
       // role includes (Overview, unless iAppsControl leaves it out).
-      const first = ["overview", "catalog", "products", "projects", "recipes", "surveys", "analytics", "updates"]
+      const first = ["overview", "catalog", "products", "projects", "recipes", "surveys", "analytics", "updates", "masters"]
         .find((k) => canOpen(ORG_MENU[k], permissions));
       replacePath(first || "overview");
     }
@@ -432,11 +434,12 @@ function PortalShell({ user, ReportView }) {
   else if (page === "surveys") body = <OrgSurveys />;
   else if (page === "analytics") body = <AnalyticsPage />;
   else if (page === "updates") body = <UpdatesPage onSeen={() => setUnread(0)} />;
+  else if (page === "masters") body = <OtherMasters />;
   else if (page === "account") body = <AccountPage />;
   else body = <OverviewPage user={user} />;
   // Breadcrumb on the main pages (inner pages draw their own: Home › Products › Masala Peanuts › Recipe)
   if (!canSee(page)) body = <NoAccessNotice />;
-  const TOP_CRUMB = { products: "Products", projects: "Projects", recipes: "Recipes", surveys: "Surveys", analytics: "Analytics", updates: "Updates" };
+  const TOP_CRUMB = { products: "Products", projects: "Projects", recipes: "Recipes", surveys: "Surveys", analytics: "Analytics", updates: "Updates", masters: "Master" };
   if (parts.length <= 1 && TOP_CRUMB[page]) body = <>{<Breadcrumb items={[{ label: TOP_CRUMB[page] }]} />}{body}</>;
 
   useEffect(() => {
@@ -451,6 +454,7 @@ function PortalShell({ user, ReportView }) {
     ["surveys", "Surveys"],
     ["analytics", "Analytics", "Reports"],
     ["updates", "Updates"],
+    ["masters", "Master"],
   ].filter(([key]) => canSee(key));
   const WORKSPACE = ["overview", "catalog", "products", "projects", "recipes"];
   return (
@@ -468,9 +472,10 @@ function PortalShell({ user, ReportView }) {
           }}
           groups={[
             { label: "Workspace", items: nav.filter(([key]) => WORKSPACE.includes(key)).map(([key, label]) => ({ key, label, icon: key, active: page === key, onClick: () => go(key) })) },
-            { label: "Insights", items: nav.filter(([key]) => !WORKSPACE.includes(key)).map(([key, label]) => ({
+            { label: "Insights", items: nav.filter(([key]) => !WORKSPACE.includes(key) && key !== "masters").map(([key, label]) => ({
               key, label, icon: key, active: page === key, onClick: () => go(key), count: key === "updates" ? unread : 0,
             })) },
+            { label: "Settings", items: nav.filter(([key]) => key === "masters").map(([key, label]) => ({ key, label, icon: key, active: page === key, onClick: () => go(key) })) },
           ]}
         />
       )}
@@ -506,6 +511,11 @@ function PortalShell({ user, ReportView }) {
                 </button>
               ))}
             </nav>}
+            <NotificationBell
+              onOpenProduct={(pid) => go(`products/${pid}`)}
+              onOpenProject={(id) => go(`projects/${id}`)}
+              onOpenReport={(pid, round) => go(round ? `products/${pid}/report/${round}` : `products/${pid}/report`)}
+            />
             <OrgMenu user={user} />
           </div>
         </div>
@@ -995,10 +1005,10 @@ function OverviewPage() {
 const FILTER_STATE = { live: "is-live", done: "is-ended", none: "is-pending" };
 
 const FILTERS = [
-  ["all", "All", () => true],
+  ["all", "All Products", () => true],
   ["live", "Collecting", (p) => p.current_round?.status === "live"],
-  ["done", "Report ready", (p) => p.current_round && p.current_round.status !== "live"],
-  ["none", "Not started", (p) => !p.current_round],
+  ["done", "Report Ready", (p) => p.current_round && p.current_round.status !== "live"],
+  ["none", "Not Started", (p) => !p.current_round],
 ];
 
 // Survey state of a product: completed / ended (green), collecting (yellow), not started (neutral)
@@ -1069,65 +1079,67 @@ function ProductsPage() {
     setView(v);
     try { localStorage.setItem("fmcg.productsView", v); } catch { /* storage off */ }
   };
-  // Show inactive products: only the deactivated ones; each opens its page in Categories to reactivate it
-  const [inactiveOnly, setInactiveOnly] = useState(false);
+  // Inactive products (the "Inactive Products" status): each opens its page in Categories to reactivate it
   const [inactive, setInactive] = useState(null);
   useEffect(() => {
-    if (!inactiveOnly) return;
     let alive = true;
     listProducts(undefined, true)
       .then((d) => alive && setInactive((d?.products || d || []).filter((p) => !p.is_active)))
       .catch(() => alive && setInactive([]));
     return () => { alive = false; };
-  }, [inactiveOnly]);
+  }, []);
+  const [cat, setCat] = useState("");
+  const inactiveOnly = filter === "inactive";
   const products = useMemo(() => state.data?.products || [], [state.data]);
-  const visible = useMemo(() => {
-    const test = FILTERS.find((f) => f[0] === filter)[2];
+  const categoryNames = useMemo(
+    () => [...new Set([...products, ...(inactive || [])].map((p) => p.category_name).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [products, inactive],
+  );
+  const matches = useCallback((p) => {
     const query = q.trim().toLowerCase();
-    return products.filter(test).filter((p) => !query || `${p.name} ${p.category_name || ""} ${p.sku || ""}`.toLowerCase().includes(query));
-  }, [products, filter, q]);
+    return (!cat || p.category_name === cat) && (!query || `${p.name} ${p.category_name || ""} ${p.sku || ""}`.toLowerCase().includes(query));
+  }, [q, cat]);
+  const visible = useMemo(() => {
+    const test = (FILTERS.find((f) => f[0] === filter) || FILTERS[0])[2];
+    return products.filter(test).filter(matches);
+  }, [products, filter, matches]);
+  const inactiveVisible = useMemo(() => (inactive || []).filter(matches), [inactive, matches]);
 
   if (state.loading && !state.data) return <Loading />;
   if (state.error) return <ErrorPanel text={state.error} onRetry={reload} />;
   return (
     <section aria-labelledby="org-products-page">
-      <header className="home-head">
+      <header className="home-head org-products-head">
         <div className="page-heading">
           <h1 id="org-products-page">Products</h1>
         </div>
-        <span className="head-actions">
-          <button type="button" className="btn btn-primary" onClick={openAdd}>Add product</button>
-        </span>
       </header>
       {adding && (
         <ProductDialog categories={adding} onClose={() => setAdding(null)} onNeedCategory={() => go("catalog")}
           onCreated={(p) => { setAdding(null); go(`products/${p.id}/standards`); }} />
       )}
-      <div className="org-toolbar">
-        <div className="segmented" role="group" aria-label="Show">
+      <section className="panel home-products org-products-panel">
+      <div className="table-toolbar org-products-toolbar">
+        <input type="search" className="search" placeholder="Search products or product codes" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search products" />
+        <Select className="input toolbar-select" value={cat} aria-label="Category" title="Category" onChange={(e) => setCat(e.target.value)}>
+          <option value="">All Categories</option>
+          {categoryNames.map((n) => <option key={n} value={n}>{n}</option>)}
+        </Select>
+        <Select className="input toolbar-select" value={filter} aria-label="Product status" title="Product status" onChange={(e) => setFilter(e.target.value)}>
           {FILTERS.map(([key, label, test]) => (
-            <button key={key} type="button" aria-pressed={filter === key} className={filter === key ? "is-on" : ""} onClick={() => setFilter(key)}
-              title={FILTER_STATE[key] ? `${label}: cards in this colour` : undefined}>
-              {FILTER_STATE[key] && <span className={`state-dot ${FILTER_STATE[key]}`} aria-hidden="true" />}
-              {label} <span className="seg-count">{products.filter(test).length}</span>
-            </button>
+            <option key={key} value={key} className={FILTER_STATE[key] ? `status-option ${FILTER_STATE[key]}` : ""}>{`${label} (${products.filter(test).filter(matches).length})`}</option>
           ))}
-        </div>
-        <span className="org-toolbar-right">
-          <label className="inactive-toggle">
-            <input type="checkbox" checked={inactiveOnly} onChange={(e) => { setInactiveOnly(e.target.checked); setInactive(null); }} />
-            Show inactive products
-          </label>
-          <ViewSwitch value={view} onChange={chooseView} />
-          <input className="input org-search" type="search" placeholder="Search products" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search products" />
-        </span>
+          <option value="inactive" className="is-inactive-option">{`Inactive Products${inactive ? ` (${inactiveVisible.length})` : ""}`}</option>
+        </Select>
+        <ViewSwitch value={view} onChange={chooseView} />
+        <button type="button" className="btn btn-primary org-products-add" onClick={openAdd}>+ Add Product</button>
       </div>
       {inactiveOnly ? (
-        inactive === null ? <Loading /> : inactive.filter((p) => !q.trim() || `${p.name} ${p.category_name || ""} ${p.sku || ""}`.toLowerCase().includes(q.trim().toLowerCase())).length === 0 ? (
-          <Empty title="No inactive products">Every product is active.</Empty>
+        inactive === null ? <Loading /> : inactiveVisible.length === 0 ? (
+          <Empty title="No inactive products">Every product here is active.</Empty>
         ) : (
           <div className={`org-cards${view === "compact" ? " is-compact" : ""}`}>
-            {inactive.filter((p) => !q.trim() || `${p.name} ${p.category_name || ""} ${p.sku || ""}`.toLowerCase().includes(q.trim().toLowerCase()))
+            {inactiveVisible
               .map((p) => (
                 <button key={p.id} type="button" className="panel org-card is-inactive" onClick={() => go(`catalog/product/${p.id}`)}
                   title="Open the product to reactivate it">
@@ -1141,7 +1153,7 @@ function ProductsPage() {
           </div>
         )
       ) : visible.length === 0 ? (
-        <Empty title="No products match">Choose another filter or clear the search.</Empty>
+        <Empty title="No products match">Choose another category or status, or clear the search.</Empty>
       ) : view === "list" ? (
         <ProductList products={visible} />
       ) : (
@@ -1177,6 +1189,7 @@ function ProductsPage() {
           })}
         </div>
       )}
+      </section>
     </section>
   );
 }
@@ -2451,8 +2464,23 @@ function ReportTab({ product, rounds, round, ReportView }) {
   }
   if (state.loading && !state.data) return <Loading />;
   if (state.error) return <ErrorPanel text={state.error} onRetry={reload} />;
-  const { round: r, report, updating, pending } = state.data;
+  const { round: r, report, updating, pending, awaiting_approval: awaiting } = state.data;
   if (!report) {
+    // The Super Admin sees a survey's report only after an Admin approves it and sends it on.
+    if (r.status === "live" && r.done) {
+      return (
+        <Empty title={`Survey ${r.number} is collecting responses`}>
+          {`${plural(r.done, "response")} of ${r.target} so far. The report comes to you once the survey ends and the Admin approves it.`}
+        </Empty>
+      );
+    }
+    if (awaiting || (r.status !== "live" && r.done)) {
+      return (
+        <Empty title={`Survey ${r.number} report is with the Admin for approval`}>
+          The Admin is checking the consumer feedback. You'll see the report here as soon as they approve it and send it to you.
+        </Empty>
+      );
+    }
     return (
       <Empty title={r.done ? `Survey ${r.number} report is being prepared` : `Survey ${r.number} has just started`}>
         {r.done

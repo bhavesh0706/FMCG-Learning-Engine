@@ -58,6 +58,7 @@ def report_plan(body: PlanIn, request: Request, db: Session = Depends(get_db)):
         plan, warnings, planned_by = make_plan(db, user, body.prompt or "", body.format, body.product_ids, body.round)
     except PlanError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    plan["viewer_role"] = user.role  # the Super Admin's decks use only reports an Admin approved
     blocks = build_dataset(db, plan)
     surveys = sum((b["stats"] or {}).get("response_count", 0) for b in blocks)
     if not surveys:

@@ -105,7 +105,9 @@ def test_organization_change_rings_the_admin_bell(client, db, admin, alice, prod
     assert not any(n["kind"] == "client_recipe_updated"
                    for n in client.get("/notifications", headers=auth(alice)).json()["notifications"])
     # The organization has no bell; it sees what happened on its Updates page.
-    assert client.get("/notifications", headers=auth(brand)).status_code == 403
+    # The Super Admin has its own bell, without the Admins' recipe notices
+    assert not any(n["kind"] == "client_recipe_updated"
+                   for n in client.get("/notifications", headers=auth(brand)).json()["notifications"])
 
 
 def test_catalog_shows_who_changed_the_recipe_last(client, db, admin, product):

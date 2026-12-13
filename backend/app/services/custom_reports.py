@@ -362,6 +362,11 @@ def build_dataset(db: Session, plan: dict) -> list:
             continue
         all_rounds = db.query(SurveyRound).filter(SurveyRound.product_id == pid).order_by(SurveyRound.number).all()
         pairs = _analyzed_pairs(db, [pid])
+        if plan.get("viewer_role") == "client":
+            from app.services.report_approval import visible_response_ids
+
+            visible = visible_response_ids(db, [pid])
+            pairs = [(r, rec) for r, rec in pairs if r.id in visible]
         people = {p.id: p for p in db.query(Respondent).filter(Respondent.id.in_({r.respondent_id for r, _ in pairs} or {-1})).all()}
         pairs = [(r, rec) for r, rec in pairs if _match(plan, r, people.get(r.respondent_id))]
         with_data = [r for r in all_rounds if any(resp.round_id == r.id for resp, _ in pairs)]

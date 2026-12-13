@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import KpiIcon from "./KpiIcon";
+import Select from "./Select";
 import { errorText, getRecipeMaster } from "../services/nextApi";
 
 /* Super Admin: Recipe Master (requirements points 1 and 3): every recipe with its
@@ -85,16 +86,14 @@ export default function RecipeMaster({ onOpenProduct }) {
           </div>
         </div>
       )}
-      <div className="sv-toolbar">
-        <div className="chip-filters" role="tablist" aria-label="Show">
-          {FILTERS.map(([k, label, f]) => (
-            <button key={k} type="button" role="tab" aria-selected={filter === k} className={`chip-filter${filter === k ? " is-on" : ""}`} onClick={() => setFilter(k)}>
-              {label}<span className="chip-count">{all.filter(f).length}</span>
-            </button>
-          ))}
-        </div>
+      <div className="sv-toolbar rm-toolbar">
         <input className="input search sv-search" type="search" placeholder="Search product, product code or category" value={q}
           onChange={(e) => setQ(e.target.value)} aria-label="Search recipes" />
+        <Select className="input toolbar-select" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Recipe status" title="Recipe status">
+          {FILTERS.map(([k, label, f]) => (
+            <option key={k} value={k}>{`${label} (${all.filter(f).length})`}</option>
+          ))}
+        </Select>
       </div>
       {state.loading ? <p className="muted">Loading…</p> : rows.length === 0 ? (
         <div className="panel sv-empty"><KpiIcon name="recipes" /><strong>No recipes here</strong><span className="muted">Try another filter or search.</span></div>

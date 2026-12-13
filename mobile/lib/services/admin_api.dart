@@ -86,6 +86,10 @@ class AdminApi {
   static Future<Json> rejectSurvey(int responseId, String reason, bool retake) =>
       _send('POST', '/product-feedback/surveys/$responseId/reject', body: {'reason': reason, 'retake': retake});
   static Future<Json> restoreSurvey(int responseId) => _send('POST', '/product-feedback/surveys/$responseId/restore');
+  /// Approve a survey's feedback: only approved feedback goes into the consolidated reports.
+  static Future<Json> approveSurvey(int responseId) => _send('POST', '/product-feedback/surveys/$responseId/approve');
+  /// One survey with its status, rejection and approval (admins: any survey).
+  static Future<Json> survey(int responseId) => _send('GET', '/auth/me/surveys/$responseId');
 
   // ---------------------------------------------------------------- Catalog (read-only)
 

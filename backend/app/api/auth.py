@@ -921,6 +921,10 @@ def my_survey(response_id: int, user: User = Depends(current_user), db: Session 
             "at": survey.rejected_at.isoformat() + "Z" if survey.rejected_at else None,
             "by": survey.rejected_by_name, "reason": survey.reject_reason, "retake": bool(survey.retake_requested),
         },
+        # Approved by an Admin (only approved feedback goes into the reports); None: waiting.
+        "approval": None if not getattr(survey, "approved_at", None) else {
+            "at": survey.approved_at.isoformat() + "Z", "by": survey.approved_by_name,
+        },
         "created_at": survey.created_at.isoformat() if survey.created_at else None,
         "product_name": product.name if product else None,
         "category_name": category.name if category else None,

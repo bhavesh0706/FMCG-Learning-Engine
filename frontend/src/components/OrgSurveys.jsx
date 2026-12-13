@@ -4,12 +4,10 @@ import KpiIcon from "./KpiIcon";
 import Breadcrumb from "./Breadcrumb";
 import { navigate, useRouteId } from "../services/navHistory";
 import { getFeedbackById } from "../services/feedbackApi";
-import { errorText, getOrgSurvey, listOrgSurveys, REPORT_LABELS, REPORT_TONES, reviewOrgSurvey } from "../services/nextApi";
-import { canDo } from "../services/permissions";
+import { errorText, getOrgSurvey, listOrgSurveys } from "../services/nextApi";
 
-/* Super Admin: every survey in the application with its report and review status
-   (requirements point 9). "Mark reviewed" for reports forwarded by an admin. */
-const FILTERS = [["", "All surveys"], ["forwarded", "Forwarded to me"], ["reviewed", "Reviewed"], ["pending_admin", "Pending Admin review"]];
+/* Super Admin: the consumer feedback in survey reports an Admin approved and sent on
+   (Survey history > Report approvals). Nothing appears here before that. */
 
 function when(iso) {
   return iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
@@ -17,7 +15,7 @@ function when(iso) {
 
 /* One survey, the way an Admin sees it: the full analysis page (read-only), with the
    Super Admin's review panel above it. */
-function SurveyPage({ id, onBack, onChanged }) {
+function SurveyPage({ id, onBack }) {
   const [page, setPage] = useState({ Detail: null, record: null, error: "" });
   const [feedbackId, setFeedbackId] = useState(null);
   useEffect(() => {
@@ -35,7 +33,7 @@ function SurveyPage({ id, onBack, onChanged }) {
     <section className="feedback-detail">
       <Breadcrumb items={[{ label: "Surveys", onClick: onBack }, { label: `Survey #${id}` }]} />
       <div className="panel org-survey-review">
-        <Detail id={id} onChanged={onChanged} onFeedback={setFeedbackId} compact />
+        <Detail id={id} onFeedback={setFeedbackId} compact />
       </div>
       {page.error && <p className="form-error" role="alert">{page.error}</p>}
       {FeedbackDetail && record && <FeedbackDetail record={record} readOnly onRecordUpdated={() => {}} />}
@@ -44,34 +42,20 @@ function SurveyPage({ id, onBack, onChanged }) {
   );
 }
 
-function Detail({ id, onChanged, onFeedback, compact = false }) {
+function Detail({ id, onFeedback, compact = false }) {
   const [d, setD] = useState(null);
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     getOrgSurvey(id).then((x) => { setD(x); onFeedback?.(x.feedback_id || null); })
       .catch((err) => setError(errorText(err, "Couldn't load the survey.")));
   }, [id, onFeedback]);
   if (!d) return <p className="muted">{error || "Loading…"}</p>;
-  const review = async () => {
-    setBusy(true);
-    try {
-      const res = await reviewOrgSurvey(id, note.trim() || null);
-      setD({ ...d, report_status: res.report_status, history: res.history });
-      onChanged();
-    } catch (err) {
-      setError(errorText(err, "Couldn't mark it reviewed."));
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
     <div className="pc-detail">
       <p><strong>Customer:</strong> {[d.customer, d.city, d.country].filter(Boolean).join(", ")} ·{" "}
         {[d.respondent_type, d.audience && (d.audience === "internal" ? "Internal" : "External"), d.occupation, d.sec_class].filter(Boolean).join(" · ") || "No details"}</p>
       <p><strong>Survey #{d.response_id} · {d.product_name}</strong>{" "}
-        <span className={`status-chip is-${REPORT_TONES[d.report_status] || "neutral"}`}>{REPORT_LABELS[d.report_status] || (d.status === "analyzed" ? "Analyzed" : "Not analyzed yet")}</span></p>
+        <span className="status-chip is-ok">Approved By Admin</span></p>
       {!compact && d.analysis ? (
         <>
           <p><strong>Rating:</strong> {d.analysis.rating != null ? `${Number(d.analysis.rating).toFixed(1)} / 5` : "—"} · <strong>Sentiment:</strong> {d.analysis.sentiment || "—"}</p>
@@ -82,52 +66,68 @@ function Detail({ id, onChanged, onFeedback, compact = false }) {
         <ul className="pc-history">{d.answers.map((a, i) => <li key={i}><strong>{a.question}</strong> {a.value || "—"}</li>)}</ul>
       )}
       {!compact && d.analysis?.transcript && <p className="pc-transcript">{d.analysis.transcript}</p>}
-      {d.history?.length > 0 && (
-        <ul className="pc-history">{d.history.map((h, i) => <li key={i}>{when(h.at)} · {h.by}: {h.label}{h.note ? ` · “${h.note}”` : ""}</li>)}</ul>
-      )}
-      {d.report_status === "forwarded" && (
-        <div className="pc-actions" data-enter-scope>
-          <input className="input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
-          {canDo("fmcg.sa.surveys.review") && (
-            <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={review}>Mark reviewed</button>
-          )}
-        </div>
-      )}
       {error && <p className="form-error" role="alert">{error}</p>}
     </div>
   );
 }
 
-const PAGE = 20; // surveys shown at a time
+const PAGE_SIZES = [10, 20, 50, 0]; // 0 = all rows
 
-// Rating badge colour: green from 4, amber from 3, red below.
-const ratingTone = (r) => (r == null ? "none" : r >= 4 ? "good" : r >= 3 ? "mid" : "low");
 // The report's overall sentiment (ai_service: Praise / Suggestion / Mixed / Neutral / Question).
 const SENTIMENT = {
-  praise: ["Praise", "is-ok"], positive: ["Positive", "is-ok"], suggestion: ["Suggestion", "is-act"], mixed: ["Mixed", "is-act"],
-  complaint: ["Complaint", "is-neg"], negative: ["Negative", "is-neg"], neutral: ["Neutral", "is-neutral"], question: ["Question", "is-neutral"],
+  praise: ["Praise", "is-ok", "positive"], positive: ["Positive", "is-ok", "positive"],
+  suggestion: ["Suggestion", "is-act", "mixed"], mixed: ["Mixed", "is-act", "mixed"],
+  complaint: ["Complaint", "is-neg", "negative"], negative: ["Negative", "is-neg", "negative"],
+  neutral: ["Neutral", "is-neutral", "neutral"], question: ["Question", "is-neutral", "neutral"],
+};
+const moodOf = (s) => SENTIMENT[String(s.sentiment || "").toLowerCase()];
+const SENTIMENT_FILTERS = [
+  ["all", "All Sentiments"], ["positive", "Positive"], ["mixed", "Mixed"], ["negative", "Negative"], ["neutral", "Neutral"],
+];
+const SORTS = {
+  newest: ["Newest first", (a, b) => String(b.created_at || "").localeCompare(String(a.created_at || ""))],
+  oldest: ["Oldest first", (a, b) => String(a.created_at || "").localeCompare(String(b.created_at || ""))],
+  high: ["Highest rating", (a, b) => (b.rating ?? -1) - (a.rating ?? -1)],
+  low: ["Lowest rating", (a, b) => (a.rating ?? 99) - (b.rating ?? 99)],
 };
 const initials = (name) => (name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+const ratingTone = (r) => (r >= 4 ? "positive" : r >= 3 ? "mixed" : "negative");
+
+function Stars({ rating }) {
+  if (rating == null) return <span className="muted">—</span>;
+  const v = Math.max(0, Math.min(5, Number(rating)));
+  return (
+    <span className={`rating-stars tone-${ratingTone(v)} is-compact`}>
+      <span className="rating-stars-icons" role="img" aria-label={`${v.toFixed(1)} out of 5`}>
+        <span className="rating-stars-base" aria-hidden="true">★★★★★</span>
+        <span className="rating-stars-fill" aria-hidden="true" style={{ width: `${(v / 5) * 100}%` }}>★★★★★</span>
+      </span>
+      <strong className="rating-value">{v.toFixed(1)}<span> / 5</span></strong>
+    </span>
+  );
+}
 
 export default function OrgSurveys() {
-  const [filter, setFilter] = useState("");
-  // Product filter: a category (or all), then a product of it (or all)
+  const [q, setQ] = useState("");
   const [cat, setCat] = useState("");
   const [prod, setProd] = useState("");
+  const [mood, setMood] = useState("all");
+  const [sort, setSort] = useState("newest");
+  const [pageNo, setPageNo] = useState(1);
+  const [size, setSize] = useState(20);
   const page = useRouteId("surveys"); // the survey opened as a full page lives in the address (#/surveys/12)
-  const [shown, setShown] = useState(PAGE); // the list grows by PAGE with "Show more"
   const [state, setState] = useState({ loading: true, error: "", surveys: [], counts: {} });
   const load = useCallback(async () => {
     setState((s) => ({ ...s, loading: true }));
     try {
-      const res = await listOrgSurveys(filter ? { report_status: filter } : {});
+      const res = await listOrgSurveys();
       setState({ loading: false, error: "", surveys: res.surveys || [], counts: res.counts || {} });
     } catch (err) {
       setState((s) => ({ ...s, loading: false, error: errorText(err, "Surveys couldn't be loaded.") }));
     }
-  }, [filter]);
+  }, []);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { setShown(PAGE); }, [filter, cat, prod]);
+  useEffect(() => { setPageNo(1); }, [q, cat, prod, mood, sort, size]);
   // Categories and their products, from the surveys listed (only products that have surveys)
   const catalog = useMemo(() => {
     const cats = new Map();
@@ -141,21 +141,44 @@ export default function OrgSurveys() {
   }, [state.surveys]);
   const productOptions = (cat ? catalog.filter((c) => c.name === cat) : catalog).flatMap((c) => c.products);
   const kpis = useMemo(() => {
-    const rated = state.surveys.filter((s) => s.rating != null);
+    const all = state.surveys;
+    const tally = { positive: 0, mixed: 0, negative: 0 };
+    for (const s of all) { const m = moodOf(s); if (m && tally[m[2]] != null) tally[m[2]] += 1; }
     return {
-      total: state.surveys.length,
-      analyzed: rated.length,
-      people: new Set(state.surveys.map((s) => s.executive_name).filter(Boolean)).size,
+      total: all.length,
+      people: new Set(all.map((s) => s.executive_name).filter(Boolean)).size,
+      tally,
+      positivePct: all.length ? Math.round((tally.positive / all.length) * 100) : 0,
+      products: new Set(all.map((s) => s.product_id).filter((x) => x != null)).size,
+      cities: new Set(all.map((s) => String(s.city || "").trim().toLowerCase()).filter(Boolean)).size,
+      countries: new Set(all.map((s) => String(s.country || "").trim().toLowerCase()).filter(Boolean)).size,
+      categories: new Set(all.map((s) => s.category_name).filter(Boolean)).size,
     };
   }, [state.surveys]);
-  if (page) return <SurveyPage id={page} onBack={() => navigate("surveys")} onChanged={load} />;
-  const rows = state.surveys.filter((s) => (!cat || (s.category_name || "Other") === cat) && (!prod || String(s.product_id) === prod));
+  const scoped = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return state.surveys.filter((s) => (!cat || (s.category_name || "Other") === cat)
+      && (!prod || String(s.product_id) === prod)
+      && (!needle || [s.product_name, s.category_name, s.executive_name, s.city, s.summary, `#${s.response_id}`]
+        .some((v) => String(v || "").toLowerCase().includes(needle))));
+  }, [state.surveys, q, cat, prod]);
+  const moodCount = (k) => (k === "all" ? scoped.length : scoped.filter((s) => moodOf(s)?.[2] === k).length);
+  const rows = useMemo(
+    () => scoped.filter((s) => mood === "all" || moodOf(s)?.[2] === mood).sort(SORTS[sort][1]),
+    [scoped, mood, sort],
+  );
+  if (page) return <SurveyPage id={page} onBack={() => navigate("surveys")} />;
+  const per = size > 0 ? size : Math.max(rows.length, 1);
+  const pages = Math.max(1, Math.ceil(rows.length / per));
+  const current = Math.min(pageNo, pages);
+  const start = (current - 1) * per;
+  const pageRows = rows.slice(start, start + per);
+  const open = (s) => { navigate(`surveys/${s.response_id}`); window.scrollTo(0, 0); };
   return (
-    <section className="pc" aria-labelledby="org-surveys-title">
+    <section className="pc org-surveys" aria-labelledby="org-surveys-title">
       <div className="home-head">
         <div className="page-heading">
           <h1 id="org-surveys-title">Surveys</h1>
-          <p>Every survey in the application, by every survey person, with its report and review status.</p>
         </div>
       </div>
       {!state.loading && !state.error && (
@@ -167,104 +190,117 @@ export default function OrgSurveys() {
             <span className="h-stat-note">by {kpis.people} survey {kpis.people === 1 ? "person" : "persons"}</span>
           </div>
           <div className="h-stat kpi-card tone-teal">
-            <KpiIcon name="analyzed" />
-            <span className="h-stat-label">Analyzed</span>
-            <span className="h-stat-value">{kpis.analyzed}</span>
-            <span className="h-stat-note">{kpis.total - kpis.analyzed ? `${kpis.total - kpis.analyzed} still in analysis` : "all have a report"}</span>
-          </div>
-          {/* What needs attention: reports forwarded to the Super Admin, and reports the Admin hasn't reviewed */}
-          <button type="button" className={`h-stat kpi-card kpi-btn ${state.counts.forwarded ? "tone-act" : "tone-pos"}`}
-            onClick={() => setFilter("forwarded")} aria-label={`Show the ${state.counts.forwarded || 0} reports waiting for your review`}>
-            <KpiIcon name="draft" />
-            <span className="h-stat-label">Waiting for your review</span>
-            <span className="h-stat-value">{state.counts.forwarded ?? 0}</span>
-            <span className="h-stat-note">{state.counts.forwarded ? "reports the Admin forwarded to you" : "nothing forwarded to you"}</span>
-          </button>
-          <button type="button" className="h-stat kpi-card kpi-btn tone-brand"
-            onClick={() => setFilter("pending_admin")} aria-label={`Show the ${state.counts.pending_admin || 0} reports pending the Admin's review`}>
             <KpiIcon name="coverage" />
-            <span className="h-stat-label">Pending Admin review</span>
-            <span className="h-stat-value">{state.counts.pending_admin ?? 0}</span>
-          </button>
+            <span className="h-stat-label">Cities Covered</span>
+            <span className="h-stat-value">{kpis.cities}</span>
+            <span className="h-stat-note">in {kpis.countries || 1} {kpis.countries > 1 ? "countries" : "country"}</span>
+          </div>
+          <div className="h-stat kpi-card tone-pos">
+            <KpiIcon name="sentiment" />
+            <span className="h-stat-label">Positive Feedback</span>
+            <span className="h-stat-value">{kpis.positivePct}%</span>
+            <span className="h-stat-note">{kpis.tally.positive} positive · {kpis.tally.mixed} mixed · {kpis.tally.negative} negative</span>
+          </div>
+          <div className="h-stat kpi-card tone-violet">
+            <KpiIcon name="products" />
+            <span className="h-stat-label">Products</span>
+            <span className="h-stat-value">{kpis.products}</span>
+            <span className="h-stat-note">in {kpis.categories} {kpis.categories === 1 ? "category" : "categories"}</span>
+          </div>
         </div>
       )}
-      <div className="sv-toolbar">
-        <div className="chip-filters" role="tablist" aria-label="Survey filter">
-          {FILTERS.map(([key, label]) => (
-            <button key={key || "all"} type="button" role="tab" aria-selected={filter === key} className={`chip-filter${filter === key ? " is-on" : ""}`} onClick={() => setFilter(key)}>
-              {label}
-              {key === "" && state.counts.total != null && <span className="chip-count">{state.counts.total}</span>}
-              {key === "forwarded" && state.counts.forwarded ? <span className="chip-count is-alert">{state.counts.forwarded}</span> : null}
-            </button>
-          ))}
-        </div>
-        <div className="sv-product-filter">
-          <Select className="input" value={cat} aria-label="Category" onChange={(e) => { setCat(e.target.value); setProd(""); }}>
+      <section className="panel home-products">
+        <div className="table-toolbar">
+          <input type="search" className="search" placeholder="Search product, survey person, city or summary" value={q}
+            onChange={(e) => setQ(e.target.value)} aria-label="Search surveys" />
+          <Select className="input toolbar-select" value={cat} aria-label="Category" title="Category"
+            onChange={(e) => { setCat(e.target.value); setProd(""); }}>
             <option value="">All categories</option>
-            {catalog.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.products.length})</option>)}
+            {catalog.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
           </Select>
-          <Select className="input" value={prod} aria-label="Product" onChange={(e) => setProd(e.target.value)}>
-            <option value="">{cat ? `All products in ${cat}` : "All products"}</option>
+          <Select className="input toolbar-select" value={prod} aria-label="Product" title="Product" onChange={(e) => setProd(e.target.value)}>
+            <option value="">All products</option>
             {productOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </Select>
+          <Select className="input toolbar-select" value={mood} aria-label="Sentiment" title="Sentiment" onChange={(e) => setMood(e.target.value)}>
+            {SENTIMENT_FILTERS.map(([k, label]) => <option key={k} value={k}>{`${label} (${moodCount(k)})`}</option>)}
+          </Select>
+          <Select className="input toolbar-select" value={sort} aria-label="Sort" title="Sort" onChange={(e) => setSort(e.target.value)}>
+            {Object.entries(SORTS).map(([k, [label]]) => <option key={k} value={k}>{label}</option>)}
+          </Select>
         </div>
-      </div>
-      {state.error && <p className="form-error" role="alert">{state.error}</p>}
-      {state.loading ? <p className="muted">Loading…</p> : rows.length === 0 ? (
-        <div className="panel sv-empty"><KpiIcon name="responses" /><strong>No surveys here</strong><span className="muted">Try another filter, category or product.</span></div>
-      ) : (
-        <>
-        <p className="muted small pc-count">
-          Showing {Math.min(shown, rows.length)} of {rows.length} {rows.length === 1 ? "survey" : "surveys"}, newest first
-        </p>
-        <div className="sv-grid">
-          {rows.slice(0, shown).map((s) => {
-            const mood = SENTIMENT[String(s.sentiment || "").toLowerCase()];
-            const open = () => { navigate(`surveys/${s.response_id}`); window.scrollTo(0, 0); };
-            return (
-              <article key={s.response_id} className={`sv-card rating-${ratingTone(s.rating)}`}>
-                <div className="sv-rating" aria-label={s.rating != null ? `Rating ${Number(s.rating).toFixed(1)} out of 5` : "Not rated yet"}>
-                  <strong>{s.rating != null ? Number(s.rating).toFixed(1) : "—"}</strong>
-                  <span>{s.rating != null ? "/ 5" : "no rating"}</span>
-                </div>
-                <div className="sv-body">
-                  <header className="sv-head">
-                    <div className="sv-title">
-                      <strong>{s.product_name}</strong>
-                      <span className="sv-id">Survey #{s.response_id}</span>
-                    </div>
-                    <span className={`status-chip is-${REPORT_TONES[s.report_status] || "neutral"}`}>{REPORT_LABELS[s.report_status] || (s.status === "analyzed" ? "Analyzed" : "Not analyzed yet")}</span>
-                  </header>
-                  <div className="sv-tags">
-                    {mood && <span className={`status-chip ${mood[1]}`}>{mood[0]}</span>}
-                    {s.recipe_version && <span className="sv-tag">Recipe v{s.recipe_version}</span>}
-                    {s.category_name && <span className="sv-tag">{s.category_name}</span>}
-                  </div>
-                  <p className="sv-summary">{s.summary || <span className="muted">The report appears here once the recording is analyzed.</span>}</p>
-                  <footer className="sv-foot">
-                    <span className="sv-person">
-                      <span className="sv-avatar" aria-hidden="true">{initials(s.executive_name)}</span>
-                      <span>
-                        <strong>{s.executive_name || "Survey person"}</strong>
-                        <span className="muted">{[[s.city, s.country].filter(Boolean).join(", "), when(s.created_at)].filter(Boolean).join(" · ")}</span>
-                      </span>
-                    </span>
-                    <button type="button" className="btn btn-secondary btn-sm sv-open" onClick={open}>Open report</button>
-                  </footer>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-        {rows.length > shown && (
-          <div className="pc-more">
-            <button type="button" className="btn btn-secondary" onClick={() => setShown((n) => n + PAGE)}>
-              Show {Math.min(PAGE, rows.length - shown)} more
-            </button>
+        {state.error && <p className="form-error" role="alert">{state.error}</p>}
+        {state.loading ? <p className="muted table-empty">Loading…</p> : rows.length === 0 ? (
+          <div className="table-empty pc-empty-in">
+            <strong>{state.surveys.length ? "No surveys match these filters" : "No surveys here yet"}</strong>
+            {!state.surveys.length && <p className="muted">Surveys appear once the Admin approves a survey's report and sends it to you.</p>}
           </div>
+        ) : (
+          <>
+            <div className="table-wrap">
+              <table className="data-table org-surveys-table">
+                <caption className="visually-hidden">Surveys in the reports the Admin sent you</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Product</th>
+                    <th scope="col">Survey Person</th>
+                    <th scope="col">Date</th>
+                    <th scope="col">Rating</th>
+                    <th scope="col">Sentiment</th>
+                    <th scope="col">Summary</th>
+                    <th scope="col"><span className="visually-hidden">Open</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pageRows.map((s) => {
+                    const m = moodOf(s);
+                    return (
+                      <tr key={s.response_id} className="is-clickable" onClick={() => open(s)}>
+                        <td>
+                          <strong>{s.product_name}</strong>
+                          <span className="cell-sub">{[s.category_name, s.recipe_version && `Recipe v${s.recipe_version}`, `#${s.response_id}`].filter(Boolean).join(" · ")}</span>
+                        </td>
+                        <td>
+                          <span className="sv-person">
+                            <span className="sv-avatar" aria-hidden="true">{initials(s.executive_name)}</span>
+                            <span>
+                              <strong>{s.executive_name || "Survey person"}</strong>
+                              <span className="cell-sub">{[s.city, s.country].filter(Boolean).join(", ") || "—"}</span>
+                            </span>
+                          </span>
+                        </td>
+                        <td className="nowrap">{when(s.created_at)}</td>
+                        <td className="nowrap"><Stars rating={s.rating} /></td>
+                        <td>{m ? <span className={`status-chip ${m[1]}`}>{m[0]}</span> : <span className="muted">—</span>}</td>
+                        <td><span className="org-sv-summary">{s.summary || <span className="muted">Not analyzed yet.</span>}</span></td>
+                        <td className="nowrap">
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={(e) => { e.stopPropagation(); open(s); }}>Open Report</button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <nav className="pager" aria-label="Surveys pages">
+              <span className="muted">Showing {rows.length ? start + 1 : 0}–{Math.min(start + per, rows.length)} of {rows.length}</span>
+              <div className="pager-controls">
+                <div className="pager-size">
+                  <label htmlFor="org-sv-size">Rows per page</label>
+                  <Select id="org-sv-size" className="select select-sm" value={size} onChange={(e) => setSize(Number(e.target.value))}>
+                    {PAGE_SIZES.map((n) => <option key={n} value={n}>{n > 0 ? n : "All"}</option>)}
+                  </Select>
+                </div>
+                <div className="pager-buttons">
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPageNo(current - 1)} disabled={current <= 1}>Previous</button>
+                  <span className="pager-page" aria-current="page">Page {current} of {pages}</span>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPageNo(current + 1)} disabled={current >= pages}>Next</button>
+                </div>
+              </div>
+            </nav>
+          </>
         )}
-        </>
-      )}
+      </section>
     </section>
   );
 }

@@ -43,6 +43,11 @@ const ROUND_STARTED_BY_ORG = "client_round_started";
 const ROUND_ENDED_BY_ORG = "client_round_ended";
 const ROUND_STARTED = "round_started";
 const ROUND_KINDS = [ROUND_STARTED_BY_ORG, ROUND_ENDED_BY_ORG, ROUND_STARTED];
+// Super Admin: a survey's report the Admin approved and sent, a survey that completed / was ended,
+// a team an Admin allocated to a survey plan
+const REPORT_SENT = "report_review";
+const ORG_ROUND_ENDED = "org_round_ended";
+const ORG_TEAM_ALLOCATED = "org_team_allocated";
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -350,8 +355,15 @@ function Details({ item, onOpenHistory, onOpenSurvey, onOpenRecipe, onOpenRounds
 
 // Where tapping a notification goes straight away (like a phone notification), or null when it
 // has nowhere to go (then it opens its details in the list).
-function destination(item, { onOpenHistory, onOpenSurvey, onOpenRecipe, onOpenRounds, onOpenProduct, onOpenProject }) {
+function destination(item, { onOpenHistory, onOpenSurvey, onOpenRecipe, onOpenRounds, onOpenProduct, onOpenProject, onOpenReport }) {
   const d = item.data || {};
+  if ((item.kind === REPORT_SENT || item.kind === ORG_ROUND_ENDED) && onOpenReport && d.product_id) {
+    return () => onOpenReport(d.product_id, d.round);
+  }
+  if (item.kind === ORG_TEAM_ALLOCATED) {
+    if (onOpenProject && d.project_id) return () => onOpenProject(d.project_id);
+    return onOpenProduct && d.product_id ? () => onOpenProduct(d.product_id) : null;
+  }
   if (item.kind === PLAN_ASSIGNED || item.kind === PRODUCT_ASSIGNED || item.kind === ROUND_STARTED) {
     return onOpenSurvey ? () => onOpenSurvey(d.product_id, d.category_id) : null;
   }
@@ -368,7 +380,7 @@ function destination(item, { onOpenHistory, onOpenSurvey, onOpenRecipe, onOpenRo
   return null;
 }
 
-export default function NotificationBell({ onOpenHistory, onOpenSurvey, onOpenRecipe, onOpenRounds, onOpenProduct, onOpenProject }) {
+export default function NotificationBell({ onOpenHistory, onOpenSurvey, onOpenRecipe, onOpenRounds, onOpenProduct, onOpenProject, onOpenReport }) {
   const [open, setOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const [items, setItems] = useState([]);
@@ -446,7 +458,7 @@ export default function NotificationBell({ onOpenHistory, onOpenSurvey, onOpenRe
   }, [open]);
 
   async function toggleItem(item) {
-    const go = destination(item, { onOpenHistory, onOpenSurvey, onOpenRecipe, onOpenRounds, onOpenProduct, onOpenProject });
+    const go = destination(item, { onOpenHistory, onOpenSurvey, onOpenRecipe, onOpenRounds, onOpenProduct, onOpenProject, onOpenReport });
     if (go) {
       setOpen(false);
       go();

@@ -65,26 +65,13 @@ export const getMasters = (all = false) => data(api.get("/masters", { params: al
 export const addMaster = (kind, name) => data(api.post(`/admin/masters/${kind}`, { name }));
 export const changeMaster = (kind, id, body) => data(api.patch(`/admin/masters/${kind}/${id}`, body));
 
-// Report review chain
-export const submitReport = (responseId, note) => data(api.post(`/surveys/responses/${responseId}/report/submit`, { note }));
-export const reportHistory = (responseId) => data(api.get(`/surveys/responses/${responseId}/report/history`));
-export const listReportReviews = (status = "pending_admin") => data(api.get("/admin/report-reviews", { params: { status } }));
-export const approveReport = (responseId, note) => data(api.post(`/admin/report-reviews/${responseId}/approve`, { note }));
-export const returnReport = (responseId, note) => data(api.post(`/admin/report-reviews/${responseId}/return`, { note }));
+// Report approvals: each ended survey's consolidated report; an Admin approves and sends it to the Super Admin
+export const listReportReviews = () => data(api.get("/admin/report-reviews"));
+export const approveReport = (roundId) => data(api.post(`/admin/report-reviews/${roundId}/approve`));
 
-// Super Admin: every survey
+// Super Admin: the feedback in reports an Admin approved
 export const listOrgSurveys = (params = {}) => data(api.get("/org/surveys", { params }));
 export const getOrgSurvey = (id) => data(api.get(`/org/surveys/${id}`));
-export const reviewOrgSurvey = (id, note) => data(api.post(`/org/surveys/${id}/review`, { note }));
-
-export const REPORT_LABELS = {
-  generated: "Generated",
-  pending_admin: "Pending Admin review",
-  returned: "Returned to survey person",
-  forwarded: "Approved by Admin · forwarded",
-  reviewed: "Reviewed by Super Admin",
-};
-export const REPORT_TONES = { generated: "neutral", pending_admin: "warn", returned: "neg", forwarded: "act", reviewed: "ok" };
 
 // Custom reports from a prompt (one product or many): options, plan, file
 export const getReportOptions = () => data(api.get("/reports/options"));

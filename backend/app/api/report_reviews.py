@@ -1,22 +1,18 @@
 """
-Report review chain for each survey's analysis (requirements point 9) and the
-Super Admin's view of every survey.
+Approvals before the Super Admin sees anything (Survey history > Report approvals).
 
-Statuses (survey_responses.report_status), every change kept in report_review_events:
-  generated      the analysis is ready (set when the analysis finishes)
-  pending_admin  the survey person submitted it for review
-  returned       the admin sent it back with a note (a report is submitted only once)
-  forwarded      approved by the admin and forwarded to the Super Admin
-  reviewed       the Super Admin reviewed it
+  1. An Admin approves (or rejects) each consumer's feedback in Survey history > All surveys
+     (POST /product-feedback/surveys/{id}/approve | /reject). Only approved feedback goes into
+     the consolidated reports.
+  2. When a survey (round) has ended, its consolidated report waits here until an Admin approves
+     it and sends it to the Super Admin. If feedback is approved or rejected later, the report
+     changes and waits for approval again (services/report_approval.py).
+  3. The Super Admin sees a survey's report, and the feedback in it, only once approved.
 
-POST /surveys/responses/{id}/report/submit        survey person (their own survey)
-GET  /surveys/responses/{id}/report/history       its owner, admins, the Super Admin
-GET  /admin/report-reviews?status=...             admins
-POST /admin/report-reviews/{id}/approve  {note}   admins: forward to the Super Admin
-POST /admin/report-reviews/{id}/return   {note}   admins: back to the survey person
-GET  /org/surveys?status=&report_status=&product_id=&q=   Super Admin: every survey
-GET  /org/surveys/{id}                            Super Admin: one survey, its report and history
-POST /org/surveys/{id}/review            {note}   Super Admin: mark a forwarded report reviewed
+GET  /admin/report-reviews                        admins: every ended survey's report and its state
+POST /admin/report-reviews/{round_id}/approve     admins: send the report to the Super Admin
+GET  /org/surveys?product_id=&q=                  Super Admin: the feedback in approved reports
+GET  /org/surveys/{id}                            Super Admin: one of them
 """
 
 from datetime import datetime
@@ -29,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.api.ownership import account
 from app.database.database import get_db
 from app.database.models import (Category, FeedbackRecord, Product, ReportReviewEvent, Respondent, SurveyAnswer,
-                                 SurveyResponse, User)
+                                 SurveyResponse, SurveyRound, User)
 from app.services import audit
 
 router = APIRouter(tags=["Report approvals"])
@@ -115,81 +111,106 @@ def _response_or_404(db: Session, response_id: int) -> SurveyResponse:
     return r
 
 
-# ---------- survey person ----------
+# ---------- admins: survey reports to approve ----------
 
-@router.post("/surveys/responses/{response_id}/report/submit")
-def submit_report(response_id: int, request: Request, body: NoteIn = NoteIn(), db: Session = Depends(get_db)):
-    me = account(request)
-    r = _response_or_404(db, response_id)
-    if me.get("role") != "admin" and r.user_id != me.get("id"):
-        raise HTTPException(status_code=403, detail="You can submit only your own surveys.")
-    if r.status != "analyzed":
-        raise HTTPException(status_code=400, detail="The report isn't ready: the survey must be analyzed first.")
-    if (r.report_status or "generated") != "generated":
-        raise HTTPException(status_code=409, detail=f"Already {LABELS.get(r.report_status, r.report_status).lower()}.")
-    if db.query(ReportReviewEvent).filter(ReportReviewEvent.response_id == r.id,
-                                          ReportReviewEvent.to_status == "pending_admin").first():
-        raise HTTPException(status_code=409, detail="This report was already submitted to the Admin.")
-    set_status(db, r, "pending_admin", me, body.note)
-    db.commit()
-    _notify(db, _role_ids(db, "admin"), f"Report to review: survey #{r.id}",
-            f"{me.get('name') or 'A survey person'} submitted the report of survey #{r.id} for your review.", r)
-    return {"response_id": r.id, "report_status": r.report_status, "label": LABELS[r.report_status], "history": _history(db, r.id)}
+STATE_LABELS = {
+    "waiting": "Waiting for your approval",
+    "changed": "Changed since you approved it",
+    "sent": "Sent to the Super Admin",
+}
 
 
-@router.get("/surveys/responses/{response_id}/report/history")
-def report_history(response_id: int, request: Request, db: Session = Depends(get_db)):
-    me = account(request)
-    r = _response_or_404(db, response_id)
-    if me.get("role") not in ("admin", "client") and r.user_id != me.get("id"):
-        raise HTTPException(status_code=403, detail="Not your survey.")
-    return {"response_id": r.id, "report_status": r.report_status, "label": LABELS.get(r.report_status or "", "Not generated yet"),
-            "history": _history(db, r.id)}
+def _round_rows(db: Session) -> list:
+    from app.api.product_feedback import round_report_is_stale, round_reports
+    from app.services import report_approval as A
+    from app.services.rounds import done_counts
+
+    rounds = db.query(SurveyRound).filter(SurveyRound.status == "closed").order_by(SurveyRound.closed_at.desc()).all()
+    reports = round_reports(db, [r.id for r in rounds])
+    done = done_counts(db, [r.id for r in rounds])
+    pids = {r.product_id for r in rounds}
+    products = {p.id: p for p in db.query(Product).filter(Product.id.in_(pids)).all()} if pids else {}
+    cats = {c.id: c.name for c in db.query(Category).all()}
+    # Feedback of each survey still waiting for an Admin's approval (not yet in its report).
+    waiting = {}
+    if rounds:
+        for (rid,) in (db.query(SurveyResponse.round_id)
+                       .filter(SurveyResponse.round_id.in_([r.id for r in rounds]),
+                               SurveyResponse.status.in_(("submitted", "analyzed")),
+                               SurveyResponse.approved_at.is_(None))):
+            waiting[rid] = waiting.get(rid, 0) + 1
+    out = []
+    for r in rounds:
+        report = reports.get(r.id)
+        st = A.state(r, report)
+        if st not in STATE_LABELS:
+            continue  # no approved feedback yet: nothing to send
+        p = products.get(r.product_id)
+        out.append({
+            "round_id": r.id, "round": r.number, "product_id": r.product_id,
+            "product_name": p.name if p else None, "sku": p.sku if p else None,
+            "category_name": cats.get(p.category_id) if p else None,
+            "recipe_version": r.recipe_version, "target": r.target, "done": done.get(r.id, 0),
+            "closed_at": _iso(r.closed_at), "closed_reason": r.closed_reason,
+            "report_count": report.response_count, "rating": report.overall_rating,
+            "generated_at": _iso(report.generated_at),
+            "updating": round_report_is_stale(db, r.id, report),  # being rebuilt: approve once it's ready
+            "waiting_feedback": waiting.get(r.id, 0),
+            "state": st, "label": STATE_LABELS[st],
+            "approved_at": _iso(r.report_approved_at), "approved_by": r.report_approved_by_name,
+        })
+    return out
 
 
-# ---------- admins ----------
+def _iso(value):
+    return value.isoformat() + "Z" if value else None
+
 
 @router.get("/admin/report-reviews")
-def admin_reviews(status: str = Query("pending_admin"), db: Session = Depends(get_db)):
-    # A rejected survey is out of every report: nothing left to review.
-    q = db.query(SurveyResponse).filter(SurveyResponse.report_status.isnot(None), SurveyResponse.status != "rejected")
-    if status != "all":
-        if status not in LABELS:
-            raise HTTPException(status_code=400, detail="Unknown status.")
-        q = q.filter(SurveyResponse.report_status == status)
-    rows = q.order_by(SurveyResponse.report_status_at.desc()).limit(500).all()
-    pending = db.query(SurveyResponse).filter(SurveyResponse.report_status == "pending_admin", SurveyResponse.status != "rejected").count()
-    return {"counts": {"pending_admin": pending}, "labels": LABELS, "reports": _rows(db, rows)}
+def admin_reviews(db: Session = Depends(get_db)):
+    rows = _round_rows(db)
+    to_approve = sum(1 for r in rows if r["state"] in ("waiting", "changed"))
+    return {"counts": {"pending_admin": to_approve, "sent": sum(1 for r in rows if r["state"] == "sent")},
+            "labels": STATE_LABELS, "reports": rows}
 
 
-def _admin_decide(response_id: int, approve: bool, body: NoteIn, request: Request, db: Session):
+@router.post("/admin/report-reviews/{round_id}/approve")
+def admin_approve(round_id: int, request: Request, db: Session = Depends(get_db)):
+    from app.api.product_feedback import round_report, round_report_is_stale
+    from app.services import report_approval as A
+
     me = account(request)
-    r = _response_or_404(db, response_id)
-    if r.report_status != "pending_admin":
-        raise HTTPException(status_code=409, detail="Only reports pending admin review can be approved or returned.")
-    if not approve and not (body.note or "").strip():
-        raise HTTPException(status_code=400, detail="Add a note so the survey person knows what to fix.")
-    set_status(db, r, "forwarded" if approve else "returned", me, body.note)
+    survey_round = db.get(SurveyRound, round_id)
+    if survey_round is None:
+        raise HTTPException(status_code=404, detail="Survey not found.")
+    report = round_report(db, round_id)
+    st = A.state(survey_round, report)
+    if st == "collecting":
+        raise HTTPException(status_code=409, detail="This survey is still collecting responses. Approve its report once it ends.")
+    if st == "no_report":
+        raise HTTPException(status_code=409, detail="This survey has no report yet: approve its feedback first.")
+    if st == "sent":
+        raise HTTPException(status_code=409, detail="This report was already sent to the Super Admin.")
+    if round_report_is_stale(db, round_id, report):
+        raise HTTPException(status_code=409, detail="The report is being updated with the latest approved feedback. Try again in a minute.")
+    survey_round.report_approved_at = datetime.utcnow()
+    survey_round.report_approved_by_name = me.get("name")
+    survey_round.report_approved_ids = sorted(int(i) for i in (report.response_ids or []))
     db.commit()
-    audit.note(request, summary=f"{'Approved and forwarded' if approve else 'Returned'} the report of survey #{r.id}")
-    if approve:
-        _notify(db, _role_ids(db, "client"), f"Report to review: survey #{r.id}",
-                f"{me.get('name') or 'An admin'} approved the report of survey #{r.id} and forwarded it to you.", r)
-        if r.user_id:
-            _notify(db, [r.user_id], f"Report approved: survey #{r.id}", f"{me.get('name') or 'Your admin'} approved your report.", r)
-    elif r.user_id:
-        _notify(db, [r.user_id], f"Report returned: survey #{r.id}", f"{me.get('name') or 'Your admin'} returned your report: {body.note}", r)
-    return {"response_id": r.id, "report_status": r.report_status, "label": LABELS[r.report_status], "history": _history(db, r.id)}
+    product = db.get(Product, survey_round.product_id)
+    name = product.name if product else "A product"
+    audit.note(request, target_id=survey_round.id,
+               summary=f"Approved the report of {name} Survey {survey_round.number} and sent it to the Super Admin")
+    try:
+        from app.services.notifications import notify
 
-
-@router.post("/admin/report-reviews/{response_id}/approve")
-def admin_approve(response_id: int, request: Request, body: NoteIn = NoteIn(), db: Session = Depends(get_db)):
-    return _admin_decide(response_id, True, body, request, db)
-
-
-@router.post("/admin/report-reviews/{response_id}/return")
-def admin_return(response_id: int, body: NoteIn, request: Request, db: Session = Depends(get_db)):
-    return _admin_decide(response_id, False, body, request, db)
+        notify(db, _role_ids(db, "client"), "report_review", f"Report ready: {name} · Survey {survey_round.number}",
+               f"{me.get('name') or 'An Admin'} approved the consolidated report ({report.response_count} consumers).",
+               data={"product_id": survey_round.product_id, "round": survey_round.number})
+    except Exception as e:  # never lose the approval over a notification
+        print(f"Report approval notification failed: {e}", flush=True)
+    return {"round_id": survey_round.id, "state": "sent", "label": STATE_LABELS["sent"],
+            "approved_at": _iso(survey_round.report_approved_at), "approved_by": survey_round.report_approved_by_name}
 
 
 # ---------- Super Admin: every survey ----------
@@ -206,29 +227,32 @@ def org_surveys(request: Request, status: Optional[str] = None, report_status: O
                 product_id: Optional[int] = None, q: Optional[str] = None, limit: int = Query(300, ge=1, le=1000),
                 db: Session = Depends(get_db)):
     _client(request)
-    query = db.query(SurveyResponse).filter(SurveyResponse.status != "draft")
+    from app.services.report_approval import visible_response_ids
+
+    # Only the feedback in reports an Admin approved and sent to the Super Admin.
+    visible = sorted(visible_response_ids(db))
+    query = db.query(SurveyResponse).filter(SurveyResponse.id.in_(visible or [-1]),
+                                            SurveyResponse.status.notin_(("draft", "rejected")))
     if status:
         query = query.filter(SurveyResponse.status == status)
-    if report_status:
-        query = query.filter(SurveyResponse.report_status == report_status)
     if product_id:
         query = query.filter(SurveyResponse.product_id == product_id)
     rows = _rows(db, query.order_by(SurveyResponse.created_at.desc()).limit(limit).all())
     if q:
         needle = q.strip().lower()
         rows = [r for r in rows if needle in " ".join(str(r.get(k) or "") for k in ("product_name", "executive_name", "customer", "city", "country")).lower()]
-    kept = (SurveyResponse.status != "draft", SurveyResponse.status != "rejected")  # rejected surveys don't count
-    by_status = lambda s: db.query(SurveyResponse).filter(SurveyResponse.report_status == s, *kept).count()  # noqa: E731
-    counts = {"forwarded": by_status("forwarded"), "reviewed": by_status("reviewed"), "pending_admin": by_status("pending_admin"),
-              "rejected": db.query(SurveyResponse).filter(SurveyResponse.status == "rejected").count(),
-              "total": db.query(SurveyResponse).filter(*kept).count()}
-    return {"counts": counts, "labels": LABELS, "surveys": rows}
+    total = query.order_by(None).count() if not q else len(rows)
+    return {"counts": {"total": total}, "labels": LABELS, "surveys": rows}
 
 
 @router.get("/org/surveys/{response_id}")
 def org_survey(response_id: int, request: Request, db: Session = Depends(get_db)):
     _client(request)
+    from app.services.report_approval import visible_response_ids
+
     r = _response_or_404(db, response_id)
+    if r.id not in visible_response_ids(db, [r.product_id]):
+        raise HTTPException(status_code=404, detail="Survey not found.")
     out = _rows(db, [r])[0]
     rec = db.query(FeedbackRecord).filter(FeedbackRecord.response_id == r.id).order_by(FeedbackRecord.id.desc()).first()
     out["answers"] = [{"question": a.question_text, "type": a.question_type, "value": a.value}
@@ -239,16 +263,3 @@ def org_survey(response_id: int, request: Request, db: Session = Depends(get_db)
     } if rec else None
     out["history"] = _history(db, r.id)
     return out
-
-
-@router.post("/org/surveys/{response_id}/review")
-def org_review(response_id: int, request: Request, body: NoteIn = NoteIn(), db: Session = Depends(get_db)):
-    me = _client(request)
-    r = _response_or_404(db, response_id)
-    if r.report_status != "forwarded":
-        raise HTTPException(status_code=409, detail="Only reports forwarded by an admin can be marked reviewed.")
-    set_status(db, r, "reviewed", me, body.note)
-    db.commit()
-    audit.note(request, summary=f"Reviewed the report of survey #{r.id}")
-    _notify(db, _role_ids(db, "admin"), f"Report reviewed: survey #{r.id}", f"{me.get('name') or 'The Super Admin'} reviewed the report.", r)
-    return {"response_id": r.id, "report_status": r.report_status, "label": LABELS[r.report_status], "history": _history(db, r.id)}

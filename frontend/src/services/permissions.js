@@ -42,6 +42,7 @@ export const ORG_MENU = {
   surveys: "FMCG_SA_SURVEYS",
   analytics: "FMCG_SA_ANALYTICS",
   updates: "FMCG_SA_UPDATES",
+  masters: "FMCG_SA_MASTERS",
   account: "FMCG_SA_ACCOUNT",
 };
 export const PRODUCT_TAB_MENU = {

@@ -1,6 +1,15 @@
 import { jsPDF } from "jspdf";
 import { clean, normalizeNarrative } from "./consolidatedReportPdf";
 
+// Ingredient names come from the AI in lower case ("edible vegetable oil"): show them as names
+// ("Edible Vegetable Oil"), also where the change sentence mentions them.
+const ingredientName = (s) => String(s || "").replace(/\b([a-z])/g, (c) => c.toUpperCase());
+const withIngredientName = (text, ing) => {
+  if (!text || !ing) return text || "";
+  const rx = new RegExp(String(ing).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+  return String(text).replace(rx, ingredientName(ing));
+};
+
 /*
   Consolidated consumer feedback report: the designed, multi-page PDF.
 
@@ -571,10 +580,10 @@ export function downloadDesignedReport({ report, product, survey = null, rounds 
   function topActions() {
     const out = [];
     (nv.recipe_recommendations || []).forEach((r) => {
-      const where = [recipeV && `Recipe v${recipeV}`, r.step, r.ingredient].filter(Boolean).join(" · ");
+      const where = [recipeV && `Recipe v${recipeV}`, r.step, r.ingredient && ingredientName(r.ingredient)].filter(Boolean).join(" · ");
       out.push({
         p: "P1",
-        title: r.change,
+        title: withIngredientName(r.change, r.ingredient),
         meta: [where, "R&D"].filter(Boolean).join(" · "),
         count: r.customers != null ? `${r.customers} of ${n} asked` : "",
         evidence: [r.customers != null && `${r.customers} of ${n}`, r.reason].filter(Boolean).join("; "),

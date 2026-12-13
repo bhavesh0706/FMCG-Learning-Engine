@@ -151,9 +151,6 @@ export default function ActivityLog() {
             <option key={value} value={value}>{label}</option>
           ))}
         </Select>
-        <button type="button" className="btn btn-secondary" onClick={load} disabled={data.loading}>
-          {data.loading ? "Refreshing…" : "Refresh"}
-        </button>
       </div>
 
       {data.error ? (

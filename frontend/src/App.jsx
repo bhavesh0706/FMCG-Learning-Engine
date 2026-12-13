@@ -37,6 +37,7 @@ import {
   restoreSurvey,
 } from "./services/productFeedbackApi";
 import RejectSurveyDialog from "./components/RejectSurveyDialog";
+import ApproveSurveyDialog from "./components/ApproveSurveyDialog";
 import { deleteTeamMember, getTeam, retryIacSync, signOutMember, updateTeamMember } from "./services/teamApi";
 import IacSyncBadge from "./components/IacSyncBadge";
 import { PAGE_MENU, canDo, menuLabel, menuNav, setCurrentMenu, staffPages, useCan, usePermissions } from "./services/permissions";
@@ -935,7 +936,7 @@ function HistorySkeleton() {
   );
 }
 
-function HistoryList({ items, loading, error, onOpen, onRefresh, onAnalyze }) {
+function HistoryList({ items, loading, error, onOpen, onAnalyze }) {
   const [q, setQ] = useState("");
   const [tone, setTone] = useState("all");
   const [sort, setSort] = useState("newest");
@@ -966,9 +967,6 @@ function HistoryList({ items, loading, error, onOpen, onRefresh, onAnalyze }) {
           <h1>Survey history</h1>
         </div>
         <div className="history-header-actions">
-          <button type="button" className="btn btn-secondary" onClick={onRefresh} disabled={loading}>
-            {loading ? "Refreshing…" : "Refresh"}
-          </button>
           <button type="button" className="btn btn-primary" onClick={onAnalyze}>
             Analyze a new video
           </button>
@@ -2011,9 +2009,6 @@ function HomeDashboard({
         <section className="panel home-products" aria-labelledby="home-products-title" ref={tableRef}>
           <div className="panel-head">
             <h2 className="panel-title" id="home-products-title">Products</h2>
-            <button type="button" className="link-btn" onClick={load} disabled={catalog.loading}>
-              {catalog.loading ? "Loading…" : "Refresh"}
-            </button>
           </div>
 
           <div className="table-toolbar">
@@ -2264,7 +2259,7 @@ function ProductHistory({ onOpenProduct, onOpenUnlinked, onOpenFeedback, tab = "
   // Survey reports waiting for an admin (badge on the Report approvals tab)
   const [reviewCounts, setReviewCounts] = useState({});
   useEffect(() => {
-    listReportReviews("pending_admin").then((r) => setReviewCounts(r?.counts || {})).catch(() => {});
+    listReportReviews().then((r) => setReviewCounts(r?.counts || {})).catch(() => {});
   }, [tab]);
   useEffect(() => {
     listProductChecks("pending").then((r) => setCheckCounts(r?.counts || {})).catch(() => {});
@@ -2317,7 +2312,7 @@ function ProductHistory({ onOpenProduct, onOpenUnlinked, onOpenFeedback, tab = "
     feedback: { label: "With feedback", test: (p) => p.responses > 0 },
     ready: { label: "Report up to date", test: (p) => p._report.key === "ready" },
     updating: { label: "Updating", test: (p) => p._report.key === "updating" },
-    all: { label: "All products", test: () => true },
+    all: { label: "All statuses", test: () => true },
   };
 
   const rows = useMemo(() => scoped.filter(FILTERS[filter].test).sort(HISTORY_SORTS[sort].fn), [scoped, filter, sort]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -2352,17 +2347,12 @@ function ProductHistory({ onOpenProduct, onOpenUnlinked, onOpenFeedback, tab = "
             {reviewCounts.pending_admin > 0 && <span className="seg-count" aria-label={`${reviewCounts.pending_admin} to review`}> {reviewCounts.pending_admin}</span>}
           </button>
         </div>
-        {tab === "products" && (
-          <button type="button" className="btn btn-secondary" onClick={load} disabled={data.loading}>
-            {data.loading ? "Refreshing…" : "Refresh"}
-          </button>
-        )}
       </div>
 
       {tab === "analytics" ? (
         <AnalyticsPage />
       ) : tab === "reviews" ? (
-        <ReportReviews onCounts={setReviewCounts} />
+        <ReportReviews onCounts={setReviewCounts} onOpenReport={onOpenProduct} />
       ) : tab === "checks" ? (
         <ProductChecks onCounts={setCheckCounts} />
       ) : tab === "surveys" ? (
@@ -2380,14 +2370,11 @@ function ProductHistory({ onOpenProduct, onOpenUnlinked, onOpenFeedback, tab = "
           <Select className="input toolbar-select" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort products">
             {Object.entries(HISTORY_SORTS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
           </Select>
-        </div>
-
-        <div className="segmented state-tabs" role="tablist" aria-label="Show">
-          {Object.entries(FILTERS).map(([key, f]) => (
-            <button key={key} type="button" role="tab" aria-selected={filter === key} className={filter === key ? "is-on" : ""} onClick={() => setFilter(key)}>
-              {f.label} <span className="seg-count">{formatCount(scoped.filter(f.test).length)}</span>
-            </button>
-          ))}
+          <Select className="input toolbar-select" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Report status" title="Report status">
+            {Object.entries(FILTERS).map(([key, f]) => (
+              <option key={key} value={key}>{`${f.label} (${formatCount(scoped.filter(f.test).length)})`}</option>
+            ))}
+          </Select>
         </div>
 
         {data.error ? (
@@ -2672,10 +2659,6 @@ function TeamPage() {
           <h1 id="team-title">Team</h1>
         </div>
         <div className="catalog-head-actions">
-          <button type="button" className="icon-action team-refresh" onClick={() => load()} disabled={data.loading}
-            title="Refresh" aria-label="Refresh the team">
-            {icon("M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6")}
-          </button>
           {can("fmcg.team.create") && (
             <button type="button" className="btn btn-primary" onClick={() => setDialog({ type: "add" })}>Add team member</button>
           )}
@@ -3155,6 +3138,12 @@ function MySurveys({ user, onTakeSurvey }) {
                           {st.spin && <span className="spinner chip-spinner" aria-hidden="true" />}
                           {st.label}
                         </span>
+                        {/* The Admin's decision: only approved feedback goes into the reports */}
+                        {!["rejected", "draft"].includes(sv.status) && (
+                          <span className={`status-chip ${sv.approval ? "is-ok" : "is-warn"} approval-chip`}>
+                            {sv.approval ? "Approved" : "Waiting For Approval"}
+                          </span>
+                        )}
                       </td>
                       {data.canView && (
                         <td>{fb?.overall_rating ? <RatingStars rating={fb.overall_rating} compact /> : <span className="muted">—</span>}</td>
@@ -3470,7 +3459,7 @@ function MySurveyDetail({ responseId, onBack }) {
           {sv.round && <span className="round-chip">Survey {sv.round}</span>}
           <span className={`status-chip is-${st.tone}`}>{st.label}</span>
         </div>
-        <ReportStatus responseId={sv.id ?? responseId} status={sv.report_status} analyzed={sv.status === "analyzed"} />
+        <ReportStatus status={sv.status} approval={sv.approval} />
       </header>
 
       {sv.status === "rejected" && sv.rejection && (
@@ -3655,6 +3644,9 @@ function MySurveyDetail({ responseId, onBack }) {
 
 const SURVEY_TONES = {
   all: { label: "All", test: () => true },
+  // An Admin approves each feedback: only approved feedback goes into the consolidated reports
+  waiting: { label: "Waiting For Approval", test: (s) => !["rejected", "draft"].includes(s.status) && !s.approval },
+  approved: { label: "Approved", test: (s) => s.status !== "rejected" && Boolean(s.approval) },
   positive: { label: "Positive", test: (s) => s.status !== "rejected" && s.feedback?.tone === "positive" },
   mixed: { label: "Mixed", test: (s) => s.status !== "rejected" && s.feedback?.tone === "mixed" },
   negative: { label: "Negative", test: (s) => s.status !== "rejected" && s.feedback?.tone === "negative" },
@@ -3738,13 +3730,15 @@ function AllSurveysList({ onOpenFeedback }) {
     if (!ok) return;
     try {
       const out = await restoreSurvey(sv.response_id);
-      setData((d) => ({ ...d, items: d.items.map((x) => (x.response_id === sv.response_id ? { ...x, status: out.status, rejection: null } : x)) }));
+      setData((d) => ({ ...d, items: d.items.map((x) => (x.response_id === sv.response_id ? { ...x, status: out.status, rejection: null, approval: null } : x)) }));
       announceDataChanged();
     } catch (err) {
       const detail = err?.response?.data?.detail;
       setData((d) => ({ ...d, error: typeof detail === "string" ? detail : "The feedback couldn't be restored. Try again." }));
     }
   };
+  // Admin: approve a survey's feedback (a popup, like Reject), so it goes into the consolidated report
+  const [approving, setApproving] = useState(null); // the survey whose Approve popup is open
 
   return (
     <section className="panel home-products">
@@ -3758,17 +3752,11 @@ function AllSurveysList({ onOpenFeedback }) {
         <Select className="input toolbar-select" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort surveys">
           {Object.entries(SURVEY_SORTS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
         </Select>
-        <button type="button" className="btn btn-secondary" onClick={load} disabled={data.loading}>
-          {data.loading ? "Refreshing…" : "Refresh"}
-        </button>
-      </div>
-
-      <div className="segmented state-tabs" role="tablist" aria-label="Sentiment">
-        {Object.entries(SURVEY_TONES).map(([key, t]) => (
-          <button key={key} type="button" role="tab" aria-selected={tone === key} className={tone === key ? "is-on" : ""} onClick={() => setTone(key)}>
-            {t.label} <span className="seg-count">{formatCount(scoped.filter(t.test).length)}</span>
-          </button>
-        ))}
+        <Select className="input toolbar-select" value={tone} onChange={(e) => setTone(e.target.value)} aria-label="Survey status" title="Survey status">
+          {Object.entries(SURVEY_TONES).map(([key, t]) => (
+            <option key={key} value={key}>{`${key === "all" ? "All Statuses" : t.label} (${formatCount(scoped.filter(t.test).length)})`}</option>
+          ))}
+        </Select>
       </div>
 
       {data.error ? (
@@ -3865,12 +3853,26 @@ function AllSurveysList({ onOpenFeedback }) {
                             onClick={(e) => { e.stopPropagation(); restore(s); }}>
                             Restore
                           </button>
-                        ) : s.status !== "draft" && canDo("fmcg.history.reject") ? (
-                          <button type="button" className="btn btn-danger-ghost btn-sm"
-                            aria-label={`Reject the feedback of ${s.respondent_label}`}
-                            onClick={(e) => { e.stopPropagation(); setRejecting(s); }}>
-                            Reject
-                          </button>
+                        ) : s.status !== "draft" ? (
+                          <div className="survey-decision">
+                            {s.approval ? (
+                              <span className="status-chip is-ok" title={s.approval.by ? `Approved by ${s.approval.by}` : "Approved"}>Approved</span>
+                            ) : canDo("fmcg.history.approve") && (
+                              <button type="button" className="btn btn-primary btn-sm"
+                                aria-label={`Approve the feedback of ${s.respondent_label}`}
+                                title="Approve: this feedback goes into the consolidated report"
+                                onClick={(e) => { e.stopPropagation(); setApproving(s); }}>
+                                Approve
+                              </button>
+                            )}
+                            {!s.approval && canDo("fmcg.history.reject") && (
+                              <button type="button" className="btn btn-danger-ghost btn-sm"
+                                aria-label={`Reject the feedback of ${s.respondent_label}`}
+                                onClick={(e) => { e.stopPropagation(); setRejecting(s); }}>
+                                Reject
+                              </button>
+                            )}
+                          </div>
                         ) : null}
                       </td>
                     </tr>
@@ -3893,13 +3895,22 @@ function AllSurveysList({ onOpenFeedback }) {
           />
         </>
       )}
+      {approving && (
+        <ApproveSurveyDialog survey={approving} onClose={() => setApproving(null)}
+          onApproved={(out) => {
+            const id = approving.response_id;
+            setApproving(null);
+            setData((d) => ({ ...d, items: d.items.map((x) => (x.response_id === id ? { ...x, approval: out.approval } : x)) }));
+            announceDataChanged();
+          }} />
+      )}
       {rejecting && (
         <RejectSurveyDialog survey={rejecting} onClose={() => setRejecting(null)}
           onRejected={(out) => {
             const id = rejecting.response_id;
             setRejecting(null);
             setData((d) => ({ ...d, items: d.items.map((x) => (x.response_id === id ? {
-              ...x, status: "rejected",
+              ...x, status: "rejected", approval: null,
               rejection: { at: out.rejected_at, by: out.rejected_by_name, reason: out.reject_reason, retake: out.retake_requested },
             } : x)) }));
             announceDataChanged();
@@ -4775,7 +4786,7 @@ class ResultsBoundary extends Component {
    ================================================================ */
 
 const ROLE_PAGES = {
-  admin: ["home", "history", "projects", "catalog", "team", "masters"],
+  admin: ["home", "history", "projects", "catalog", "team"], // Master moved to the Super Admin portal
   executive: ["survey", "analyze", "mine"], // "analyze" = step 4 of a survey in progress
 };
 const ROLE_START = { admin: "home", executive: "survey" };

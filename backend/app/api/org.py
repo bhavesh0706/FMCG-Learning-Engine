@@ -34,7 +34,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.ownership import account, check_product_access
-from app.api.product_feedback import _iso, round_report, round_report_is_stale, round_reports
+from app.api.product_feedback import _iso, round_report_is_stale
+from app.api.product_feedback import round_report as _any_round_report
+from app.api.product_feedback import round_reports as _any_round_reports
 from app.database.database import get_db
 from app.database.models import Category, Product, RecipeVersion, SurveyResponse, SurveyRound, User
 from app.services import rounds as R
@@ -50,6 +52,24 @@ NEW_ACCOUNT_UNREAD_DAYS = 14
 # ============================================================
 # Helpers
 # ============================================================
+
+# The portal shows a survey's consolidated report only once an Admin approved it and sent it to the
+# Super Admin (Survey history > Report approvals; services/report_approval.py). Until then the
+# survey's rating, report, comparison and downloads stay hidden here.
+
+def round_reports(db: Session, round_ids) -> dict:
+    from app.services.report_approval import approved_round_ids
+
+    reports = _any_round_reports(db, round_ids)
+    ok = approved_round_ids(db, list(reports))
+    return {rid: rep for rid, rep in reports.items() if rid in ok}
+
+
+def round_report(db: Session, round_id: int):
+    from app.services.report_approval import approved_round_ids
+
+    rep = _any_round_report(db, round_id)
+    return rep if rep is not None and round_id in approved_round_ids(db, [round_id]) else None
 
 def _role(request: Request) -> str:
     return account(request).get("role") or "client"
@@ -355,6 +375,8 @@ def product_report(
     if selected is None:
         raise HTTPException(status_code=404, detail=f"Survey {round_number} not found.")
     report = round_report(db, selected["id"])
+    # A report exists but the Admin hasn't approved (sent) it yet.
+    awaiting = report is None and _any_round_report(db, selected["id"]) is not None
     pending = (
         db.query(SurveyResponse.id)
         .filter(SurveyResponse.round_id == selected["id"], SurveyResponse.status == "submitted")
@@ -365,7 +387,8 @@ def product_report(
         "rounds": rounds,
         "round": selected,
         "report": _safe_report(report),
-        "updating": round_report_is_stale(db, selected["id"], report),
+        "awaiting_approval": awaiting,
+        "updating": False if awaiting or report is None else round_report_is_stale(db, selected["id"], report),
         "pending": pending,  # submitted surveys still being analyzed
     }
 

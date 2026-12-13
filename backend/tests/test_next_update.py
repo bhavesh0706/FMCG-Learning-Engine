@@ -7,6 +7,8 @@ Everything goes through the real API.
 
 import io
 
+import pytest
+
 from conftest import _unique, auth, make_user, open_round, start_survey
 
 from app.api.product_feedback import build_round_report
@@ -196,44 +198,88 @@ def test_the_super_admins_survey_questions_are_final(client, db, admin):
     assert client.get("/admin/survey-forms", headers=auth(admin)).status_code == 404
 
 
-# ---------- 9. Report review chain ----------
+# ---------- 9. Approvals: each feedback, then each survey's report (Admin -> Super Admin) ----------
 
-def test_report_review_chain_and_super_admin_visibility(client, db, admin, product):
-    person, other = make_user(db), make_user(db)
-    sid = start_survey(client, person, product)["response_id"]
-    assert client.post(f"/surveys/responses/{sid}/report/submit", headers=auth(person)).status_code == 400  # not analyzed yet
-    save_feedback_record("r.m4a", __file__, 30, 1, 3.5, "Fine.", "It was fine.", [], response_id=sid)
+def _feedback_id(db, sid):
+    from app.database.models import FeedbackRecord
+
+    return db.query(FeedbackRecord.id).filter(FeedbackRecord.response_id == sid).scalar()
+
+
+@pytest.mark.manual_approval
+def test_only_approved_feedback_and_approved_reports_reach_the_super_admin(client, db, admin, product):
+    from app.database.models import SurveyRound
+
+    person, org = make_user(db), make_user(db, role="client")
+    s1 = start_survey(client, person, product)["response_id"]
+    s2 = start_survey(client, person, product)["response_id"]
+    save_feedback_record("a.m4a", __file__, 30, 1, 4.0, "Good.", "It was good.", [], response_id=s1)
+    save_feedback_record("b.m4a", __file__, 30, 1, 2.0, "Too salty.", "Too salty.", [], response_id=s2)
     db.expire_all()
-    assert db.get(SurveyResponse, sid).report_status == "generated"
-    assert client.post(f"/surveys/responses/{sid}/report/submit", headers=auth(other)).status_code == 403
-    assert client.post(f"/surveys/responses/{sid}/report/submit", headers=auth(person)).json()["report_status"] == "pending_admin"
-    org = make_user(db, role="client")
-    assert client.post(f"/org/surveys/{sid}/review", headers=auth(org)).status_code == 409  # not forwarded yet
+    survey = db.query(SurveyRound).filter(SurveyRound.product_id == product.id).one()
+
+    # 1. Analyzed but not approved: in no report
+    assert build_round_report(db, survey.id) is None
+    mine = {s["response_id"]: s for s in client.get("/auth/me/surveys", headers=auth(person)).json()["surveys"]}
+    assert mine[s1]["approval"] is None, "the survey person sees it is waiting for approval"
+    assert client.post(f"/product-feedback/surveys/{s1}/approve", headers=auth(person)).status_code == 403
+    ok = client.post(f"/product-feedback/surveys/{s1}/approve", headers=auth(admin))
+    assert ok.status_code == 200 and ok.json()["approval"]["by"]
+    assert client.post(f"/product-feedback/surveys/{s1}/approve", headers=auth(admin)).status_code == 409
+    assert client.post(f"/product-feedback/surveys/{s2}/approve", headers=auth(admin)).status_code == 200
+    report = build_round_report(db, survey.id)
+    assert sorted(report.response_ids) == sorted([s1, s2])
+
+    # 2. The report exists, but the Super Admin sees nothing until an Admin approves it
+    seen = client.get(f"/org/products/{product.id}/report", headers=auth(org)).json()
+    assert seen["report"] is None and seen["awaiting_approval"] is True
+    assert all(s["response_id"] not in (s1, s2) for s in client.get("/org/surveys", headers=auth(org)).json()["surveys"])
+    assert client.get(f"/feedback/{_feedback_id(db, s1)}", headers=auth(org)).status_code == 404
+    assert client.get(f"/product-feedback/{product.id}/export.xlsx?round=1", headers=auth(org)).status_code == 404
+    # ... and an Admin approves it only once the survey has ended
     queue = client.get("/admin/report-reviews", headers=auth(admin)).json()
-    assert any(r["response_id"] == sid for r in queue["reports"])
-    assert client.post(f"/surveys/responses/{sid}/report/submit", headers=auth(person)).status_code == 409  # submitted once only
-    fwd = client.post(f"/admin/report-reviews/{sid}/approve", headers=auth(admin), json={})
-    assert fwd.json()["report_status"] == "forwarded"
-    listed = client.get("/org/surveys", headers=auth(org)).json()
-    row = next(r for r in listed["surveys"] if r["response_id"] == sid)
-    assert row["report_status"] == "forwarded" and row["product_name"] == product.name
-    detail = client.get(f"/org/surveys/{sid}", headers=auth(org)).json()
-    assert detail["analysis"]["summary"] == "Fine." and "mobile" not in detail
-    done = client.post(f"/org/surveys/{sid}/review", headers=auth(org), json={"note": "Seen"})
-    assert done.json()["report_status"] == "reviewed"
-    steps = [h["to"] for h in done.json()["history"]]
-    assert steps == ["pending_admin", "forwarded", "reviewed"]
-    assert client.get("/org/surveys", headers=auth(person)).status_code == 403
-    assert client.get(f"/surveys/responses/{sid}/report/history", headers=auth(person)).json()["report_status"] == "reviewed"
+    assert all(r["round_id"] != survey.id for r in queue["reports"])
+    assert client.post(f"/admin/report-reviews/{survey.id}/approve", headers=auth(admin)).status_code == 409
+    survey.status = "closed"
+    db.commit()
+    queue = client.get("/admin/report-reviews", headers=auth(admin)).json()
+    row = next(r for r in queue["reports"] if r["round_id"] == survey.id)
+    assert row["state"] == "waiting" and row["report_count"] == 2 and queue["counts"]["pending_admin"] >= 1
+    assert client.post(f"/admin/report-reviews/{survey.id}/approve", headers=auth(org)).status_code == 403
+    sent = client.post(f"/admin/report-reviews/{survey.id}/approve", headers=auth(admin))
+    assert sent.status_code == 200 and sent.json()["state"] == "sent"
+    assert client.post(f"/admin/report-reviews/{survey.id}/approve", headers=auth(admin)).status_code == 409
+
+    # 3. Now the Super Admin sees the report and the feedback in it
+    seen = client.get(f"/org/products/{product.id}/report", headers=auth(org)).json()
+    assert seen["report"]["response_count"] == 2 and seen["awaiting_approval"] is False
+    listed = {s["response_id"] for s in client.get("/org/surveys", headers=auth(org)).json()["surveys"]}
+    assert {s1, s2} <= listed
+    assert client.get(f"/org/surveys/{s1}", headers=auth(org)).json()["analysis"]["summary"] == "Good."
+    assert client.get(f"/feedback/{_feedback_id(db, s1)}", headers=auth(org)).status_code == 200
+
+    # 4. A later rejection changes the report: hidden again until the Admin approves the new one
+    assert client.post(f"/product-feedback/surveys/{s2}/reject", headers=auth(admin), json={"reason": "Wrong product"}).status_code == 200
+    build_round_report(db, survey.id)
+    seen = client.get(f"/org/products/{product.id}/report", headers=auth(org)).json()
+    assert seen["report"] is None and seen["awaiting_approval"] is True
+    row = next(r for r in client.get("/admin/report-reviews", headers=auth(admin)).json()["reports"] if r["round_id"] == survey.id)
+    assert row["state"] == "changed" and row["report_count"] == 1
+    assert client.post(f"/admin/report-reviews/{survey.id}/approve", headers=auth(admin)).status_code == 200
+    assert client.get(f"/org/products/{product.id}/report", headers=auth(org)).json()["report"]["response_count"] == 1
 
 
-def test_a_returned_report_cannot_be_submitted_again(client, db, admin, product):
+@pytest.mark.manual_approval
+def test_a_restored_survey_waits_for_approval_again(client, db, admin, product):
     person = make_user(db)
     sid = start_survey(client, person, product)["response_id"]
     save_feedback_record("r.m4a", __file__, 30, 1, 3.5, "Fine.", "It was fine.", [], response_id=sid)
-    assert client.post(f"/surveys/responses/{sid}/report/submit", headers=auth(person)).status_code == 200
-    client.post(f"/admin/report-reviews/{sid}/return", headers=auth(admin), json={"note": "Add the city"})
-    assert client.post(f"/surveys/responses/{sid}/report/submit", headers=auth(person)).status_code == 409
+    assert client.post(f"/product-feedback/surveys/{sid}/approve", headers=auth(admin)).status_code == 200
+    assert client.post(f"/product-feedback/surveys/{sid}/reject", headers=auth(admin), json={"reason": "Unclear"}).status_code == 200
+    assert client.post(f"/product-feedback/surveys/{sid}/approve", headers=auth(admin)).status_code == 409, "restore it first"
+    assert client.post(f"/product-feedback/surveys/{sid}/restore", headers=auth(admin)).status_code == 200
+    db.expire_all()
+    assert db.get(SurveyResponse, sid).approved_at is None
 
 
 def test_downloads_open_with_a_token_link_for_the_mobile_app(client, db, admin, product):

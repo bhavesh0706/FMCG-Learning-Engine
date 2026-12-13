@@ -314,6 +314,10 @@ def close_if_complete(db: Session, round_id: Optional[int]) -> bool:
     r.status, r.closed_at, r.closed_reason = CLOSED, datetime.utcnow(), "target"
     r.total_at_close = _product_total(db, r)
     db.commit()
+    try:
+        notify_org_round_ended(db, r, None)
+    except Exception as e:  # never lose the survey over a notification
+        print(f"Survey-completed notification failed: {e}", flush=True)
     return True
 
 
@@ -527,8 +531,27 @@ def _notify_round_started(db: Session, product: Product, r: SurveyRound) -> None
     )
 
 
+def notify_org_round_ended(db: Session, r: SurveyRound, ended_by: Optional[str]) -> None:
+    """The Super Admin's bell: a survey completed (target reached) or an Admin ended it. Its report
+    reaches the Super Admin only after the Admin approves it (Report Approvals)."""
+    from app.services.notifications import _product_info, notify
+
+    info = _product_info(db, r.product_id)
+    done = done_counts(db, [r.id]).get(r.id, 0)
+    org = [uid for (uid,) in db.query(User.id).filter(User.role == "client", User.is_active == 1).all()]
+    title = (f"Survey {r.number} of {info['product_name']} was ended" if ended_by
+             else f"Survey {r.number} of {info['product_name']} is complete")
+    message = ((f"{ended_by} ended it with {done} of {r.target} consumers surveyed." if ended_by
+                else f"All {done} of {r.target} consumer responses are collected.")
+               + " Its report reaches you once the Admin approves it.")
+    notify(db, org, "org_round_ended", title=title, message=message,
+           data={**info, "round": r.number, "round_id": r.id, "done": done, "target": r.target},
+           dedupe_key=f"round:{r.id}:ended:org")
+
+
 def notify_round_ended(db: Session, product: Product, r: SurveyRound, account: dict) -> None:
     if account.get("role") != "client":
+        notify_org_round_ended(db, r, account.get("name") or "An Admin")
         return
     from app.services.notifications import _product_info, notify
 

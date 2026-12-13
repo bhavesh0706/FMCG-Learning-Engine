@@ -279,6 +279,29 @@ def _tell_assigned(db: Session, plan: ActionPlan, changes: list) -> None:
                dedupe_key=f"plan_assigned:{plan.id}:{uid}:{new}")
 
 
+def _tell_org_allocated(db: Session, plan: ActionPlan, me: dict, people: int) -> None:
+    """The Super Admin's bell: an Admin allocated (or changed) the team of a survey plan."""
+    from app.database.models import Project, User
+    from app.services.notifications import notify
+
+    try:
+        product = db.get(Product, plan.product_id)
+        project = db.get(Project, plan.project_id) if plan.project_id else P.project_of(db, plan.product_id, plan.recipe_version)
+        org = [uid for (uid,) in db.query(User.id).filter(User.role == "client", User.is_active == 1).all()]
+        who = me.get("name") or "An Admin"
+        count = f" ({people} survey person{'s' if people != 1 else ''})" if people else ""
+        notify(db, org, "org_team_allocated",
+               title=f"Team allocated: {plan.name}",
+               message=f"{who} allocated the team{count} for {product.name if product else 'a product'}"
+                       + (f" · {project.project_code}" if project else "") + ".",
+               data={"product_id": plan.product_id, "product_name": product.name if product else None,
+                     "plan_id": plan.id, "plan_name": plan.name,
+                     "project_id": project.id if project else None, "project_code": project.project_code if project else None},
+               )
+    except Exception as e:  # never lose the allocation over a notification
+        print(f"Team-allocated notification failed: {e}", flush=True)
+
+
 @router.put("/admin/action-plans/{plan_id}/members")
 def allocate_members(plan_id: int, body: MembersBody, request: Request, db: Session = Depends(get_db)):
     me = _role(request, "admin")
@@ -296,6 +319,7 @@ def allocate_members(plan_id: int, body: MembersBody, request: Request, db: Sess
     audit.note(request, summary=f"Allocated {len(body.members)} team member(s) to the action plan “{plan.name}”",
                details={"members": body.members})
     _tell_assigned(db, plan, changes)
+    _tell_org_allocated(db, plan, me, len(body.members))
     return {"plan": _plan_now(db, plan, rnd)}
 
 

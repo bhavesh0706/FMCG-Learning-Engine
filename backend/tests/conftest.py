@@ -60,6 +60,52 @@ from app.database.database import SessionLocal  # noqa: E402
 from app.database.models import Category, Product, ProductAssignment, SurveyQuestion, SurveyRound, User  # noqa: E402
 
 
+# Only feedback an Admin approved goes into the reports (POST /product-feedback/surveys/{id}/approve),
+# and the Super Admin sees a survey's report only once an Admin approved it (Report approvals).
+# Most tests are about the reports themselves, so here a survey that reaches "analyzed" is approved
+# at once, and so is each survey report as it is built; tests marked @pytest.mark.manual_approval
+# keep the real rules (an Admin approves both).
+# The switch is an environment variable: test_offline_sync.py imports this file a second time (as
+# tests.conftest), which registers a second listener; both must follow the same switch.
+_AUTO_APPROVE_ENV = "FMCG_TEST_AUTO_APPROVE"
+
+
+def _auto_approve(session, flush_context, instances):
+    if os.environ.get(_AUTO_APPROVE_ENV, "1") != "1":
+        return
+    from datetime import datetime
+
+    from app.database.models import ConsolidatedReport, SurveyResponse, SurveyRound
+
+    for obj in list(session.new) + list(session.dirty):
+        if isinstance(obj, SurveyResponse) and obj.status == "analyzed" and obj.approved_at is None:
+            obj.approved_at = datetime.utcnow()
+            obj.approved_by_name = "Test admin"
+        elif isinstance(obj, ConsolidatedReport) and obj.round_id and obj.response_ids is not None:
+            survey_round = session.get(SurveyRound, obj.round_id)
+            if survey_round is not None:
+                survey_round.report_approved_at = datetime.utcnow()
+                survey_round.report_approved_by_name = "Test admin"
+                survey_round.report_approved_ids = sorted(int(i) for i in obj.response_ids)
+
+
+from sqlalchemy import event  # noqa: E402
+from sqlalchemy.orm import Session as _Session  # noqa: E402
+
+event.listen(_Session, "before_flush", _auto_approve)
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "manual_approval: an Admin approves each feedback (no automatic approval)")
+
+
+@pytest.fixture(autouse=True)
+def _approval_mode(request):
+    os.environ[_AUTO_APPROVE_ENV] = "0" if request.node.get_closest_marker("manual_approval") else "1"
+    yield
+    os.environ[_AUTO_APPROVE_ENV] = "1"
+
+
 @pytest.fixture(scope="session")
 def client():
     with TestClient(app) as c:

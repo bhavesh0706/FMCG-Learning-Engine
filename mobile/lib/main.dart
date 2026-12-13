@@ -43,10 +43,10 @@ Future<void> main() async {
    Colours (same palette as the web app)
    ============================================================ */
 
-/// Fonts of the web app (assets/fonts): Figtree for text, Bricolage Grotesque for
-/// headings and big numbers.
-const kBodyFont = 'Figtree';
-const kDisplayFont = 'Bricolage Grotesque';
+/// Font of the web app and HRMS (assets/fonts): Host Grotesk for text, headings
+/// and big numbers.
+const kBodyFont = 'Host Grotesk';
+const kDisplayFont = 'Host Grotesk';
 
 class AppColors {
   AppColors._();
@@ -1486,7 +1486,6 @@ class _HistoryPageState extends State<HistoryPage> {
                       ),
                     ),
                   ),
-                  _RefreshButton(spinning: _refreshing || loading, onTap: _refresh),
                 ],
               ),
               const SizedBox(height: 8),
@@ -1531,7 +1530,7 @@ class _HistoryPageState extends State<HistoryPage> {
               else if (snapshot.hasError && records.isEmpty)
                 _ErrorCard(message: '${snapshot.error}', onRetry: _refresh)
               else if (records.isEmpty)
-                _HistoryEmpty(onAnalyze: widget.onAnalyze, onRefresh: _refresh)
+                _HistoryEmpty(onAnalyze: widget.onAnalyze)
               else ...[
                 _HistoryStats(records: records),
                 const SizedBox(height: 16),
@@ -1540,41 +1539,6 @@ class _HistoryPageState extends State<HistoryPage> {
             ],
           );
         },
-      ),
-    );
-  }
-}
-
-class _RefreshButton extends StatelessWidget {
-  const _RefreshButton({required this.spinning, required this.onTap});
-
-  final bool spinning;
-  final Future<void> Function() onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: 'Refresh',
-      child: Material(
-        color: AppColors.surface,
-        shape: CircleBorder(side: BorderSide(color: AppColors.line)),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: spinning ? null : onTap,
-          child: SizedBox(
-            width: 48,
-            height: 48,
-            child: Center(
-              child: spinning
-                  ? SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2.4, color: AppColors.brand),
-                    )
-                  : Icon(Icons.refresh_rounded, color: AppColors.brand),
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -1868,10 +1832,9 @@ class _ErrorCard extends StatelessWidget {
 }
 
 class _HistoryEmpty extends StatelessWidget {
-  const _HistoryEmpty({required this.onAnalyze, required this.onRefresh});
+  const _HistoryEmpty({required this.onAnalyze});
 
   final VoidCallback onAnalyze;
-  final Future<void> Function() onRefresh;
 
   @override
   Widget build(BuildContext context) {
@@ -1906,13 +1869,6 @@ class _HistoryEmpty extends StatelessWidget {
               icon: const Icon(Icons.add_rounded),
               label: const Text('Analyze a review'),
             ),
-          ),
-          const SizedBox(height: 4),
-          TextButton.icon(
-            onPressed: onRefresh,
-            icon: const Icon(Icons.refresh_rounded, size: 16),
-            label: const Text('Refresh'),
-            style: TextButton.styleFrom(foregroundColor: AppColors.muted, minimumSize: const Size(0, 40)),
           ),
         ],
       ),

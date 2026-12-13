@@ -32,7 +32,7 @@ function optionsOf(children) {
     if (child.type === "option") {
       const label = text(child.props.children);
       const value = child.props.value !== undefined ? String(child.props.value) : label;
-      out.push({ value, label, disabled: Boolean(child.props.disabled) });
+      out.push({ value, label, disabled: Boolean(child.props.disabled), className: child.props.className || "" });
     }
   });
   walk(children);
@@ -42,7 +42,7 @@ function optionsOf(children) {
 const norm = (s) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 
 export default function Select({
-  value, defaultValue, onChange, children, className = "", disabled = false, id, name, title, placeholder,
+  value, defaultValue, onChange, children, className = "", disabled = false, id, name, title, placeholder, label,
   "aria-label": ariaLabel, "aria-labelledby": ariaLabelledby, "aria-describedby": ariaDescribedby, required, autoFocus,
 }) {
   const options = useMemo(() => optionsOf(children), [children]);
@@ -146,7 +146,7 @@ export default function Select({
         type="button"
         id={id}
         name={name}
-        className={`${className} ss-trigger`.trim()}
+        className={`${className} ss-trigger${label ? " has-caption" : ""}`.trim()}
         disabled={disabled}
         title={title}
         aria-label={ariaLabel}
@@ -160,6 +160,8 @@ export default function Select({
         onClick={() => (open ? close() : openList())}
         onKeyDown={onButtonKey}
       >
+        {/* Optional name of the box, shown small inside it above the chosen value */}
+        {label && <span className="ss-caption">{label}</span>}
         <span className={`ss-value${selected && selected.value !== "" ? "" : " is-placeholder"}`}>
           {selected ? selected.label : placeholder || "Choose"}
         </span>
@@ -179,7 +181,7 @@ export default function Select({
             {shown.map((o, i) => (
               <li key={`${o.value}-${i}`} id={`${listId}-${i}`} data-index={i} role="option" aria-selected={o.value === current}
                 aria-disabled={o.disabled || undefined}
-                className={`ss-option${i === active ? " is-active" : ""}${o.value === current ? " is-selected" : ""}${o.disabled ? " is-disabled" : ""}`}
+                className={`ss-option${i === active ? " is-active" : ""}${o.value === current ? " is-selected" : ""}${o.disabled ? " is-disabled" : ""}${o.className ? ` ${o.className}` : ""}`}
                 onMouseEnter={() => !o.disabled && setActive(i)}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => choose(o)}>

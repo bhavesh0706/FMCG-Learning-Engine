@@ -2,9 +2,9 @@
 
 from datetime import datetime
 
-from conftest import _unique, auth, make_user
+from conftest import _unique, auth, make_user, open_round
 
-from app.database.models import ConsolidatedReport, RecipeVersion, Respondent, SurveyResponse
+from app.database.models import ConsolidatedReport, Product, RecipeVersion, Respondent, SurveyResponse
 
 
 def _recipe(base_kg, sugar_kg, base_cost=50, oil_kg=0):
@@ -71,7 +71,9 @@ def test_a_new_version_over_the_cost_limit_needs_approval_and_keeps_its_comparis
 def test_recommendations_propose_quantities(client, db):
     org = make_user(db, role="client")
     pid = _tested_product(client, db, org)
-    db.add(ConsolidatedReport(product_id=pid, response_ids=[], response_count=5, narrative={"recipe_recommendations": [
+    # A survey's report the Admin approved (conftest approves it as it is saved): the Super Admin sees it.
+    survey = open_round(db, db.get(Product, pid), status="closed")
+    db.add(ConsolidatedReport(product_id=pid, round_id=survey.id, response_ids=[], response_count=5, narrative={"recipe_recommendations": [
         {"change": "Increase sugar from 1 kg to 3 kg", "ingredient": "Sugar", "reason": "Too salty", "customers": 2},
         {"change": "Reduce edible oil by 1 kg", "ingredient": "Edible oil", "reason": "Too oily", "customers": 1},
         {"change": "Make the coating crunchier", "ingredient": "", "reason": "Soft", "customers": 1}]}))

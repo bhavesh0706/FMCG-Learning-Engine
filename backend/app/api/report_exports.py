@@ -35,7 +35,8 @@ SAFE = str.maketrans({c: "-" for c in '\\/:*?"<>|'})
 
 
 def _report(db: Session, request: Request, product_id: int, round_number: Optional[int]):
-    if account(request).get("role") not in ("admin", "client"):
+    role = account(request).get("role")
+    if role not in ("admin", "client"):
         raise HTTPException(status_code=403, detail="Only admins and the Super Admin can download reports.")
     product = db.get(Product, product_id)
     if product is None:
@@ -49,6 +50,14 @@ def _report(db: Session, request: Request, product_id: int, round_number: Option
         rep = (db.query(ConsolidatedReport).filter(ConsolidatedReport.round_id == rnd.id)
                .order_by(ConsolidatedReport.id.desc()).first())
         if rep is not None:
+            # The Super Admin downloads a survey's report only once an Admin approved it.
+            if role == "client":
+                from app.services.report_approval import is_approved
+
+                if not is_approved(rnd, rep):
+                    if round_number is not None:
+                        raise HTTPException(status_code=404, detail="This report is waiting for the Admin's approval.")
+                    continue
             return product, rnd, rep
     raise HTTPException(status_code=404, detail="No report yet: analyze some surveys first.")
 

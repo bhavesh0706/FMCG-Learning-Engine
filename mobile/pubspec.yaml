@@ -149,24 +149,18 @@ flutter:
   assets:
     - assets/logo.png
 
-  # Figtree (text) and Bricolage Grotesque (headings), SIL Open Font License
-  # (assets/fonts/OFL-*.txt). Fixed-weight files cut from the Google Fonts releases.
+  # Host Grotesk (headings and text, same as HRMS), SIL Open Font License
+  # (assets/fonts/OFL-HostGrotesk.txt). Fixed-weight files from Google Fonts.
   fonts:
-    - family: Figtree
+    - family: Host Grotesk
       fonts:
-        - asset: assets/fonts/Figtree-400.ttf
+        - asset: assets/fonts/HostGrotesk-400.ttf
           weight: 400
-        - asset: assets/fonts/Figtree-500.ttf
+        - asset: assets/fonts/HostGrotesk-500.ttf
           weight: 500
-        - asset: assets/fonts/Figtree-600.ttf
+        - asset: assets/fonts/HostGrotesk-600.ttf
           weight: 600
-        - asset: assets/fonts/Figtree-700.ttf
+        - asset: assets/fonts/HostGrotesk-700.ttf
           weight: 700
-        - asset: assets/fonts/Figtree-800.ttf
-          weight: 800
-    - family: Bricolage Grotesque
-      fonts:
-        - asset: assets/fonts/BricolageGrotesque-700.ttf
-          weight: 700
-        - asset: assets/fonts/BricolageGrotesque-800.ttf
+        - asset: assets/fonts/HostGrotesk-800.ttf
           weight: 800

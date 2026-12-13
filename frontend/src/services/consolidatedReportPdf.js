@@ -1,5 +1,14 @@
 import { jsPDF } from "jspdf";
 
+// Ingredient names come from the AI in lower case ("edible vegetable oil"): show them as names
+// ("Edible Vegetable Oil"), also where the change sentence mentions them.
+const ingredientName = (s) => String(s || "").replace(/\b([a-z])/g, (c) => c.toUpperCase());
+const withIngredientName = (text, ing) => {
+  if (!text || !ing) return text || "";
+  const rx = new RegExp(String(ing).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+  return String(text).replace(rx, ingredientName(ing));
+};
+
 /*
   Consolidated report: the client summary (A, B, C …) and a downloadable PDF.
 
@@ -263,8 +272,8 @@ export function buildClientSections(stats, narrative, n) {
     out.push({
       title: "Recipe recommendations",
       recipe: nv.recipe_recommendations.map((r) => ({
-        change: r.change,
-        where: [r.step, r.ingredient].filter(Boolean).join(" · "),
+        change: withIngredientName(r.change, r.ingredient),
+        where: [r.step, r.ingredient && ingredientName(r.ingredient)].filter(Boolean).join(" · "),
         meta: Number.isFinite(Number(r.customers)) && r.customers != null ? `${r.customers} of ${n} customers` : "",
         reason: r.reason || "",
       })),

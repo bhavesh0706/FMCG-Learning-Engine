@@ -44,7 +44,13 @@ export async function rejectSurvey(responseId, reason, retake) {
   return res.data;
 }
 
-// POST /product-feedback/surveys/{id}/restore: undoes a rejection
+// POST /product-feedback/surveys/{id}/approve: the feedback goes into the consolidated reports
+export async function approveSurvey(responseId) {
+  const res = await api.post(`/product-feedback/surveys/${responseId}/approve`);
+  return res.data;
+}
+
+// POST /product-feedback/surveys/{id}/restore: undoes a rejection (it waits for approval again)
 export async function restoreSurvey(responseId) {
   const res = await api.post(`/product-feedback/surveys/${responseId}/restore`);
   return res.data;

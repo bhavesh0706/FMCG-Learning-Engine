@@ -129,11 +129,18 @@ def proposal(rec: dict, recipe: Optional[dict]) -> dict:
     return {"applicable": True, "ingredient": row["name"], "current_kg": current, "proposed_kg": proposed}
 
 
-def recommendations(db, product) -> dict:
-    """The latest consumer report's recipe recommendations for this product, ready to apply."""
+def recommendations(db, product, approved_only: bool = False) -> dict:
+    """The latest consumer report's recipe recommendations for this product, ready to apply.
+    approved_only (the Super Admin): only from survey reports an Admin approved and sent."""
     from app.database.models import ConsolidatedReport
-    rep = (db.query(ConsolidatedReport).filter(ConsolidatedReport.product_id == product.id)
-           .order_by(ConsolidatedReport.id.desc()).first())
+    q = db.query(ConsolidatedReport).filter(ConsolidatedReport.product_id == product.id)
+    if approved_only:
+        from app.database.models import SurveyRound
+        from app.services.report_approval import approved_round_ids
+
+        rounds = [r for (r,) in db.query(SurveyRound.id).filter(SurveyRound.product_id == product.id)]
+        q = q.filter(ConsolidatedReport.round_id.in_(list(approved_round_ids(db, rounds)) or [-1]))
+    rep = q.order_by(ConsolidatedReport.id.desc()).first()
     items = ((rep.narrative or {}).get("recipe_recommendations") if rep else None) or []
     out = []
     for i, rec in enumerate(items):

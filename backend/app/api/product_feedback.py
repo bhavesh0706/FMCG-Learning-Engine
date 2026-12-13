@@ -75,11 +75,12 @@ def _summary_text(record: FeedbackRecord) -> str:
 
 
 def _analyzed_pairs(db: Session, product_ids=None):
-    """(SurveyResponse, FeedbackRecord) for analyzed surveys that have a linked recording."""
+    """(SurveyResponse, FeedbackRecord) for analyzed surveys that have a linked recording and that an
+    Admin approved: only approved feedback goes into the reports."""
     q = (
         db.query(SurveyResponse, FeedbackRecord)
         .join(FeedbackRecord, FeedbackRecord.response_id == SurveyResponse.id)
-        .filter(SurveyResponse.status == "analyzed")
+        .filter(SurveyResponse.status == "analyzed", SurveyResponse.approved_at.isnot(None))
     )
     if product_ids is not None:
         q = q.filter(SurveyResponse.product_id.in_(product_ids))
@@ -108,7 +109,7 @@ def _analyzed_rows(db: Session, product_ids=None) -> list:
             FeedbackRecord.overall_sentiment,
         )
         .join(FeedbackRecord, FeedbackRecord.response_id == SurveyResponse.id)
-        .filter(SurveyResponse.status == "analyzed")
+        .filter(SurveyResponse.status == "analyzed", SurveyResponse.approved_at.isnot(None))
     )
     if product_ids is not None:
         q = q.filter(SurveyResponse.product_id.in_(product_ids))
@@ -125,7 +126,8 @@ def _analyzed_round_ids(db: Session, product_ids=None) -> dict:
     q = (
         db.query(SurveyResponse.round_id, SurveyResponse.id)
         .join(FeedbackRecord, FeedbackRecord.response_id == SurveyResponse.id)
-        .filter(SurveyResponse.status == "analyzed", SurveyResponse.round_id.isnot(None))
+        .filter(SurveyResponse.status == "analyzed", SurveyResponse.approved_at.isnot(None),
+                SurveyResponse.round_id.isnot(None))
     )
     if product_ids is not None:
         q = q.filter(SurveyResponse.product_id.in_(product_ids))
@@ -440,6 +442,8 @@ def recent_surveys(
                 "at": _iso(r.rejected_at), "by": r.rejected_by_name, "reason": r.reject_reason,
                 "retake": bool(r.retake_requested),
             },
+            # Approved by an Admin: only approved feedback is in the consolidated reports.
+            "approval": None if not r.approved_at else {"at": _iso(r.approved_at), "by": r.approved_by_name},
             "executive_name": r.executive_name,
             "product_id": r.product_id,
             "product_name": product.name if product else "",
@@ -503,6 +507,7 @@ def reject_survey(response_id: int, body: RejectIn, request: Request, db: Sessio
     survey.rejected_by_name = me.get("name")
     survey.reject_reason = reason
     survey.retake_requested = 1 if body.retake else 0
+    survey.approved_at = survey.approved_by_name = None  # out of the reports
     db.commit()
     product = db.get(Product, survey.product_id)
     person = db.get(Respondent, survey.respondent_id)
@@ -523,6 +528,35 @@ def reject_survey(response_id: int, body: RejectIn, request: Request, db: Sessio
             "rejected_at": _iso(survey.rejected_at), "rejected_by_name": survey.rejected_by_name, "reject_reason": reason}
 
 
+@router.post("/surveys/{response_id}/approve", dependencies=[Depends(admin_guard)])
+def approve_survey(response_id: int, request: Request, db: Session = Depends(get_db)):
+    """
+    Approves one consumer's feedback: from now on it is part of the product's consolidated
+    reports (a survey that is still being analyzed joins them once its analysis is done).
+    """
+    survey = db.get(SurveyResponse, response_id)
+    if not survey:
+        raise HTTPException(status_code=404, detail="Survey not found.")
+    if survey.status == "draft":
+        raise HTTPException(status_code=400, detail="This survey hasn't been submitted yet.")
+    if survey.status == "rejected":
+        raise HTTPException(status_code=409, detail="This feedback is rejected. Restore it first to approve it.")
+    if survey.approved_at:
+        raise HTTPException(status_code=409, detail="This feedback is already approved.")
+    me = account(request)
+    survey.approved_at = datetime.utcnow()
+    survey.approved_by_name = me.get("name")
+    db.commit()
+    product = db.get(Product, survey.product_id)
+    person = db.get(Respondent, survey.respondent_id)
+    who = _short_name(person.name if person else None)
+    audit.note(request, target_id=survey.id,
+               summary=f"Approved survey #{survey.id} ({who}, {product.name if product else ''}) for the reports")
+    _reports_follow(db, survey.product_id)
+    return {"response_id": survey.id, "status": survey.status,
+            "approval": {"at": _iso(survey.approved_at), "by": survey.approved_by_name}}
+
+
 @router.post("/surveys/{response_id}/restore", dependencies=[Depends(admin_guard)])
 def restore_survey(response_id: int, request: Request, db: Session = Depends(get_db)):
     """Undoes a rejection: the survey counts and is in the reports again."""
@@ -535,6 +569,7 @@ def restore_survey(response_id: int, request: Request, db: Session = Depends(get
     survey.status = "analyzed" if analyzed else "submitted"
     survey.rejected_at = survey.rejected_by_name = survey.reject_reason = None
     survey.retake_requested = 0
+    survey.approved_at = survey.approved_by_name = None  # waits for an Admin's approval again
     db.commit()
     audit.note(request, target_id=survey.id, summary=f"Restored survey #{survey.id} (no longer rejected)")
     _reports_follow(db, survey.product_id)

@@ -16,15 +16,16 @@ import '../services/org_api.dart';
 import '../services/session.dart';
 import 'org_screens.dart';
 import '../widgets/search_dropdown.dart';
-import '../services/name_input.dart';
+import '../services/name_input.dart';
+
 import '../services/permissions.dart';
 
 /*
   Next update (requirements PDF), the app side of the web's new screens:
     RecipeExtrasView      costing (Cost per KG x Usage %), standards, attachments, earlier steps
-    ReportStatusCard      survey person: report status, admin's note, Submit for Admin review
-    ReportReviewsView     admins: reports to approve and forward / return
-    OrgSurveysPage        Super Admin: every survey, its report and Mark reviewed
+    ReportStatusCard      survey person: is the feedback approved by an Admin (only approved feedback is reported)
+    ReportReviewsView     admins: each ended survey's report, Approve & Send To Super Admin
+    OrgSurveysPage        Super Admin: the feedback in reports an Admin approved
     RecipeMasterPage      Super Admin: every recipe with cost per kg and standards; the rules
     MastersPage           admins: Occupation, Class (SEC), Respondent type lists
     ReportDownloads       Excel / PowerPoint of a product's round report (opens in the browser)
@@ -86,20 +87,14 @@ class NextApi {
       _send('PATCH', '/admin/masters/$kind/$id', body: {'is_active': on});
 
 
-  // Report review chain
-  static Future<Json> reportHistory(int responseId) => _send('GET', '/surveys/responses/$responseId/report/history');
-  static Future<Json> submitReport(int responseId) => _send('POST', '/surveys/responses/$responseId/report/submit', body: {});
-  static Future<Json> reportReviews(String status) => _send('GET', '/admin/report-reviews', query: {'status': status});
-  static Future<Json> approveReport(int id, String note) =>
-      _send('POST', '/admin/report-reviews/$id/approve', body: {'note': note.trim().isEmpty ? null : note.trim()});
-  static Future<Json> returnReport(int id, String note) => _send('POST', '/admin/report-reviews/$id/return', body: {'note': note.trim()});
+  // Approvals: a survey's feedback (its owner sees the decision), then each ended survey's report
+  static Future<Json> mySurvey(int responseId) => _send('GET', '/auth/me/surveys/$responseId');
+  static Future<Json> reportReviews() => _send('GET', '/admin/report-reviews');
+  static Future<Json> approveReport(int roundId) => _send('POST', '/admin/report-reviews/$roundId/approve', body: {});
 
-  // Super Admin: every survey
-  static Future<Json> orgSurveys(String reportStatus) =>
-      _send('GET', '/org/surveys', query: reportStatus.isEmpty ? null : {'report_status': reportStatus});
+  // Super Admin: the feedback in reports an Admin approved
+  static Future<Json> orgSurveys() => _send('GET', '/org/surveys');
   static Future<Json> orgSurvey(int id) => _send('GET', '/org/surveys/$id');
-  static Future<Json> reviewOrgSurvey(int id, String note) =>
-      _send('POST', '/org/surveys/$id/review', body: {'note': note.trim().isEmpty ? null : note.trim()});
 
   /// Files (attachments, Excel, PowerPoint) open in the phone's browser, which previews or saves them.
   static Future<void> open(BuildContext context, String path) async {
@@ -109,15 +104,6 @@ class NextApi {
     if (!ok && context.mounted) showMessage(context, "The file couldn't be opened.", error: true);
   }
 }
-
-const reportLabels = {
-  'generated': 'Generated',
-  'pending_admin': 'Pending Admin review',
-  'returned': 'Returned to survey person',
-  'forwarded': 'Approved by Admin · forwarded',
-  'reviewed': 'Reviewed by Super Admin',
-};
-const reportTones = {'generated': 'muted', 'pending_admin': 'warn', 'returned': 'neg', 'forwarded': 'ok', 'reviewed': 'ok'};
 
 String _money(dynamic v) => v == null ? '—' : '₹${(v as num).toStringAsFixed(2)}';
 String _when(dynamic iso) {
@@ -404,48 +390,28 @@ class ReportStatusCard extends StatefulWidget {
 }
 
 class _ReportStatusCardState extends State<ReportStatusCard> {
-  Json? _h;
-  bool _busy = false;
+  Json? _s;
 
   @override
   void initState() {
     super.initState();
-    NextApi.reportHistory(widget.responseId).then((h) => mounted ? setState(() => _h = h) : null).catchError((_) => null);
-  }
-
-  Future<void> _submit() async {
-    setState(() => _busy = true);
-    try {
-      final h = await NextApi.submitReport(widget.responseId);
-      if (mounted) setState(() => _h = h);
-    } catch (e) {
-      if (mounted) showMessage(context, '$e', error: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    NextApi.mySurvey(widget.responseId).then((s) => mounted ? setState(() => _s = s) : null).catchError((_) => null);
   }
 
   @override
   Widget build(BuildContext context) {
-    final h = _h;
-    final status = str(h?['report_status']);
-    if (h == null || status.isEmpty) return const SizedBox.shrink();
-    Json? returned;
-    for (final e in asJsonList(h['history'])) {
-      if (e['to'] == 'returned') returned = e; // the latest return
-    }
+    final s = _s;
+    final status = str(s?['status']);
+    // A rejection has its own message on the survey; drafts aren't submitted yet.
+    if (s == null || status.isEmpty || status == 'draft' || status == 'rejected') return const SizedBox.shrink();
+    final approval = s['approval'];
+    final by = approval is Map ? str(approval['by']) : '';
     return Panel(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          const Expanded(child: Text('Report approval', style: TextStyle(fontWeight: FontWeight.w800))),
-          Pill(reportLabels[status] ?? status, tone: reportTones[status] ?? 'muted'),
-        ]),
-        if (status == 'returned' && returned != null && str(returned['note']).isNotEmpty)
-          Padding(padding: const EdgeInsets.only(top: 6), child: Text("Admin's note: “${str(returned['note'])}”")),
-        if (status == 'generated' || status == 'returned') ...[
-          const SizedBox(height: 8),
-          FilledButton(onPressed: _busy ? null : _submit, child: Text(status == 'returned' ? 'Submit again' : 'Submit for Admin review')),
-        ],
+      child: Row(children: [
+        const Expanded(child: Text('Admin approval', style: TextStyle(fontWeight: FontWeight.w800))),
+        approval != null
+            ? Pill(by.isEmpty ? 'Approved' : 'Approved by $by', tone: 'ok')
+            : const Pill('Waiting for Admin approval', tone: 'warn'),
       ]),
     );
   }
@@ -461,10 +427,11 @@ class ReportReviewsView extends StatefulWidget {
 }
 
 class _ReportReviewsViewState extends State<ReportReviewsView> {
-  String _filter = 'pending_admin';
+  bool _sent = false; // false: To Approve, true: Sent To Super Admin
   List<Json>? _rows;
-  int _pending = 0;
+  Json _counts = {};
   String? _error;
+  int? _busy; // round being sent
 
   @override
   void initState() {
@@ -474,11 +441,11 @@ class _ReportReviewsViewState extends State<ReportReviewsView> {
 
   Future<void> _load() async {
     try {
-      final r = await NextApi.reportReviews(_filter);
+      final r = await NextApi.reportReviews();
       if (!mounted) return;
       setState(() {
         _rows = asJsonList(r['reports']);
-        _pending = intOf(asJson(r['counts'])['pending_admin']);
+        _counts = asJson(r['counts']);
         _error = null;
       });
     } catch (e) {
@@ -486,54 +453,62 @@ class _ReportReviewsViewState extends State<ReportReviewsView> {
     }
   }
 
-  Future<void> _decide(Json r, bool approve) async {
-    final note = TextEditingController();
+  Future<void> _send(Json r) async {
+    final n = intOf(r['report_count']);
+    final waiting = intOf(r['waiting_feedback']);
+    final rating = r['rating'] == null ? '' : ', rating ${(r['rating'] as num).toStringAsFixed(1)} / 5';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(approve ? 'Approve and forward?' : 'Return to the survey person?'),
-        content: TextField(controller: note, decoration: InputDecoration(labelText: approve ? 'Note (optional)' : 'What should they fix?')),
+        title: const Text('Send this report to the Super Admin?'),
+        content: Text('${str(r['product_name'])} · Survey ${intOf(r['round'])}: the consolidated report of $n approved consumer '
+            'response${n == 1 ? '' : 's'}$rating. Once sent, the Super Admin can see it.'
+            '${waiting > 0 ? " $waiting feedback still waiting for your approval won't be in it." : ''}'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: Text(approve ? 'Approve' : 'Return')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Yes, Send To Super Admin')),
         ],
       ),
     );
     if (ok != true) return;
+    setState(() => _busy = intOf(r['round_id']));
     try {
-      final id = intOf(r['response_id']);
-      approve ? await NextApi.approveReport(id, note.text) : await NextApi.returnReport(id, note.text);
-      if (mounted) showMessage(context, approve ? 'Approved and forwarded to the Super Admin.' : 'Returned to the survey person.');
+      await NextApi.approveReport(intOf(r['round_id']));
+      if (mounted) showMessage(context, 'Report sent to the Super Admin.');
       _load();
     } catch (e) {
       if (mounted) showMessage(context, '$e', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = null);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final rows = _rows;
+    final rows = _rows?.where((r) => (r['state'] == 'sent') == _sent).toList();
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
+        Text('When a survey ends, its consolidated report (only the feedback you approved) waits here. '
+            'The Super Admin sees it only after you approve and send it.', style: TextStyle(color: AppColors.muted)),
+        const SizedBox(height: 10),
         Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final (k, l) in const [('pending_admin', 'Pending'), ('forwarded', 'Forwarded'), ('returned', 'Returned'), ('reviewed', 'Reviewed')])
+          for (final (sent, label, key) in const [(false, 'To Approve', 'pending_admin'), (true, 'Sent To Super Admin', 'sent')])
             ChoiceChip(
-              label: Text(k == 'pending_admin' ? '$l $_pending' : l),
-              selected: _filter == k,
-              onSelected: (_) {
-                setState(() {
-                  _filter = k;
-                  _rows = null;
-                });
-                _load();
-              },
+              label: Text('$label ${intOf(_counts[key])}'),
+              selected: _sent == sent,
+              onSelected: (_) => setState(() => _sent = sent),
             ),
         ]),
         const SizedBox(height: 10),
         if (_error != null) Text(_error!, style: TextStyle(color: AppColors.neg)),
         if (rows == null && _error == null) const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
-        if (rows != null && rows.isEmpty) const EmptyNote(icon: Icons.task_alt, title: 'Nothing here', text: 'Reports submitted by survey persons appear here.'),
+        if (rows != null && rows.isEmpty)
+          EmptyNote(
+            icon: Icons.task_alt,
+            title: _sent ? 'No reports sent yet' : 'No reports waiting for approval',
+            text: _sent ? '' : "A survey's report appears here once the survey has ended and has approved feedback.",
+          ),
         for (final r in rows ?? const <Json>[])
           Card(
             margin: const EdgeInsets.only(bottom: 10),
@@ -541,20 +516,41 @@ class _ReportReviewsViewState extends State<ReportReviewsView> {
               padding: const EdgeInsets.all(14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
-                  Expanded(child: Text('Survey #${intOf(r['response_id'])} · ${str(r['product_name'])}', style: const TextStyle(fontWeight: FontWeight.w800))),
-                  Pill(reportLabels[str(r['report_status'])] ?? '', tone: reportTones[str(r['report_status'])] ?? 'muted'),
+                  Expanded(child: Text('${str(r['product_name'])} · Survey ${intOf(r['round'])}', style: const TextStyle(fontWeight: FontWeight.w800))),
+                  Pill(str(r['label']), tone: r['state'] == 'sent' ? 'ok' : 'warn'),
                 ]),
-                Text([str(r['customer']), str(r['city']), if (str(r['executive_name']).isNotEmpty) 'by ${str(r['executive_name'])}'].where((s) => s.isNotEmpty).join(' · '),
-                    style: TextStyle(fontSize: 13, color: AppColors.muted)),
+                Text([str(r['category_name']), if (r['recipe_version'] != null) 'Recipe v${r['recipe_version']}', if (str(r['closed_at']).isNotEmpty) 'ended ${_when(r['closed_at'])}']
+                    .where((x) => x.isNotEmpty)
+                    .join(' · '), style: TextStyle(fontSize: 13, color: AppColors.muted)),
                 const SizedBox(height: 6),
-                Text('${r['rating'] != null ? '${(r['rating'] as num).toStringAsFixed(1)} / 5 · ' : ''}${str(r['summary'], 'No summary.')}'),
-                if (r['report_status'] == 'pending_admin') ...[
-                  const SizedBox(height: 8),
-                  Row(children: [
-                    Expanded(child: FilledButton(onPressed: () => _decide(r, true), child: const Text('Approve'))),
-                    const SizedBox(width: 8),
-                    Expanded(child: OutlinedButton(onPressed: () => _decide(r, false), child: const Text('Return'))),
-                  ]),
+                Text('${intOf(r['report_count'])} approved consumer responses'
+                    '${r['rating'] != null ? ' · ${(r['rating'] as num).toStringAsFixed(1)} / 5' : ''}'
+                    ' · ${intOf(r['done'])} of ${intOf(r['target'])} surveyed'),
+                if (r['state'] != 'sent' && intOf(r['waiting_feedback']) > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text('${intOf(r['waiting_feedback'])} feedback of this survey still waiting for your approval (not in this report yet).',
+                        style: TextStyle(fontSize: 13, color: AppColors.warn)),
+                  ),
+                if (r['state'] == 'changed')
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text('Feedback changed after you sent it: send the updated report again.', style: TextStyle(fontSize: 13, color: AppColors.warn)),
+                  ),
+                if (r['state'] == 'sent')
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text('Sent by ${str(r['approved_by'], 'an Admin')} on ${_when(r['approved_at'])}.', style: TextStyle(fontSize: 13, color: AppColors.muted)),
+                  ),
+                if (r['state'] != 'sent') ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: _busy != null || r['updating'] == true ? null : () => _send(r),
+                      child: Text(r['updating'] == true ? 'Updating report…' : _busy == intOf(r['round_id']) ? 'Sending…' : 'Approve & Send To Super Admin'),
+                    ),
+                  ),
                 ],
               ]),
             ),
@@ -574,9 +570,7 @@ class OrgSurveysPage extends StatefulWidget {
 }
 
 class _OrgSurveysPageState extends State<OrgSurveysPage> {
-  String _filter = '';
   List<Json>? _rows;
-  Json _counts = {};
   String? _error;
 
   @override
@@ -587,11 +581,10 @@ class _OrgSurveysPageState extends State<OrgSurveysPage> {
 
   Future<void> _load() async {
     try {
-      final r = await NextApi.orgSurveys(_filter);
+      final r = await NextApi.orgSurveys();
       if (!mounted) return;
       setState(() {
         _rows = asJsonList(r['surveys']);
-        _counts = asJson(r['counts']);
         _error = null;
       });
     } catch (e) {
@@ -615,26 +608,12 @@ class _OrgSurveysPageState extends State<OrgSurveysPage> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
-        Text('Every survey, by every survey person, with its report and review status.', style: TextStyle(color: AppColors.muted)),
-        const SizedBox(height: 10),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final (k, l) in const [('', 'All'), ('forwarded', 'Forwarded to me'), ('reviewed', 'Reviewed'), ('pending_admin', 'Pending Admin')])
-            ChoiceChip(
-              label: Text(k == 'forwarded' && intOf(_counts['forwarded']) > 0 ? '$l ${intOf(_counts['forwarded'])}' : l),
-              selected: _filter == k,
-              onSelected: (_) {
-                setState(() {
-                  _filter = k;
-                  _rows = null;
-                });
-                _load();
-              },
-            ),
-        ]),
+        Text('The consumer feedback in survey reports the Admin approved and sent to you.', style: TextStyle(color: AppColors.muted)),
         const SizedBox(height: 10),
         if (_error != null) Text(_error!, style: TextStyle(color: AppColors.neg)),
         if (rows == null && _error == null) const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
-        if (rows != null && rows.isEmpty) const EmptyNote(icon: Icons.inbox_outlined, title: 'No surveys', text: ''),
+        if (rows != null && rows.isEmpty)
+          const EmptyNote(icon: Icons.inbox_outlined, title: 'No surveys here yet', text: "Surveys appear once the Admin approves a survey's report and sends it to you."),
         for (final s in rows ?? const <Json>[])
           Card(
             margin: const EdgeInsets.only(bottom: 10),
@@ -644,8 +623,7 @@ class _OrgSurveysPageState extends State<OrgSurveysPage> {
               subtitle: Text([str(s['executive_name']), [str(s['city']), str(s['country'])].where((x) => x.isNotEmpty).join(', '), _when(s['created_at'])]
                   .where((x) => x.isNotEmpty)
                   .join(' · ')),
-              trailing: Pill(reportLabels[str(s['report_status'])] ?? (s['status'] == 'analyzed' ? 'Analyzed' : 'Not analyzed'),
-                  tone: reportTones[str(s['report_status'])] ?? 'muted'),
+              trailing: const Pill('Approved', tone: 'ok'),
             ),
           ),
       ]),
@@ -664,31 +642,11 @@ class _OrgSurveySheet extends StatefulWidget {
 
 class _OrgSurveySheetState extends State<_OrgSurveySheet> {
   Json? _d;
-  final _note = TextEditingController();
-  bool _busy = false;
 
   @override
   void initState() {
     super.initState();
     NextApi.orgSurvey(widget.id).then((d) => mounted ? setState(() => _d = d) : null).catchError((_) => null);
-  }
-
-  @override
-  void dispose() {
-    _note.dispose();
-    super.dispose();
-  }
-
-  Future<void> _review() async {
-    setState(() => _busy = true);
-    try {
-      final r = await NextApi.reviewOrgSurvey(widget.id, _note.text);
-      if (mounted) setState(() => _d = {...?_d, 'report_status': r['report_status'], 'history': r['history']});
-    } catch (e) {
-      if (mounted) showMessage(context, '$e', error: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
   }
 
   @override
@@ -711,7 +669,7 @@ class _OrgSurveySheetState extends State<_OrgSurveySheet> {
                     .where((x) => x.isNotEmpty)
                     .join(' · ')),
                 const SizedBox(height: 8),
-                Pill(reportLabels[str(d['report_status'])] ?? 'Not generated yet', tone: reportTones[str(d['report_status'])] ?? 'muted'),
+                const Pill('Approved by Admin', tone: 'ok'),
                 if (a.isNotEmpty) ...[
                   _title('Report'),
                   Text('Rating: ${a['rating'] == null ? '—' : '${(a['rating'] as num).toStringAsFixed(1)} / 5'} · ${str(a['sentiment'], '—')}'),
@@ -732,16 +690,6 @@ class _OrgSurveySheetState extends State<_OrgSurveySheet> {
                     ),
                   ),
                 if (str(a['transcript']).isNotEmpty) ...[_title('Transcript'), Text(str(a['transcript']))],
-                if (asJsonList(d['history']).isNotEmpty) _title('Review history'),
-                for (final h in asJsonList(d['history']))
-                  Text('${_when(h['at'])} · ${str(h['by'])}: ${str(h['label'])}${str(h['note']).isNotEmpty ? ' · “${str(h['note'])}”' : ''}',
-                      style: TextStyle(fontSize: 13, color: AppColors.muted)),
-                if (d['report_status'] == 'forwarded') ...[
-                  const SizedBox(height: 12),
-                  TextField(controller: _note, decoration: const InputDecoration(labelText: 'Note (optional)')),
-                  const SizedBox(height: 8),
-                  FilledButton(onPressed: _busy ? null : _review, child: const Text('Mark reviewed')),
-                ],
               ]),
       ),
     );

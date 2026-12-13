@@ -403,7 +403,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
   // Categories in sidebar order (inactive last). There is no "All products" view: the chosen
   // category is shown, or the first one when none is chosen yet (or it was deleted).
   const orderedCategories = useMemo(() => [...categories].sort((x, y) => Number(!x.is_active) - Number(!y.is_active)), [categories]);
-  const selectedId = categories.some((c) => c.id === categoryId) ? categoryId : (orderedCategories[0]?.id ?? "all");
+  const selectedId = categories.some((c) => c.id === categoryId) ? categoryId : "all";
   const category = categories.find((c) => c.id === selectedId) || null;
   const product = products.find((p) => p.id === productId) || null;
 
@@ -645,6 +645,16 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
               )}
             </>
           )}
+          {/* The category whose products are listed below (inactive ones last, marked Inactive) */}
+          {orderedCategories.length > 0 && (
+            <Select className="input catalog-category-select" value={selectedId === "all" ? "" : String(selectedId)} placeholder="Select Category" aria-label="Select Category" title="Select Category"
+              onChange={(e) => { const c = categories.find((x) => String(x.id) === e.target.value); setCategoryId(c ? c.id : "all"); }}>
+              <option value="all">All Categories</option>
+              {orderedCategories.map((c) => (
+                <option key={c.id} value={String(c.id)} className={c.is_active ? "" : "is-inactive-option"}>{c.is_active ? `${c.name} (${countIn(c.id)})` : `${c.name} (Inactive)`}</option>
+              ))}
+            </Select>
+          )}
         </div>
       </header>
 
@@ -680,33 +690,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
         </section>
       )}
 
-      <div className="catalog-layout">
-        <aside className="panel catalog-sidebar" aria-label="Categories">
-          <p className="sidebar-label">Categories</p>
-          <ul className="sidebar-list">
-            {/* Every category is listed: inactive ones last, marked "Inactive" (never offered for new products). */}
-            {orderedCategories
-              .map((c) => (
-                <li key={c.id}>
-                  <button type="button" className={`${selectedId === c.id ? "is-on" : ""}${c.is_active ? "" : " is-inactive"}`}
-                    onClick={() => setCategoryId(c.id)}>
-                    <span>{c.name}</span>
-                    <span className="sidebar-count">{c.is_active ? countIn(c.id) : <span className="status-chip is-neutral">Inactive</span>}</span>
-                  </button>
-                </li>
-              ))}
-          </ul>
-          {canManage && canDo("fmcg.sa.category.create") && (
-            <button type="button" className="sidebar-add" onClick={() => setDialog({ type: "category" })}>+ Add category</button>
-          )}
-          {/* Super Admin: inactive products are on the Products page (Show inactive products) */}
-          {!canManage && (
-            <label className="sidebar-toggle">
-              <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
-              Show inactive products
-            </label>
-          )}
-        </aside>
+      <div className="catalog-layout is-single">
 
         <section className="panel catalog-main" aria-labelledby="products-title">
           <div className="catalog-main-head">
@@ -753,6 +737,14 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
           <div className="table-toolbar">
             <input type="search" className="search" placeholder="Search products or product codes" value={query}
               onChange={(e) => setQuery(e.target.value)} aria-label="Search products" />
+            {/* Admin: include the category's inactive products in the list */}
+            {!canManage && (
+              <label className="switch-pill">
+                <input type="checkbox" role="switch" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
+                <span className="sp-track" aria-hidden="true"><span className="sp-knob" /></span>
+                Show Inactive Products
+              </label>
+            )}
           </div>
 
           {loading ? (

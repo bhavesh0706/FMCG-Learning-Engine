@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Figtree:wght@400;500;600;700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400;500;600;700;800&display=swap");
 
 :root {
   /* ---- Palette ----------------------------------------------
@@ -48,8 +48,9 @@
   --focus-ring-soft: color-mix(in srgb, var(--brand) 22%, transparent);
   --overlay: rgba(0, 29, 57, 0.5);
 
-  --font-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
-  --font-body: "Figtree", "Segoe UI", system-ui, -apple-system, sans-serif;
+  /* Same typeface as HRMS: Host Grotesk for headings and text */
+  --font-display: "Host Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-body: "Host Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 
   --radius-xl: 20px;
   --radius-lg: 14px;
@@ -14489,3 +14490,95 @@ button.stepper-btn:focus-visible { outline: 3px solid var(--focus-ring); outline
   font-size: 13px; font-weight: 700;
   margin-right: 10px; vertical-align: middle;
 }
+
+/* Survey history > All surveys: Approve and Reject side by side; the survey person's approval chip */
+.survey-decision { display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: nowrap; }
+.approval-chip { margin-top: 6px; display: inline-flex; }
+
+/* Approve feedback popup (same layout as Reject, in green) */
+.approve-note { margin: 0 0 14px; padding: 10px 12px; border-radius: 10px; background: var(--pos-soft); color: var(--ink); font-size: 14px; line-height: 1.45; }
+.approve-summary { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; font-size: 14px; line-height: 1.45; color: var(--ink-2); }
+.approve-summary strong { color: var(--ink); }
+.btn-approve { background: var(--pos); color: #fff; }
+.btn-approve:hover { background: color-mix(in srgb, var(--pos) 85%, #000); }
+
+/* Product Verification + Report Approvals: same panel as By Product / All Surveys (search + dropdowns) */
+.pc-panel .pc-list { margin-top: 4px; }
+.pc-panel .pc-card { box-shadow: none; }
+.pc-empty-in { padding: 28px 8px; text-align: center; }
+.pc-empty-in strong { display: block; font-size: 15px; color: var(--ink); }
+.pc-empty-in p { margin: 6px 0 0; }
+
+/* Recipe Master: search box, then the Recipe Status dropdown on its right */
+.rm-toolbar { justify-content: flex-start; flex-wrap: nowrap; }
+.rm-toolbar .sv-search { flex: 1 1 auto; max-width: none; }
+.rm-toolbar .toolbar-select { flex: 0 0 240px; }
+@media (max-width: 640px) { .rm-toolbar { flex-wrap: wrap; } .rm-toolbar .toolbar-select { flex: 1 1 100%; } }
+
+/* Super Admin > Surveys: table like Survey History */
+.org-surveys-table td { vertical-align: middle; }
+.org-surveys-table .cell-sub { display: block; font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+.org-surveys-table .nowrap { white-space: nowrap; }
+.org-surveys-table .sv-person { display: flex; align-items: center; gap: 10px; }
+.org-surveys-table .sv-avatar { width: 32px; height: 32px; font-size: 12px; flex: 0 0 32px; }
+.org-sv-summary { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 420px; line-height: 1.45; }
+.org-surveys-table tr.is-clickable { cursor: pointer; }
+
+/* Categories page: no left category list; the category is chosen in the header dropdown, right of + Add Category */
+.catalog-layout.is-single { grid-template-columns: minmax(0, 1fr); }
+.catalog-head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.catalog-category-select { width: 260px; }
+.catalog-inactive-toggle { margin: 0; }
+
+/* A dropdown that carries its own name inside the box (Select label="..."): small caption above the value */
+.ss-trigger.has-caption { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; min-height: 52px; padding-top: 6px; padding-bottom: 6px; text-align: left; }
+.ss-trigger.has-caption .ss-caption { font-size: 11px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--muted, #64748b); line-height: 1.2; }
+.ss-trigger.has-caption .ss-value { font-weight: 600; line-height: 1.3; }
+.catalog-head-actions { align-items: center; }
+.catalog-head-actions .btn-category-add { min-height: 40px; }
+
+/* On / off switch in a bordered pill, the height of the search box next to it */
+.switch-pill { display: inline-flex; align-items: center; gap: 10px; flex: 0 0 auto; padding: 0 16px; min-height: 46px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface, #fff); font-weight: 600; font-size: 14px; color: var(--ink); cursor: pointer; user-select: none; white-space: nowrap; }
+.switch-pill:hover { border-color: var(--brand, #1b3a5c); }
+.switch-pill input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.sp-track { position: relative; width: 38px; height: 22px; border-radius: 999px; background: #cbd5e1; transition: background .15s; flex: 0 0 38px; }
+.sp-knob { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
+.switch-pill input:checked + .sp-track { background: var(--brand, #1b3a5c); }
+.switch-pill input:checked + .sp-track .sp-knob { transform: translateX(16px); }
+.switch-pill input:focus-visible + .sp-track { outline: 2px solid var(--brand, #1b3a5c); outline-offset: 2px; }
+
+/* Category dropdown: inactive categories stand out with a light orange fade */
+.ss-option.is-inactive-option {
+  margin-top: 2px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #fdebd3 0%, #fff7ec 100%);
+  border-left: 3px solid #e8a24a;
+  color: #8a5a1f;
+  font-weight: 600;
+}
+.ss-option.is-inactive-option.is-active,
+.ss-option.is-inactive-option:hover { background: linear-gradient(90deg, #fbdcb4 0%, #fdeedb 100%); }
+
+/* Products page: one white panel holding the toolbar (search, Category, Product Status, view) and the cards */
+.org-products-panel { padding: 18px; }
+.org-products-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+.org-products-toolbar .search { flex: 1 1 260px; min-width: 200px; }
+.org-products-toolbar .toolbar-select { width: 210px; }
+.org-products-panel .org-cards { margin-top: 0; }
+/* Product Status options: the same colours as the cards */
+.ss-option.status-option.is-live { border-left: 3px solid #d9a441; }
+.ss-option.status-option.is-ended { border-left: 3px solid #4f9a6b; }
+.ss-option.status-option.is-pending { border-left: 3px solid #9aa6b5; }
+
+/* Products page: narrower search, + Add Product at the end of the same row, less space under the title */
+.org-products-head { margin-bottom: 10px; }
+.org-products-toolbar .search { flex: 0 1 360px; min-width: 200px; }
+.org-products-toolbar .org-products-add { margin-left: auto; white-space: nowrap; }
+
+/* Every page: less space between the page title and the first cards */
+.home-head,
+.home-head.org-products-head { margin-bottom: 12px; }
+/* Show Inactive Products: the same height as the search box beside it (38px) */
+.table-toolbar .switch-pill { min-height: 38px; height: 38px; padding: 0 14px; border-radius: var(--radius-md); border-color: var(--line-strong); }
+/* Pages laid out as a grid (.pc) already add a 16px gap after the title: cancel most of the title's own margin */
+.pc > .home-head { margin-bottom: -4px; }

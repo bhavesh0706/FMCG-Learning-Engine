@@ -44,10 +44,12 @@ def test_permissions_are_enforced_by_the_server(client, admin):
 
 def test_only_admins_manage_master_data(client, db, admin):
     t = _create(client, admin)
-    for role in ("executive", "client"):
-        someone = make_user(db, role=role)
-        assert client.post(URL, headers=auth(someone), json={"name": "Nope", "description": "x"}).status_code == 403
-        assert client.post(f"{URL}/{t['id']}/values", headers=auth(someone), json={"code": "X"}).status_code == 403
+    someone = make_user(db, role="executive")
+    assert client.post(URL, headers=auth(someone), json={"name": "Nope", "description": "x"}).status_code == 403
+    assert client.post(f"{URL}/{t['id']}/values", headers=auth(someone), json={"code": "X"}).status_code == 403
+    # The Master page moved to the Super Admin's portal: it manages master data too
+    org = make_user(db, role="client")
+    assert client.post(f"{URL}/{t['id']}/values", headers=auth(org), json={"code": _unique("SA_")}).status_code == 201
 
 
 def test_every_table_is_editable_and_takes_values_but_built_ins_are_never_deleted(client, admin):

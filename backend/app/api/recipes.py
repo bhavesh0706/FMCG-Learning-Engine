@@ -402,5 +402,6 @@ def compare_recipe(product_id: int, body: CompareIn, request: Request, db: Sessi
 @router.get("/products/{product_id}/recipe/recommendations")
 def recipe_recommendations(product_id: int, request: Request, db: Session = Depends(get_db)):
     """The latest consumer report's recipe recommendations, with the quantity each proposes."""
+    from app.api.ownership import account
     from app.services.recipe_economics import recommendations
-    return recommendations(db, _product(db, request, product_id))
+    return recommendations(db, _product(db, request, product_id), approved_only=account(request).get("role") == "client")
