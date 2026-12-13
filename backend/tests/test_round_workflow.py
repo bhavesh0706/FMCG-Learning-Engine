@@ -296,3 +296,19 @@ def test_the_migration_keeps_already_surveyed_products_open(client, db, org, adm
         conn.execute(text("UPDATE products SET needs_round = 0 WHERE record_no IN (SELECT DISTINCT product_id FROM survey_responses)"))
     db.expire_all()
     assert db.get(Product, surveyed).needs_round == 0 and db.get(Product, fresh).needs_round == 1
+
+def test_product_name_code_and_description_are_locked_while_a_survey_collects(client, db, org):
+    from conftest import open_round
+    from app.database.models import Product
+
+    pid, cid = _new_product(client, org)
+    assert client.put(f"/products/{pid}", headers=auth(org), json={"description": "Before"}).status_code == 200
+    open_round(db, db.get(Product, pid))
+    for change in ({"name": "Renamed"}, {"sku": "NEW-CODE"}, {"description": "After"}):
+        r = client.put(f"/products/{pid}", headers=auth(org), json=change)
+        assert r.status_code == 409, change
+        assert "locked" in r.json()["detail"]
+    # Sending the same values (e.g. other fields saved) is still fine
+    same = client.get(f"/products/{pid}", headers=auth(org)).json()
+    assert client.put(f"/products/{pid}", headers=auth(org),
+                      json={"name": same["name"], "description": "Before"}).status_code == 200

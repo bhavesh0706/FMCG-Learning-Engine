@@ -14359,3 +14359,133 @@ button.stepper-btn:focus-visible { outline: 3px solid var(--focus-ring); outline
 .assigned-timeline.is-soon .tl-status, .assigned-timeline.is-upcoming .tl-status { background: var(--act-soft); color: var(--act); }
 .assigned-timeline.is-ended .tl-done, .assigned-timeline.is-ended .tl-today { background: var(--neg); }
 .assigned-timeline.is-ended .tl-status { background: var(--neg-soft); color: var(--neg); }
+
+/* Project create/edit: the product overview header, each detail with its label */
+.po-head { display: flex; flex-wrap: wrap; gap: 10px 22px; margin: 0 0 6px; }
+.po-head > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.po-head dt { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.po-head dd { margin: 0; font-size: 15px; font-weight: 800; color: var(--ink); }
+
+/* Project edit: room between the survey questions and the "questions are locked" note */
+.scroll-target + .recipe-lock-bar { margin-top: 18px; }
+
+/* Product details: the "locked while a survey is collecting" note */
+.recipe-lock-bar.details-lock { margin: 0 0 14px; padding: 12px 16px; border-radius: 12px; font-size: 13.5px; }
+.scroll-target + .recipe-lock-bar { padding: 12px 16px; border-radius: 12px; }
+
+/* Batch Size › Save: right of the Batch description box, same top and height */
+.batch-desc-row { display: flex; align-items: stretch; gap: 12px; }
+.batch-desc-row .input { flex: 1; min-width: 0; }
+.batch-desc-row .btn { flex: none; min-height: 0; height: auto; padding-top: 0; padding-bottom: 0; }
+.batch-fields .batch-error { grid-column: 1 / -1; margin: 0; }
+/* Team popup: "All N responses are given out…" is a validation message */
+.alloc-full { margin: 4px 0 0; }
+
+/* Add An Ingredients: "already exists in the ingredient master" error under the New Ingredient box */
+.ing-new .ing-new-error { margin: 2px 0 0; }
+
+/* Product setup: unsaved recipe changes hold the next step */
+.wf-bar-panel .wf-draft-note { margin: 0 0 10px; }
+
+/* Product setup / project steps: a step after an unfinished one can't be opened yet */
+.stepper.is-track .stepper-btn.is-locked { cursor: not-allowed; opacity: .65; }
+.ap-draft-block { margin: 0 0 12px; }
+
+/* Login: a slightly bigger ShelfVoice logo */
+.login-logo.has-logo img { width: 52px; height: 52px; border-radius: 13px; }
+.login-logo.has-logo { width: 52px; height: 52px; }
+
+/* KPI card notes and panel sub-lines: darker, semi-bold, Title Case on KPI notes */
+.h-stat.kpi-card .h-stat-note { font-weight: 600; color: var(--ink-2); text-transform: capitalize; }
+.org-panel-head .org-panel-sub { color: var(--ink-2); font-weight: 600; }
+.org-panel-head .org-panel-sub.is-title { text-transform: capitalize; }
+
+/* Every KPI card in the app: the small note under the number in Title Case, darker and semi-bold */
+.kpi-card .h-stat-note,
+.kpi-card .kpi-note,
+.setup-step.kpi-card .setup-text > span:not(.kpi-number) { text-transform: capitalize; font-weight: 600; color: var(--ink-2); }
+
+/* Categories list: an inactive category in light orange so it stands out from the active ones */
+.catalog-sidebar .sidebar-list button.is-inactive { background: #fdf1e3; border-color: #f2c99a; color: #8a5a1f; }
+.catalog-sidebar .sidebar-list button.is-inactive span:first-child { color: #8a5a1f; }
+.catalog-sidebar .sidebar-list button.is-inactive .status-chip { background: #f8dcb8; color: #8a5a1f; }
+
+/* Product page: less space between the tab bar and the card below it */
+.product-tabs + .product-panel { margin-top: 10px; }
+
+/* Recipe: the saved batch shown as labelled parts (Batch Size / Description) */
+.batch-view { display: flex; flex-wrap: wrap; gap: 10px 32px; margin: 0; }
+.batch-view > div { display: grid; gap: 2px; }
+.batch-view dt { font-size: 12.5px; font-weight: 700; color: var(--muted); text-transform: capitalize; }
+.batch-view dd { margin: 0; font-size: 15px; font-weight: 700; color: var(--ink); }
+
+/* Product / project pages: less space between the tab bar and the card under it */
+.page-tabs-u { margin-bottom: 12px; }
+
+/* Batch Size card: Batch Size and Description side by side, in one row */
+.rc-batch .recipe-card-head + .batch-view { display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 8px 40px; width: max-content; max-width: 100%; }
+.rc-batch .batch-view > div { display: flex; flex-direction: column; gap: 2px; }
+
+/* Batch Size card: two tiles (Batch Size, Description), each with a coloured icon and accent */
+.rc-batch .recipe-card-head + .batch-view { background: none; padding: 0; border-radius: 0; display: flex; flex-wrap: wrap; gap: 14px; width: auto; }
+.rc-batch .batch-view .bv-tile { --bv: #0a4174; --bv-soft: #e4eff7;
+  display: flex; flex-direction: row; align-items: center; gap: 14px; min-width: 220px; max-width: 100%;
+  padding: 14px 20px 14px 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--bv) 22%, transparent);
+  border-left: 4px solid var(--bv);
+  background: linear-gradient(135deg, var(--bv-soft) 0%, var(--surface) 85%);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--bv) 10%, transparent); }
+.rc-batch .batch-view .bv-tile.is-desc { --bv: #2f7d6d; --bv-soft: #e3f3ef; }
+.rc-batch .batch-view .bv-tile .kpi-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px;
+  background: var(--bv); color: #fff; flex: none; }
+.rc-batch .batch-view .bv-tile > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rc-batch .batch-view .bv-tile dt { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: color-mix(in srgb, var(--bv) 75%, var(--muted)); }
+.rc-batch .batch-view .bv-tile dd { margin: 0; font-size: 20px; font-weight: 800; color: var(--ink); overflow-wrap: anywhere; }
+.rc-batch .batch-view .bv-tile.is-desc dd { font-size: 16px; font-weight: 700; }
+
+/* Batch tiles: a little shorter */
+.rc-batch .batch-view .bv-tile { padding: 8px 18px 8px 10px; gap: 12px; border-radius: 12px; }
+.rc-batch .batch-view .bv-tile .kpi-icon { width: 34px; height: 34px; border-radius: 10px; }
+.rc-batch .batch-view .bv-tile .kpi-icon svg { width: 18px; height: 18px; }
+.rc-batch .batch-view .bv-tile > span { gap: 0; }
+.rc-batch .batch-view .bv-tile dt { font-size: 11px; }
+.rc-batch .batch-view .bv-tile dd { font-size: 17px; line-height: 1.25; }
+.rc-batch .batch-view .bv-tile.is-desc dd { font-size: 15px; }
+
+/* Add A Project: Category | Product (widest, so long names fit) | Recipe Version (narrow, shows "v1") */
+.field-row.is-three.ap-pick-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) 140px; }
+@media (max-width: 760px) { .field-row.is-three.ap-pick-row { grid-template-columns: 1fr; } }
+
+/* Add A Project: the three labels stay on one line, so the three boxes line up */
+.ap-pick-row .field-label { white-space: nowrap; }
+
+/* Allocate Team: "All N responses are given out…" is guidance, not an error: light orange, not red */
+.form-error.alloc-full { background: #fdf1e3; border: 1px solid #f2c99a; color: #8a5a1f; }
+
+/* Every KPI card in the app: no coloured edge (left bar / top line), and a little shorter */
+.home-stats > .h-stat.kpi-card,
+.setup-guide > .setup-step.kpi-card,
+.ap-facts.project-facts > div.kpi-card { box-shadow: var(--shadow); }
+@media (hover: hover) {
+  .home-stats > .h-stat.kpi-card:hover,
+  .setup-guide > .setup-step.kpi-card:hover,
+  .ap-facts.project-facts > div.kpi-card:hover { box-shadow: 0 10px 24px color-mix(in srgb, var(--kpi-c) 16%, transparent); }
+}
+.h-stat.kpi-card,
+.home-stats.org-kpis > .h-stat.kpi-card { padding: 12px 70px 12px 18px; }
+.setup-guide > .setup-step.kpi-card { padding: 12px 70px 12px 18px; }
+.home-stats > .h-stat.kpi-card > .kpi-icon,
+.setup-guide > .setup-step.kpi-card > .kpi-icon { width: 38px; height: 38px; border-radius: 11px; top: 12px; right: 16px; }
+.home-stats > .h-stat.kpi-card > .kpi-icon svg,
+.setup-guide > .setup-step.kpi-card > .kpi-icon svg { width: 19px; height: 19px; }
+.home-stats > .h-stat.kpi-card .h-stat-value { font-size: 26px; line-height: 1.15; }
+.setup-guide > .setup-step.kpi-card .kpi-number { font-size: 26px !important; margin-top: 2px; }
+
+/* Overview › Complete Your Setup: 1 = the newest product. */
+
+.rank-badge {
+  display: inline-grid; place-items: center;
+  width: 26px; height: 26px; border-radius: 50%;
+  background: var(--surface-2, #eef2f7); color: var(--ink, #1f2a3d);
+  font-size: 13px; font-weight: 700;
+  margin-right: 10px; vertical-align: middle;
+}

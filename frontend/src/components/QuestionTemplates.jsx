@@ -92,14 +92,14 @@ export function UseTemplateDialog({ product, currentCount, onClose, onApplied })
                 <legend>How to use these questions</legend>
                 <label className={`qt-mode-opt${replace ? " is-on" : ""}`}>
                   <input type="radio" name="qt-mode" checked={replace} onChange={() => setReplace(true)} />
-                  <span>Replace the current questions{currentCount ? ` (${currentCount})` : ""}</span>
+                  <span>{currentCount ? `Replace the current ${currentCount} questions with these` : "Use these questions"}</span>
                 </label>
                 <label className={`qt-mode-opt${!replace ? " is-on" : ""}${!currentCount ? " is-off" : ""}`}>
                   <input type="radio" name="qt-mode" checked={!replace} onChange={() => setReplace(false)} disabled={!currentCount} />
-                  <span>Add to the current questions</span>
+                  <span>Keep the current questions and add these after them</span>
                 </label>
               </fieldset>
-              {total > 10 && <p className="form-error">That makes {total} questions: a product can have at most 10. Choose Replace.</p>}
+              {total > 10 && <p className="form-error">That makes {total} questions: a product can have at most 10. Choose to replace the current questions instead.</p>}
             </>
           )}
           {error && <p className="form-error" role="alert">{error}</p>}

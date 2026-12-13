@@ -188,10 +188,10 @@ function AdminProjectPage({ projectId, onBack }) {
       <section className="panel project-summary">
         <MoreText className="project-desc" text={project.description} />
         <dl className="ap-facts project-facts">
-          <div className="kpi-card tone-brand"><KpiIcon name="analyzed" /><dt>Project code</dt><dd>{project.project_code}</dd></div>
           <div className="kpi-card tone-act"><KpiIcon name="categories" /><dt>Category</dt><dd>{project.category.name}</dd></div>
           <div className="kpi-card tone-teal"><KpiIcon name="products" /><dt>Product</dt><dd>{project.product.name}</dd></div>
           <div className="kpi-card tone-violet"><KpiIcon name="recipes" /><dt>Recipe version</dt><dd>{project.version_label}{project.version?.saved_at ? ` · saved ${fmtDate(project.version.saved_at)}` : ""}</dd></div>
+          <div className="kpi-card tone-brand"><KpiIcon name="analyzed" /><dt>Project code</dt><dd>{project.project_code}</dd></div>
           <div className="kpi-card tone-pos"><KpiIcon name="responses" /><dt>Total consumer responses</dt><dd>{project.total_target ?? "Not set"}</dd></div>
         </dl>
       </section>

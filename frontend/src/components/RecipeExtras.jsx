@@ -141,7 +141,7 @@ function ApprovedIngredients({ productId, approved, recipeIngredients, onChanged
           <label className="appr-check">
             <input type="checkbox" checked={allTicked} disabled={busy}
               onChange={() => setChosen(allTicked ? [] : [...approved])} />
-            <span>Select all</span>
+            <span>{allTicked ? "Deselect all" : "Select all"}</span>
           </label>
           {ticked.length > 0 && (
             <button type="button" className="btn btn-danger-soft btn-sm" disabled={busy} onClick={removeTicked}>
@@ -186,26 +186,36 @@ function IngredientPicker({ approved, busy, onClose, onAdd }) {
   useLov();
   const key = (n) => String(n || "").trim().toLowerCase().replace(/\s+/g, " ");
   const taken = new Set(approved.map(key));
-  const master = (lovValues("INGREDIENT") || []).map((v) => v.label).filter((n) => !taken.has(key(n)));
+  const allMaster = (lovValues("INGREDIENT") || []).map((v) => v.label);
+  const master = allMaster.filter((n) => !taken.has(key(n)));
   const [q, setQ] = useState("");
   const [chosen, setChosen] = useState([]);
   const [fresh, setFresh] = useState("");
   const [note, setNote] = useState("");
+  const [noteErr, setNoteErr] = useState(false);
   const needle = key(q);
   const shown = master.filter((n) => !needle || key(n).includes(needle));
   const toggle = (n) => setChosen((c) => (c.some((x) => key(x) === key(n)) ? c.filter((x) => key(x) !== key(n)) : [...c, n]));
   const addNew = () => {
     const name = fresh.replace(/,/g, " ").trim().replace(/\s+/g, " ");
     if (!name) return;
-    if (taken.has(key(name))) return setNote(`${name} is already an approved ingredient.`);
-    const known = master.find((n) => key(n) === key(name));
-    if (!chosen.some((x) => key(x) === key(name))) setChosen((c) => [...c, known || name]);
-    setNote(known ? `${known} is in the master: selected.` : `${name} is new: it will be saved in Master › Ingredient.`);
+    // The same name (any capital / small letters or spacing) can't be added twice: pick it from the master.
+    const approvedAs = approved.find((n) => key(n) === key(name));
+    if (approvedAs) { setNoteErr(true); return setNote(`“${approvedAs}” is already an approved ingredient of this product.`); }
+    const known = allMaster.find((n) => key(n) === key(name));
+    if (known) {
+      setNoteErr(true);
+      setQ(known); // show it in the list above, ready to tick
+      return setNote(`“${known}” already exists in the ingredient master, select it from the list above.`);
+    }
+    if (!chosen.some((x) => key(x) === key(name))) setChosen((c) => [...c, name]);
+    setNoteErr(false);
+    setNote(`${name} is new: it will be saved in Master › Ingredient.`);
     setFresh("");
   };
   const isNew = (n) => !master.some((m) => key(m) === key(n));
   return (
-    <Modal title="Add an ingredients" onClose={onClose}
+    <Modal title="Add ingredients" onClose={onClose}
       footer={<>
         <span className="muted small ap-count">{chosen.length} selected</span>
         <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
@@ -233,10 +243,11 @@ function IngredientPicker({ approved, busy, onClose, onAdd }) {
         <span className="field-label">New ingredient</span>
         <span className="ing-new-row">
           <input className="input" placeholder="e.g. Green Chile Powder" value={fresh} maxLength={80}
-            onChange={(e) => { setFresh(e.target.value); setNote(""); }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addNew(); } }} />
+            aria-invalid={noteErr || undefined}
+            onChange={(e) => { setFresh(e.target.value); setNote(""); setNoteErr(false); }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addNew(); } }} />
           <button type="button" className="btn btn-secondary btn-sm" disabled={!fresh.trim()} onClick={addNew}>Add</button>
         </span>
-        {note && <span className="muted small">{note}</span>}
+        {note && <span className={noteErr ? "form-error ing-new-error" : "muted small"} role={noteErr ? "alert" : undefined}>{note}</span>}
       </div>
       {chosen.length > 0 && (
         <div className="ing-chosen">

@@ -155,10 +155,15 @@ export function PlanDialog({ productId, plan, onClose, onSaved, create, update, 
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [tried, setTried] = useState(false);
+  // Once the Admin has allocated this plan's team, its responses can only go up.
+  const allocated = (plan?.members || []).reduce((n, m) => n + (Number(m.target) || 0), 0);
+  const oldTarget = Number(plan?.target) || 0;
+  const lowered = allocated > 0 && String(form.target ?? "").trim() !== "" && Number(form.target) < oldTarget;
   const save = async () => {
     setTried(true);
     const problem = planProblem(form, true, true);
     if (problem) return setError(problem);
+    if (lowered) return;
     if (limit != null && Number(form.target) > limit) {
       return setError(`This plan can have at most ${limit} consumers: the project's response target is ${total}. `
         + "To plan more, raise the target first (Edit response target).");
@@ -179,7 +184,7 @@ export function PlanDialog({ productId, plan, onClose, onSaved, create, update, 
       onClose={onClose}
       footer={<>
         <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>{busy ? "Saving…" : plan ? "Save plan" : "Add plan"}</button>
+        <button type="button" className="btn btn-primary" disabled={busy || lowered} onClick={save}>{busy ? "Saving…" : plan ? "Save plan" : "Add plan"}</button>
       </>}>
       <label className="field plan-code-field">
         <span className="field-label">Plan name</span>
@@ -190,7 +195,13 @@ export function PlanDialog({ productId, plan, onClose, onSaved, create, update, 
       )}
       <PlanFields value={form} onChange={(f) => { setForm(f); setError(""); }} idPrefix="action-plan" limit={limit}
         missing={tried ? { start_date: !form.start_date, end_date: !form.end_date } : {}} />
-      {error && <p className="form-error" role="alert">{error}</p>}
+      {allocated > 0 && !lowered && (
+        <p className="field-hint">The Admin already allocated the team for {oldTarget} responses, so you can only increase them.</p>
+      )}
+      {lowered && (
+        <p className="form-error" role="alert">Can't go below {oldTarget}: the team is already allocated. You can only increase it.</p>
+      )}
+      {error && !lowered && <p className="form-error" role="alert">{error}</p>}
     </Modal>
   );
 }
@@ -405,7 +416,7 @@ export function AllocateDialog({ plan, plans, onClose, onSaved }) {
         <div className="alloc-rows">
           {rows.length > 0 && (
             <div className="alloc-row alloc-row-head" aria-hidden="true">
-              <span>Survey person</span><span>City</span><span>Responses</span><span />
+              <span>Survey person <span className="req">*</span></span><span>City <span className="req">*</span></span><span>Responses <span className="req">*</span></span><span />
             </div>
           )}
           {rows.map((r, i) => {
@@ -447,7 +458,7 @@ export function AllocateDialog({ plan, plans, onClose, onSaved }) {
             <button type="button" className="btn btn-secondary btn-sm alloc-add" onClick={addRow}>+ Add survey person</button>
           )}
           {free.length > 0 && rows.every((r) => r.uid) && remaining <= 0 && chosenRows.length > 0 && (
-            <p className="muted small">All {plan.target} responses are given out. To add another survey person, lower someone's responses first.</p>
+            <p className="form-error alloc-full" role="alert">All {plan.target} responses are given out. To add another survey person, lower someone's responses first.</p>
           )}
           {!people.length && <p className="muted">No active survey persons. Add them on the Team page.</p>}
         </div>

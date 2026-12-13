@@ -3,7 +3,7 @@ import MoreText from "./MoreText";
 import Breadcrumb from "./Breadcrumb";
 import { WordCounter, overWords } from "./WordLimit";
 import { nextPlanCode, PlanCard, PlanDialog, wholeNumberProblem } from "./ActionPlans";
-import { ProductDialog, batchLabel } from "./CatalogPage";
+import { ProductDialog, batchLabel, hasRecipeDraft, RECIPE_DRAFT_EVENT } from "./CatalogPage";
 import { SaveTemplateDialog, UseTemplateDialog } from "./QuestionTemplates";
 import { listCategories, listProducts } from "../services/catalogAdminApi";
 import { dayLabel as isoDayLabel, lastPlanEnd } from "../services/surveyDates";
@@ -750,44 +750,14 @@ const setupPath = (a) => {
   return null;
 };
 const SETUP_ACTION = {
-  recipe: "Complete the recipe", standards: "Set the recipe standards", project: "Create the project", category: "Open Categories",
+  recipe: "Complete the recipe", standards: "Set the recipe standards", project: "Create project", category: "Open Categories",
   product: "Open Categories", questions: "Set the survey questions", target: "Set the response target", plan: "Add a survey plan",
   plans_cover: "Complete the survey plan", allocation: "Open the project", start: "Open the project to kick off",
 };
 
-// The whole row of a step opens the page where it is completed (also a done one, to look at it).
-function SetupSteps({ steps, here = null, nextKey = null }) {
-  return (
-    <ol className="wf-steps">
-      {steps.map((s) => {
-        const path = setupPath(s.action);
-        const open = path && path !== here ? () => go(path) : null;
-        return (
-          <li key={s.key} className={`wf-step ${s.done ? "is-done" : "is-todo"}${s.optional ? " is-optional" : ""}${s.key === nextKey ? " is-next" : ""}${open ? " is-clickable" : ""}`}
-            onClick={open || undefined}>
-            <span className="wf-dot" aria-hidden="true">{s.done ? "✓" : ""}</span>
-            <div>
-              <strong>{s.label}</strong>{s.optional && <span className="muted small"> (optional)</span>}
-              {!s.done && <span className="wf-pending-tag">{s.key === nextKey ? "Next" : "Remaining"}</span>}
-              <span className="visually-hidden">{s.done ? " done" : " pending"}</span>
-              <p className="muted small">{s.detail}</p>
-            </div>
-            {open && (
-              <button type="button" className="link-btn" onClick={(e) => { e.stopPropagation(); open(); }}>
-                {s.done ? "View" : SETUP_ACTION[s.key] || "Complete"}
-              </button>
-            )}
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
 /* Dashboard: every product / project whose setup isn't finished, resumed from its next step */
 function SetupSection() {
   const [state, reload] = useData(getSetup, []);
-  const [open, setOpen] = useState(null);
   const items = state.data?.items || [];
   if (state.loading && !state.data) return null;
   if (state.error) return <ErrorPanel text={state.error} onRetry={reload} />;
@@ -798,16 +768,18 @@ function SetupSection() {
         <div>
           <h2 id="setup-title">Complete your setup</h2>
           <p className="muted small org-panel-sub">
-            {items.length} product{items.length === 1 ? "" : "s"} or project{items.length === 1 ? "" : "s"} still being set up · continue where you stopped
+            {items.length} product{items.length === 1 ? "" : "s"} or project{items.length === 1 ? "" : "s"} {items.length === 1 ? "is" : "are"} still being set up, continue where you stopped
           </p>
         </div>
       </div>
       <ul className="wf-list">
-        {items.map((it) => {
+        {/* Newest product first (the server's order), numbered 1, 2, 3… */}
+        {items.map((it, i) => {
           return (
             <li key={it.key} className="wf-item">
               <div className="wf-item-head">
                 <div>
+                  <span className="rank-badge" aria-hidden="true">{i + 1}</span>
                   <strong>{it.product.name}</strong>
                   <span className="muted small"> · {it.category.name} · recipe v{it.version}{it.project ? ` · ${it.project.code} ${it.project.name}` : ""}</span>
                 </div>
@@ -815,11 +787,7 @@ function SetupSection() {
               </div>
               <StepTrack steps={it.steps} nextKey={it.next?.key} pathOf={(s) => setupPath(s.action)} onOpen={go} label={`Setup steps of ${it.product.name}`} />
               <div className="wf-next">
-                <span className="muted small">{it.done} of {it.total} steps done{it.next ? ` · next: ${it.next.label}. ${it.next.detail}` : ""}</span>
                 <span className="wf-next-actions">
-                  <button type="button" className="link-btn" onClick={() => setOpen(open === it.key ? null : it.key)} aria-expanded={open === it.key}>
-                    {open === it.key ? "Hide steps" : "All steps"}
-                  </button>
                   {it.next && setupPath(it.next.action) && (
                     <button type="button" className="btn btn-primary btn-sm" onClick={() => go(setupPath(it.next.action))}>
                       {SETUP_ACTION[it.next.key] || "Continue"}
@@ -827,7 +795,6 @@ function SetupSection() {
                   )}
                 </span>
               </div>
-              {open === it.key && <SetupSteps steps={it.steps} nextKey={it.next?.key} />}
             </li>
           );
         })}
@@ -841,6 +808,15 @@ function ProductSetupBar({ product, refreshKey }) {
   const [item, setItem] = useState(null);
   const [changes, setChanges] = useState(0); // bumped by any saved change: the steps reload at once
   useEffect(() => onDataChanged(() => setChanges((n) => n + 1)), []);
+  // Unsaved recipe changes (kept even after a refresh) hold the next step until saved or discarded.
+  const [draft, setDraft] = useState(() => hasRecipeDraft(product.id));
+  useEffect(() => {
+    const check = () => setDraft(hasRecipeDraft(product.id));
+    check();
+    window.addEventListener(RECIPE_DRAFT_EVENT, check);
+    window.addEventListener("storage", check);
+    return () => { window.removeEventListener(RECIPE_DRAFT_EVENT, check); window.removeEventListener("storage", check); };
+  }, [product.id]);
   useEffect(() => {
     let alive = true;
     getSetup().then((d) => {
@@ -852,27 +828,38 @@ function ProductSetupBar({ product, refreshKey }) {
   }, [product.id, refreshKey, changes]);
   if (!item) return null;
   if (item.project) {
+    // Unsaved recipe changes (e.g. a batch size that doesn't match the ingredients) hold the project too.
     return (
-      <div className="org-callout wf-bar">
-        <span>Project <strong>{item.project.code}</strong> of recipe v{item.version}: {item.status.toLowerCase()} ({item.done} of {item.total} steps done).</span>
-        <button type="button" className="btn btn-primary btn-sm" onClick={() => go(`projects/${item.project.id}`)}>Open project</button>
-      </div>
+      <>
+        <div className="org-callout wf-bar">
+          <span>Project <strong>{item.project.code}</strong> of recipe v{item.version}: {item.status.toLowerCase()} ({item.done} of {item.total} steps done).</span>
+          <button type="button" className="btn btn-primary btn-sm" disabled={draft}
+            title={draft ? "Save or discard the recipe changes first." : undefined}
+            onClick={() => go(`projects/${item.project.id}`)}>Open project</button>
+        </div>
+        {draft && <p className="form-error wf-draft-note" role="alert">The recipe has unsaved changes: click Save (or Discard) on the Recipe tab before opening the project.</p>}
+      </>
     );
   }
-  const required = item.steps.filter((s) => s.key !== "project" && !s.optional);
+  const steps = draft
+    ? item.steps.map((s) => (s.key === "recipe" ? { ...s, done: false, detail: "Unsaved recipe changes: save or discard them first." } : s))
+    : item.steps;
+  const required = steps.filter((s) => s.key !== "project" && !s.optional);
   const ready = required.every((s) => s.done);
+  const doneCount = draft && item.steps.some((s) => s.key === "recipe" && s.done) ? item.done - 1 : item.done;
   return (
     <section className="panel wf-bar-panel" aria-label="Product setup">
       <div className="wf-bar-head">
         <div>
           <strong>Product setup</strong>
-          <span className="muted small"> · {item.done} of {item.total} steps done</span>
+          <span className="muted small"> · {doneCount} of {item.total} steps done</span>
         </div>
         <button type="button" className="btn btn-primary btn-sm" disabled={!ready}
-          title={ready ? undefined : "Save the recipe and meet its recipe standards first."}
+          title={ready ? undefined : draft ? "Save or discard the recipe changes first." : "Save the recipe and meet its recipe standards first."}
           onClick={() => go(`projects/new/${product.id}/${item.version}`)}>Continue to project creation</button>
       </div>
-      <StepTrack steps={item.steps} nextKey={item.next?.key} pathOf={(s) => setupPath(s.action)} onOpen={go} label={`Setup steps of ${product.name}`} />
+      {draft && <p className="form-error wf-draft-note" role="alert">The recipe has unsaved changes: click Save (or Discard) on the Recipe tab before creating the project.</p>}
+      <StepTrack steps={steps} nextKey={draft ? "recipe" : item.next?.key} pathOf={(s) => setupPath(s.action)} onOpen={go} label={`Setup steps of ${product.name}`} />
     </section>
   );
 }
@@ -985,7 +972,7 @@ function OverviewPage() {
           <div className="org-panel-head">
             <div>
               <h2 id="org-updates-title">Latest updates</h2>
-              <p className="muted small org-panel-sub">Recipes, surveys and reports</p>
+              <p className="muted small org-panel-sub is-title">Recipes, surveys and reports</p>
             </div>
             <button type="button" className="link-btn" onClick={() => go("updates")}>See all <Icon name="chevron" /></button>
           </div>
@@ -1321,6 +1308,8 @@ function ProductLanding({ productId }) {
 
 function ProductPage({ productId, tab, round, ReportView, project = null, onProjectChanged }) {
   const [state, reload] = useData(() => getOrgProduct(productId), [productId]);
+  // "Open project" only shows once a project exists for the product's current recipe version.
+  const [projState] = useData(() => listProjects(), [productId]);
   // Inside a project the tabs stay in the project's address (#/projects/3/recipe)
   const base = project ? `projects/${project.id}` : `products/${productId}`;
   const back = project ? ["projects", "Projects"] : ["products", "Products"];
@@ -1350,7 +1339,11 @@ function ProductPage({ productId, tab, round, ReportView, project = null, onProj
   }
   const detail = state.data;
   const { product, rounds, live_round: live } = detail;
-  const failedStandards = detail.standards_failed || [];
+  // Recipe-standard failures only matter once the recipe has ingredients.
+  const failedStandards = (detail.recipe?.ingredients || []).some((i) => String(i?.name || "").trim())
+    ? detail.standards_failed || [] : [];
+  const currentProject = (projState.data?.projects || [])
+    .find((p) => p.product?.id === product.id && p.product_version === detail.latest_version) || null;
   const shownRound = tab === "report" ? round || rounds[rounds.length - 1]?.number : null;
   // Recipe, Recipe standards and Survey questions: the current setup, or what an earlier survey used.
   const snapTab = SNAPSHOT_TABS.includes(tab);
@@ -1398,9 +1391,11 @@ function ProductPage({ productId, tab, round, ReportView, project = null, onProj
           )}
           {tab === "report" && shownRound && <ReportDownloads productId={productId} round={shownRound} responses={rounds.reduce((n, r) => n + (r.done || 0), 0)} />}
           {/* Surveys start from the product version's project (Projects > Survey plan). */}
-          <button type="button" className="btn btn-secondary" onClick={() => openProjectOf(product.id, detail.latest_version)}>
-            Open project
-          </button>
+          {currentProject && (
+            <button type="button" className="btn btn-secondary" onClick={() => go(`projects/${currentProject.id}`)}>
+              Open project
+            </button>
+          )}
         </div>
       </header>
 
@@ -1431,7 +1426,10 @@ function ProductPage({ productId, tab, round, ReportView, project = null, onProj
       {(tab === "standards" || tab === "recipe") && (() => {
         const i = tabs.findIndex(([key]) => key === tab);
         const prev = i > 0 ? tabs[i - 1] : null;
-        const next = i >= 0 && i < tabs.length - 1 ? tabs[i + 1] : null;
+        const nextTab = i >= 0 && i < tabs.length - 1 ? tabs[i + 1] : null;
+        // "Next: Consumer report" only once the product has received at least one consumer response
+        const responses = rounds.reduce((n, r) => n + (r.done || 0), 0);
+        const next = nextTab && nextTab[0] === "report" && !responses ? null : nextTab;
         return (
           <nav className="tab-steps" aria-label="Move between the product's steps">
             {prev ? (
@@ -1441,7 +1439,7 @@ function ProductPage({ productId, tab, round, ReportView, project = null, onProj
             ) : <span />}
             {next && (
               <button type="button" className="btn btn-primary" onClick={() => { go(`${base}/${next[0]}`); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
-                Next: {next[1]} <span aria-hidden="true">→</span>
+                Next <span aria-hidden="true">→</span>
               </button>
             )}
           </nav>
@@ -1660,8 +1658,10 @@ function AddProjectPage({ prefill = null, resumeId = null }) {
   const questionCount = summary.data?.product?.id === Number(form.product_id) ? summary.data?.questions?.count ?? null : null;
   const questionsOk = questionCount != null && questionCount >= 5 && questionCount <= 10;
   // In order: project details -> survey plans -> survey questions -> Create project
+  // A product whose recipe has unsaved changes can't get a project until they are saved or discarded.
+  const recipeDraft = !resumeId && hasRecipeDraft(Number(form.product_id));
   const detailsOk = form.project_name.trim().length >= 2 && form.category_id && form.product_id && form.product_version
-    && form.total_target.trim() && !targetProblem && !overWords(form.description);
+    && form.total_target.trim() && !targetProblem && !overWords(form.description) && !recipeDraft;
   const planned = plans.reduce((n, pl) => n + (Number(pl.target) || 0), 0);
   const ready = detailsOk && plans.length > 0 && questionsOk;
   // Step 1 Next: the details are saved (a new project is created as "being created"; an existing one updated)
@@ -1744,14 +1744,14 @@ function AddProjectPage({ prefill = null, resumeId = null }) {
             <textarea className="input" rows={3} maxLength={5000} value={form.description} onChange={set("description")} placeholder="e.g. Taste test in Delhi and Mumbai before the national launch" />
             <WordCounter value={form.description} />
           </label>
-          <div className="field-row is-three">
+          <div className="field-row is-three ap-pick-row">
           <div className="field">
             <span className="field-label" id="ap-cat">Category <span className="req" aria-hidden="true">*</span></span>
             <Select className="select" value={form.category_id} onChange={set("category_id")} disabled={!options || fixedChoice} aria-labelledby="ap-cat">
               <option value="">{options ? "Choose a category" : "Loading…"}</option>
               {/* only categories with a product recipe still to plan (one project per product recipe) */}
               {(options || []).filter((c) => c.products.length).map((c) => (
-                <option key={c.id} value={c.id}>{c.name} ({c.products.length})</option>
+                <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </Select>
           </div>
@@ -1759,15 +1759,15 @@ function AddProjectPage({ prefill = null, resumeId = null }) {
               <span className="field-label" id="ap-prod">Product <span className="req" aria-hidden="true">*</span></span>
               <Select className="select" value={form.product_id} onChange={set("product_id")} disabled={!category || fixedChoice} aria-labelledby="ap-prod">
                 <option value="">{category ? "Choose a product" : "Choose a category first"}</option>
-                {(category?.products || []).map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` · ${p.sku}` : ""}</option>)}
+                {(category?.products || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </Select>
             </div>
             <div className="field">
               <span className="field-label" id="ap-recipe">Recipe Version <span className="req" aria-hidden="true">*</span></span>
               {/* Always the product's current (latest) recipe, picked automatically and not changeable */}
               <Select className="select" value={form.product_version} onChange={set("product_version")} disabled aria-labelledby="ap-recipe">
-                <option value="">{product ? "No recipe without a project" : "Choose a product first"}</option>
-                {form.product_version && <option value={form.product_version}>Recipe v{form.product_version}</option>}
+                <option value="">—</option>
+                {form.product_version && <option value={form.product_version}>v{form.product_version}</option>}
               </Select>
             </div>
           </div>
@@ -1827,9 +1827,15 @@ function AddProjectPage({ prefill = null, resumeId = null }) {
           onChanged={() => setQuestionsKey((k) => k + 1)} />
       )}
       {error && <p className="form-error" role="alert">{error}</p>}
+      {recipeDraft && step === 1 && (
+        <p className="form-error ap-draft-block" role="alert">
+          This product's recipe has unsaved changes. Click Save (or Discard) on its Recipe tab before creating the project.
+        </p>
+      )}
       <div className="add-project-actions add-project-footer">
         <span className="field-hint add-project-why">
-          {step === 1 && !detailsOk ? "Fill in the project details to continue."
+          {step === 1 && recipeDraft ? "This product's recipe has unsaved changes: save or discard them on its Recipe tab first."
+            : step === 1 && !detailsOk ? "Fill in the project details to continue."
             : step === 2 && !plans.length ? "Add at least one survey plan to continue."
             : step === 3 && !questionsOk ? (questionCount != null && questionCount > 10 ? "Keep at most 10 survey questions."
               : `Set the survey questions (5–10)${questionCount != null ? `: ${Math.max(0, 5 - questionCount)} more needed` : ""}, or use a template.`)
@@ -1838,8 +1844,8 @@ function AddProjectPage({ prefill = null, resumeId = null }) {
         {step === 1
           ? <button type="button" className="btn btn-secondary" onClick={() => go("projects")}>Cancel</button>
           : <button type="button" className="btn btn-secondary" onClick={() => toStep(step - 1)}>← Back</button>}
-        {step === 1 && <button type="button" className="btn btn-primary" data-enter-default disabled={!detailsOk || busy} onClick={saveDetails}>{busy ? "Saving…" : "Next: Survey plans →"}</button>}
-        {step === 2 && <button type="button" className="btn btn-primary" data-enter-default disabled={!plans.length} onClick={() => toStep(3)}>Next: Survey questions →</button>}
+        {step === 1 && <button type="button" className="btn btn-primary" data-enter-default disabled={!detailsOk || busy} onClick={saveDetails}>{busy ? "Saving…" : "Save & Next →"}</button>}
+        {step === 2 && <button type="button" className="btn btn-primary" data-enter-default disabled={!plans.length} onClick={() => toStep(3)}>Save & Next →</button>}
         {step === 3 && <button type="button" className="btn btn-primary" data-enter-default onClick={submit} disabled={!ready || busy}>{busy ? "Creating…" : "Create project"}</button>}
       </div>
     </section>
@@ -1923,11 +1929,15 @@ function ProductOverview({ summary, chosen }) {
   const made = fmtDateTime(r.created_at || r.saved_at);
   return (
     <aside className="panel product-overview" aria-label={`About ${product.name}`}>
-      <p className="eyebrow">{product.category}{product.sku ? ` · ${product.sku}` : ""}</p>
-      <h2 className="report-h">
-        {product.name} · Recipe v{r.version}
-        {made && <span className="po-made">Created {made}</span>}
-      </h2>
+      {/* Each detail with its own label: Category, Product Code, Product Name, Recipe Version */}
+      <h2 className="visually-hidden">{product.name} · Recipe v{r.version}</h2>
+      <dl className="po-head">
+        <div><dt>Category</dt><dd>{product.category}</dd></div>
+        {product.sku && <div><dt>Product Code</dt><dd>{product.sku}</dd></div>}
+        <div><dt>Product Name</dt><dd>{product.name}</dd></div>
+        <div><dt>Recipe Version</dt><dd>v{r.version}</dd></div>
+      </dl>
+      {made && <p className="po-made">Created {made}</p>}
       <MoreText className="po-desc" text={product.description} />
       <dl className="po-list">
         <div>
@@ -2209,7 +2219,6 @@ function ProjectPage({ projectId }) {
       <section className="panel project-summary">
         <MoreText className="project-desc" text={project.description} />
         <dl className="ap-facts project-facts">
-          <div className="kpi-card tone-brand"><KpiIcon name="analyzed" /><dt>Project code</dt><dd>{project.project_code}</dd></div>
           <div className="kpi-card tone-act"><KpiIcon name="categories" /><dt>Category</dt><dd>{project.category.name}{project.category.code ? ` · ${project.category.code}` : ""}</dd></div>
           <div className="kpi-card tone-teal"><KpiIcon name="products" /><dt>Product</dt><dd>{project.product.name}{project.product.is_active ? "" : " (inactive)"}</dd></div>
           <div className="kpi-card tone-violet">
@@ -2217,6 +2226,7 @@ function ProjectPage({ projectId }) {
             <dt>Product version</dt>
             <dd>{project.version_label}{project.version?.saved_at ? ` · saved ${fmtDate(project.version.saved_at)}${project.version.saved_by ? ` by ${project.version.saved_by}` : ""}` : ""}</dd>
           </div>
+          <div className="kpi-card tone-brand"><KpiIcon name="analyzed" /><dt>Project code</dt><dd>{project.project_code}</dd></div>
           <div className="kpi-card tone-pos"><KpiIcon name="responses" /><dt>Total consumer responses</dt><dd>{total ?? "Not set"}</dd></div>
         </dl>
       </section>
@@ -2767,6 +2777,7 @@ export function KickOffDialog({ project, plan, onClose, onStarted }) {
   const last = lastPlanEnd(plan.plans);
   const endDate = plan.survey_end_date || last?.end_date || null;
   const endPlan = plan.survey_end_plan || last?.name || null;
+  const startDate = (plan.plans || []).map((p) => p?.start_date).filter(Boolean).sort()[0] || null;
   const submit = async () => {
     if (busy) return;
     setBusy(true);
@@ -2797,6 +2808,7 @@ export function KickOffDialog({ project, plan, onClose, onStarted }) {
       <p className="kickoff-question">Do you really want to kick off this project?</p>
       <dl className="kickoff-facts">
         <div><dt>Survey</dt><dd>Survey {number}</dd></div>
+        <div><dt>Starts on</dt><dd>{startDate ? isoDayLabel(startDate) : "—"}</dd></div>
         <div><dt>Ends on</dt><dd>{endDate ? <>{isoDayLabel(endDate)}{endPlan && <span className="muted"> · end date of {endPlan}, the last survey plan</span>}</> : "—"}</dd></div>
       </dl>
       <p className="org-dialog-info">

@@ -712,6 +712,14 @@ def update_product(product_id: int, body: ProductUpdate, request: Request, db: S
     if data.get("category_id") and data["category_id"] != product.category_id:
         raise HTTPException(status_code=409, detail="A product's category can't be changed. To have it in another category, "
                                                     "add it there as a new product.")
+    # While a survey is collecting responses the product's name, code and description are locked
+    # (like its recipe and questions): consumers are answering about this exact product.
+    if any(f in data and (data[f] or None) != (getattr(product, f) or None) for f in ("name", "sku", "description")):
+        from app.database.models import SurveyRound
+
+        if db.query(SurveyRound).filter(SurveyRound.product_id == product.id, SurveyRound.status == "live").first():
+            raise HTTPException(status_code=409, detail="A survey is collecting responses for this product, so its name, "
+                                                        "code and description are locked. They unlock when the survey ends.")
     for field in ("category_id", "name", "sku", "description", "launch_date", "min_responses"):
         if field in data and (data[field] is not None or field in ("sku", "description", "launch_date")):
             setattr(product, field, data[field])

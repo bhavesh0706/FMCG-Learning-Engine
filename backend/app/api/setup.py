@@ -91,7 +91,7 @@ def pending_setup(request: Request, db: Session = Depends(get_db)):
             if pr.setup_step is not None:
                 # Left in the Add project wizard: continue it there (its details are saved)
                 where = {2: "survey plans", 3: "survey questions"}.get(pr.setup_step, "project details")
-                steps.insert(0, _step("create", "Create project", False,
+                steps.insert(0, _step("create", "Finish project setup", False,
                                       f"Add project was left at the {where}: continue where you stopped.",
                                       {"kind": "project", "project_id": pr.id}))
             steps.append(_step("start", "Kick off", False,

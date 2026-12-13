@@ -250,6 +250,8 @@ def check_rule(rule, cost: dict) -> dict:
             reason = f"{ing}: {share:.1f}% ({expected})"
         else:
             reason = f"{ing} is {share:.1f}% of the recipe, " + (f"below the minimum {lo:g}%" if lo is not None and share < lo else f"above the maximum {hi:g}%")
+            if lo is not None and hi is not None:  # both limits: show the whole allowed range
+                reason += f" (allowed {lo:g}% – {hi:g}%)"
     elif kind == "max_cost_per_kg":  # the WHOLE recipe's cost, per the rule's UOM (₹ per kg by default)
         value = cost["cost_per_kg"] * per_kg if cost["cost_per_kg"] is not None else None  # ₹ per UOM
         expected = f"Recipe cost at most {_money(hi)}/{u}" if hi is not None else "Recipe cost limit"
@@ -295,7 +297,8 @@ def check_rule(rule, cost: dict) -> dict:
             actual = f"{_num(total)} {u}"
             reason = (f"{ing} is {_num(total)} {u} (within {range_text})" if ok else
                       f"{ing} is {_num(total)} {u}, " + (f"above the maximum {_num(hi)} {u}" if hi is not None and total > hi
-                                                          else f"below the minimum {_num(lo)} {u}"))
+                                                          else f"below the minimum {_num(lo)} {u}")
+                      + (f" (allowed {_num(lo)} – {_num(hi)} {u})" if lo is not None and hi is not None else ""))
     elif kind == "manual" or kind == "custom":  # a written rule (a type added in Master, or an older custom
         # rule without an ingredient): listed for people to check, never blocks
         ok, expected, actual, reason = True, rule.name, "Checked manually", "Written rule: checked by people, not by the system"

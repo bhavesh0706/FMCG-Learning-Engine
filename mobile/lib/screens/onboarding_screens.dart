@@ -692,7 +692,7 @@ class AuthScreen extends StatefulWidget {
 /// choice: the account's role on the server decides the screens (nextScreen()).
 const _signInTitle = 'Sign in';
 const _signInSub = 'Enter your mobile number or email and your password. You go straight to the screens of your account.';
-const _signInLabel = 'Number or EMail';
+const _signInLabel = 'Number or Email';
 const _signInFoot = 'Accounts are created by your admin or the research team. The website uses the same login.';
 
 class _AuthScreenState extends State<AuthScreen> {
@@ -862,7 +862,7 @@ class _AuthScreenState extends State<AuthScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (_signup) _field(_name, 'Full name', keyboard: TextInputType.name, autofill: const [AutofillHints.name]),
-            _field(_id, _signup ? 'Number or EMail' : _signInLabel,
+            _field(_id, _signup ? 'Number or Email' : _signInLabel,
                 keyboard: TextInputType.emailAddress,
                 autofill: const [AutofillHints.telephoneNumber, AutofillHints.email]),
             _field(_password, _signup ? 'Password (8+ letters and numbers)' : 'Password',
@@ -1256,7 +1256,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
           if (_mode == null && _error == null)
             const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
           if (_mode != null) ...[
-            _input(_id, _simple ? 'Number or EMail' : 'Work email',
+            _input(_id, _simple ? 'Number or Email' : 'Work email',
                 keyboard: TextInputType.emailAddress, readOnly: !_simple && _step == 2,
                 hint: _simple ? '98765 43210 or name@company.com' : 'name@company.com',
                 action: _step == 1 ? TextInputAction.done : TextInputAction.next),

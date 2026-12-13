@@ -3,7 +3,6 @@ import MoreText from "./MoreText";
 import { getSession } from "../services/auth";
 import Breadcrumb from "./Breadcrumb";
 import { idAfter, navigate, replacePath, useCurrentPath } from "../services/navHistory";
-import ColorLegend from "./ColorLegend";
 import { WordCounter, overWords } from "./WordLimit";
 import { CostComparison, RecommendationsPanel } from "./RecipeEconomics";
 import { ActionPlansSection } from "./ActionPlans";
@@ -229,7 +228,7 @@ export function ProductDialog({ categories, defaultCategoryId, lockCategory = fa
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
-  const valid = form.name.trim().length >= 2 && form.category_id && !overWords(form.description);
+  const valid = form.name.trim().length >= 2 && form.sku.trim().length > 0 && form.category_id && !overWords(form.description);
 
   // Survey questions and the recipe are added by the organization in its portal,
   // so a new product starts without them (the server refuses starting questions).
@@ -291,8 +290,8 @@ export function ProductDialog({ categories, defaultCategoryId, lockCategory = fa
         <input className="input" value={form.name} autoFocus placeholder="e.g. Aam (Mango) Jelly" onChange={set("name")} />
       </label>
       <label className="field">
-        <span className="field-label">Product code</span>
-        <input className="input" value={form.sku} placeholder="e.g. FOOD-AAM-JELLY" onChange={set("sku")} />
+        <span className="field-label">Product code <span className="req" aria-hidden="true">*</span></span>
+        <input className="input" value={form.sku} placeholder="e.g. FOOD-AAM-JELLY" onChange={set("sku")} aria-required="true" />
       </label>
       <label className="field">
         <span className="field-label">Description</span>
@@ -499,7 +498,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
       tone: "act",
       value: activeProducts.length ? readyCount : 0,
       of: activeProducts.length,
-      text: activeProducts.length ? "products have their 5–10 questions" : "5–10 per product, added by the Super Admin",
+      text: activeProducts.length ? "products have survey questions" : "5–10 per product, added by the Super Admin",
       action: null,
     },
     {
@@ -530,7 +529,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
               // Setup workflow: a new category goes straight on to its first product (category preselected).
               // Also when the category was reopened with Back from Add Product: saving returns to the product.
               notify("ok", dialog.fromProduct ? message : `Category "${c.name}" created. Now add its first product.`);
-              setDialog({ type: "product" });
+              setDialog({ type: "product", fromCategory: true });
             } else {
               notify("ok", message);
             }
@@ -562,7 +561,8 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
           onClose={() => setDialog(null)}
           onNeedCategory={() => setDialog({ type: "category" })}
           // Back: return to the popup of the category this product goes into (to check or change it)
-          onBack={categories.some((c) => String(c.id) === String(selectedId))
+          // Only when Add Product followed Add Category (or Back → Save of it); not from an existing category's Add Product
+          onBack={dialog.fromCategory && categories.some((c) => String(c.id) === String(selectedId))
             ? () => setDialog({ type: "category", category: categories.find((c) => String(c.id) === String(selectedId)), fromProduct: true })
             : null}
           onCreated={async (p) => {
@@ -640,7 +640,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
             <>
               {canDo("fmcg.sa.category.create") && (
                 <button type="button" className="btn btn-secondary btn-category-add" onClick={() => setDialog({ type: "category" })}>
-                  Add category
+                  + Add category
                 </button>
               )}
             </>
@@ -664,7 +664,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
               <div className="setup-text">
                 <strong className="kpi-title">
                   {st.title}
-                  <span className={`kpi-state${st.done ? " is-done" : ""}`}>{st.done ? "✓ Complete" : "To do"}</span>
+                  {!st.done && <span className="kpi-state">To do</span>}
                 </strong>
                 <span className="kpi-number">
                   {st.value}
@@ -716,11 +716,6 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
               {category?.description ? <MoreText className="muted" text={category.description} /> : category ? (
                 <p className="muted">{`${countIn(category.id)} active products`}</p>
               ) : null}
-              <ColorLegend items={[
-                { swatch: <span className="version-chip is-latest">v2</span>, label: "Current version" },
-                { swatch: <span className="version-chip">v1</span>, label: "Earlier version" },
-                { swatch: <span className="round-chip is-live">Survey</span>, label: "Collecting now" },
-              ]} />
             </div>
             {category && canManage && (
               <div className="catalog-main-actions">
@@ -862,9 +857,9 @@ function ProductPage({ product, categories, startTab, onChanged, notify, onDelet
   // The organization edits the product here; its recipe, survey questions and rounds
   // are on its Products page. Admins: read-only details, Who can survey, Rounds.
   const tabs = canManage
-    ? [["details", "Product details"]]
+    ? [["details", "Product Details"]]
     : [
-        ["details", "Product details"],
+        ["details", "Product Details"],
         ["access", "Survey team"],
         ["rounds", product.live_round ? `Survey runs · Survey ${product.live_round.number} live` : "Survey runs"],
       ];
@@ -975,7 +970,12 @@ function DetailsTab({ product, categories, onChanged, notify, onDeleted, readOnl
           Products are added and changed by the Super Admin in their portal. You'll get a notification for every change.
         </p>
       )}
-      <fieldset className="catalog-fieldset" disabled={readOnly}>
+      {!readOnly && product.live_round && (
+        <p className="recipe-lock-bar details-lock" role="note">
+          🔒 Survey {product.live_round.number} is collecting responses, so the product name, code and description are locked. They unlock when the survey ends.
+        </p>
+      )}
+      <fieldset className="catalog-fieldset" disabled={readOnly || Boolean(product.live_round)}>
       <div className="catalog-row">
         <label className="field">
           <span className="field-label">Product name <span className="req" aria-hidden="true">*</span></span>
@@ -989,8 +989,8 @@ function DetailsTab({ product, categories, onChanged, notify, onDeleted, readOnl
         </label>
       </div>
       <label className="field">
-        <span className="field-label">Product code</span>
-        <input className="input" value={form.sku} onChange={set("sku")} placeholder="e.g. FOOD-AAM-JELLY" />
+        <span className="field-label">Product code <span className="req" aria-hidden="true">*</span></span>
+        <input className="input" value={form.sku} onChange={set("sku")} placeholder="e.g. FOOD-AAM-JELLY" aria-required="true" />
       </label>
       <label className="field">
         <span className="field-label">Description</span>
@@ -1010,9 +1010,11 @@ function DetailsTab({ product, categories, onChanged, notify, onDeleted, readOnl
             </button>
           )}
         </span>
-        <button type="button" className="btn btn-primary" disabled={busy || form.name.trim().length < 2 || overWords(form.description)} onClick={save}>
+        {!product.live_round && (
+        <button type="button" className="btn btn-primary" disabled={busy || form.name.trim().length < 2 || !String(form.sku || "").trim() || overWords(form.description)} onClick={save}>
           {busy ? "Saving…" : "Save changes"}
         </button>
+        )}
       </div>
       )}
     </div>
@@ -1324,7 +1326,23 @@ export const batchLabel = (r) => [batchAmount(r), String(r?.batch_size || "").tr
 const DRAFT_PREFIX = "fmcg.draft.recipe.";
 const draftKey = (id) => `${DRAFT_PREFIX}${getSession()?.user?.id || "anon"}.${id}`;
 const readDraft = (id) => { try { return JSON.parse(localStorage.getItem(draftKey(id)) || "null"); } catch { return null; } };
-const writeDraft = (id, draft) => { try { if (draft) localStorage.setItem(draftKey(id), JSON.stringify(draft)); else localStorage.removeItem(draftKey(id)); } catch { /* storage off: no draft */ } };
+const writeDraft = (id, draft) => {
+  const had = Boolean(readDraft(id));
+  try { if (draft) localStorage.setItem(draftKey(id), JSON.stringify(draft)); else localStorage.removeItem(draftKey(id)); } catch { /* storage off: no draft */ }
+  // The setup bar and the project page block the next step while the recipe has unsaved changes.
+  if (had !== Boolean(draft)) window.dispatchEvent(new Event(RECIPE_DRAFT_EVENT));
+};
+export const RECIPE_DRAFT_EVENT = "fmcg-recipe-draft";
+// Products whose recipe has a section open for editing (Batch Size, Ingredients…) that wasn't saved yet,
+// even when the typed values happen to equal the saved ones: the next step waits for its Save.
+const openEditors = new Set();
+const markEditing = (id, on) => {
+  if (on === openEditors.has(id)) return;
+  if (on) openEditors.add(id); else openEditors.delete(id);
+  window.dispatchEvent(new Event(RECIPE_DRAFT_EVENT));
+};
+/** True while the product's recipe has unsaved changes (kept after a refresh) or a section open for editing. */
+export const hasRecipeDraft = (id) => Boolean(id) && (Boolean(readDraft(id)) || openEditors.has(Number(id)));
 
 export function batchCheck(recipe) {
   const units = unitTable();
@@ -1405,9 +1423,16 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
   // Done in the ingredients editor: checked against the recipe standards first (nothing is saved)
   const [doneCheck, setDoneCheck] = useState({ busy: false, failures: [], problem: "" });
   const finishIngredients = async () => {
+    // Every row needs an ingredient and its quantity before the standards are checked.
+    const rows = recipe.ingredients || [];
+    const incomplete = rows.length === 0 || rows.some((i) => !String(i.name || "").trim() || !(parseFloat(String(i.quantity ?? "").replace(",", ".")) > 0));
+    if (incomplete) {
+      return setDoneCheck({ busy: false, failures: [],
+        problem: rows.length === 0 ? "Add the recipe's ingredients, then click Save." : "Choose an ingredient and enter its quantity in every row, then click Save." });
+    }
     // The ingredients must add up to the batch size (within its tolerance) before Done.
     const bc = batchCheck(recipe);
-    if (bc.checked && !bc.ok) return setDoneCheck({ busy: false, failures: [], problem: bc.message });
+    if (bc.checked && !bc.ok) { setBatchWatch(true); return setDoneCheck({ busy: false, failures: [], problem: "" }); }
     setDoneCheck({ busy: true, failures: [], problem: "" });
     try {
       const res = await checkRecipeStandards(product.id, {
@@ -1430,6 +1455,10 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
   const reloadExtras = () => getRecipe(product.id).then((d) => setExtras(d)).catch(() => {});
   // Batch Size › Save: checks the batch, then saves the recipe (the success message says which version).
   const [batchError, setBatchError] = useState("");
+  // Once the batch-weight check has failed, its message follows every change live (and goes when it's fixed).
+  const [batchWatch, setBatchWatch] = useState(false);
+  const liveBatch = batchCheck(recipe);
+  const batchLive = batchWatch && liveBatch.checked && !liveBatch.ok ? liveBatch.message : "";
 
   useEffect(() => {
     let alive = true;
@@ -1470,6 +1499,13 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
   }, [product.id, onNotice, reloadKey, snapshot]);
 
   const dirty = useMemo(() => recipe && JSON.stringify(recipe) !== saved, [recipe, saved]);
+  // A section open for editing holds the next step until it's saved (or discarded).
+  const anyEditing = Boolean(editing.batch || editing.ingredients || editing.steps);
+  useEffect(() => {
+    if (snapshot) return undefined;
+    markEditing(Number(product.id), anyEditing);
+    return () => markEditing(Number(product.id), false);
+  }, [product.id, snapshot, anyEditing]);
   // Keep unsaved changes in this tab's session (until saved, discarded or sign-out).
   useEffect(() => {
     if (snapshot || !recipe || !saved) return;
@@ -1552,12 +1588,13 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
     if (!batchKgOf(recipe)) return setBatchError("Enter the batch size (a whole number) and its unit.");
     if (!String(recipe.batch_size || "").trim()) return setBatchError("Enter the batch description.");
     const bc = batchCheck(recipe);
-    if (bc.checked && !bc.ok) return setBatchError(bc.message);
+    if (bc.checked && !bc.ok) { setBatchError(""); return setBatchWatch(true); }
     setBatchError("");
     return save();
   };
   const discard = () => {
     setBatchError("");
+    setBatchWatch(false);
     setNewVersion(false);
     setDecisions([]);
     setApprove(false);
@@ -1678,20 +1715,31 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
                 Whole numbers: 100, 200 …{recipe.batch_unit && recipe.batch_unit.toLowerCase() !== "kg" && batchKgOf(recipe) ? ` (= ${batchKgOf(recipe)} kg)` : ""}
               </span>
             </label>
-            <label className="field recipe-field">
-              <span className="field-label">Batch description <span className="req" aria-hidden="true">*</span></span>
-              <input className="input" value={recipe.batch_size} maxLength={120} placeholder="e.g. 100 kg batch = 200 packets of 500 ml"
-                onChange={(e) => setRecipe({ ...recipe, batch_size: e.target.value })} />
-            </label>
-            <div className="batch-save">
-              <button type="button" className="btn btn-primary btn-sm" onClick={saveBatch} disabled={busy}>
-                {busy ? "Saving…" : "Save"}
-              </button>
-              {batchError && <p className="form-error" role="alert">{batchError}</p>}
+            <div className="field recipe-field">
+              <label className="field-label" htmlFor="batch-desc">Batch description <span className="req" aria-hidden="true">*</span></label>
+              {/* Save sits right of the box, same top and height (the row stretches both) */}
+              <div className="batch-desc-row">
+                <input id="batch-desc" className="input" value={recipe.batch_size} maxLength={120} placeholder="e.g. 100 kg batch = 200 packets of 500 ml"
+                  onChange={(e) => setRecipe({ ...recipe, batch_size: e.target.value })} />
+                <button type="button" className="btn btn-primary" onClick={saveBatch} disabled={busy}>
+                  {busy ? "Saving…" : "Save"}
+                </button>
+              </div>
             </div>
+            {(batchError || batchLive) && <p className="form-error batch-error" role="alert">{batchError || batchLive}</p>}
           </div>
         ) : (
-          <p className={batchLabel(recipe) ? "recipe-value" : "muted"}>{batchLabel(recipe) || "Not set yet."}</p>
+          batchLabel(recipe) ? (
+            // Each part labelled, so "100 kg · 100kg" reads clearly
+            <dl className="batch-view">
+              {batchAmount(recipe) && (
+                <div className="bv-tile is-size"><KpiIcon name="products" /><span><dt>Batch size</dt><dd>{batchAmount(recipe)}</dd></span></div>
+              )}
+              {String(recipe.batch_size || "").trim() && (
+                <div className="bv-tile is-desc"><KpiIcon name="draft" /><span><dt>Description</dt><dd>{String(recipe.batch_size).trim()}</dd></span></div>
+              )}
+            </dl>
+          ) : <p className="muted">Batch size not set yet.</p>
         )}
       </section>
 
@@ -1706,6 +1754,12 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
               <span className={`status-chip ${allCosted ? "is-ok" : "is-warn"}`}>
                 {allCosted ? "Costing complete" : `${missingCosts} without a cost`}
               </span>
+            )}
+            {editing.ingredients && !readOnly && (
+              // Checks the rows and closes the editor (the recipe itself is stored with Save Recipe)
+              <button type="button" className="btn btn-primary btn-sm" onClick={finishIngredients} disabled={doneCheck.busy}>
+                {doneCheck.busy ? "Checking…" : "Save"}
+              </button>
             )}
             {!editing.ingredients && !readOnly && (
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => edit("ingredients")}>
@@ -1764,18 +1818,20 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
               </div>
             ))}
             <div className="recipe-edit-foot">
-              <button type="button" className="link-btn" onClick={() => addRow("ingredients")}
-                disabled={approvedList.length > 0 && approvedList.every((n) => usedNames.has(n.trim().toLowerCase()))}
-                title={approvedList.length > 0 && approvedList.every((n) => usedNames.has(n.trim().toLowerCase())) ? "Every approved ingredient is already in the recipe" : ""}>
-                + Add ingredient
-              </button>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={finishIngredients} disabled={doneCheck.busy}>
-                {doneCheck.busy ? "Checking…" : "Done"}
-              </button>
+              {/* One row per approved ingredient: no more rows than the approved list holds */}
+              {!(approvedList.length > 0 && (recipe.ingredients.length >= approvedList.length
+                || approvedList.every((n) => usedNames.has(n.trim().toLowerCase())))) && (
+                <button type="button" className="link-btn" onClick={() => addRow("ingredients")}>
+                  + Add ingredient
+                </button>
+              )}
             </div>
+            {!doneCheck.problem && !doneCheck.failures.length && batchLive && (
+              <div className="std-failures done-check" role="alert"><strong>{batchLive}</strong></div>
+            )}
             {(doneCheck.problem || doneCheck.failures.length > 0) && (
               <div className="std-failures done-check" role="alert">
-                <strong>{doneCheck.problem || `The ingredients don't meet ${doneCheck.failures.length} recipe standard${doneCheck.failures.length === 1 ? "" : "s"}: change them, then click Done again.`}</strong>
+                <strong>{doneCheck.problem || `The ingredients don't meet ${doneCheck.failures.length} recipe standard${doneCheck.failures.length === 1 ? "" : "s"}: change them, then click Save again.`}</strong>
                 {unmetWhole.length > 0 && (
                   <ul>{unmetWhole.map((f) => <li key={f.rule_id || f.name}>{unmetText(f)}</li>)}</ul>
                 )}

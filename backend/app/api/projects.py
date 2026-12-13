@@ -332,6 +332,12 @@ def create_project(body: ProjectIn, request: Request, db: Session = Depends(get_
     # The survey questions are set before the project is created (Add project page): a project
     # starts only with a product that has 5-10 active questions, as every survey needs them. From the
     # wizard they are checked when it finishes (step 3, PUT /{id}/setup).
+    # The product's own setup must be complete (recipe saved with its ingredients and batch size, every
+    # applicable recipe standard met): checked here on saved data, so no screen or refresh can skip it.
+    unfinished = [s for s in recipe_steps(db, product, version) if not s["done"] and not s.get("optional")]
+    if unfinished:
+        raise HTTPException(status_code=409, detail=f"{product.name} v{version} isn't ready for a project: "
+                                                    + "; ".join(f"{s['label']}: {s['detail']}" for s in unfinished))
     if not body.wizard:
         _check_questions(db, product)
     existing = db.query(Project).filter(Project.product_id == product.id, Project.product_version == version).first()

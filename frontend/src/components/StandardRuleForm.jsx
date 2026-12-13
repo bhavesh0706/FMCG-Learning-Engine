@@ -27,6 +27,8 @@ const KIND_DEFAULTS = { ...KINDS };
 // Every active rule type in Master (built-in and added, each added one checked like a built-in rule).
 const KIND_BASE = {};
 const baseKind = (code) => KIND_BASE[code] || code;
+// Limits take plain positive numbers only: digits and one decimal point (20.5), no minus sign or letters.
+const numOnly = (v) => String(v).replace(/[^0-9.]/g, "").replace(/(\..*)\./g, "$1");
 onLovLoaded(() => {
   fillMap(KINDS, "RECIPE_STANDARD_TYPE");
   Object.keys(KIND_BASE).forEach((k) => delete KIND_BASE[k]);
@@ -222,20 +224,20 @@ export default function StandardRuleForm({ productId = null, rule = null, onSave
         onChange={(e) => setF({ ...f, name: e.target.value })} />
       {bk === "ingredient_share" && (
         <input className="input" inputMode="decimal" placeholder="Min %" value={f.min_value} aria-label="Min %"
-          onChange={(e) => setF({ ...f, min_value: e.target.value })} />
+          onChange={(e) => setF({ ...f, min_value: numOnly(e.target.value) })} />
       )}
       {bk === "custom" && (
         <>
           <input className="input" inputMode="decimal" placeholder={`Min ${f.unit}`} value={f.min_value} aria-label={`Min quantity in ${f.unit}`}
-            onChange={(e) => setF({ ...f, min_value: e.target.value })} />
+            onChange={(e) => setF({ ...f, min_value: numOnly(e.target.value) })} />
           <input className="input" inputMode="decimal" placeholder={`Max ${f.unit}`} value={f.max_value} aria-label={`Max quantity in ${f.unit}`}
-            onChange={(e) => setF({ ...f, max_value: e.target.value })} />
+            onChange={(e) => setF({ ...f, max_value: numOnly(e.target.value) })} />
           {uomSelect}
         </>
       )}
       {(bk === "ingredient_share" || isCost) && (
         <input className="input" inputMode="decimal" placeholder={isCost ? `Max ₹ per ${f.unit}` : "Max %"} value={f.max_value}
-          aria-label={isCost ? `Max ₹ per ${f.unit}` : "Max %"} onChange={(e) => setF({ ...f, max_value: e.target.value })} />
+          aria-label={isCost ? `Max ₹ per ${f.unit}` : "Max %"} onChange={(e) => setF({ ...f, max_value: numOnly(e.target.value) })} />
       )}
       {isCost && uomSelect}
       {!productId && (

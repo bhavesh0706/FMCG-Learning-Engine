@@ -90,8 +90,8 @@ def test_every_organization_change_notifies_the_admins_with_what_changed(client,
     cid = client.post("/categories", headers=auth(org), json={"name": _unique("Drinks ")}).json()["id"]
     pid = client.post("/products", headers=auth(org), json={"category_id": cid, "name": "Mango Lassi", "sku": _unique("LAS-")}).json()["id"]
     open_round(db, db.get(Product, pid))  # admins see the product (and its changes) once a round has started
+    end_live_surveys(db)  # name, code and description are locked (and it can't be deactivated) while a survey collects
     client.put(f"/products/{pid}", headers=auth(org), json={"name": "Mango Lassi 200 ml"})  # a product keeps its category
-    end_live_surveys(db)  # a product can't be deactivated while its survey collects
     client.delete(f"/products/{pid}", headers=auth(org))
     client.put(f"/products/{pid}", headers=auth(org), json={"is_active": True})
     client.put(f"/categories/{cid}", headers=auth(org), json={"name": "Dairy drinks"})
@@ -142,6 +142,7 @@ def test_only_active_admins_are_notified(client, db, admin, org, alice, product)
     retired.is_active = 0
     db.commit()
     open_round(db, product)
+    end_live_surveys(db)  # the description is locked while a survey collects
     client.put(f"/products/{product.id}", headers=auth(org), json={"description": "New pack"})
     assert len(_bell(db, admin)) == 1
     assert _bell(db, retired) == [] and _bell(db, alice) == [] and _bell(db, org) == []

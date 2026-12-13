@@ -2255,6 +2255,9 @@ const HISTORY_SORTS = {
   name: { label: "Name (A–Z)", fn: (a, b) => a.name.localeCompare(b.name) },
 };
 
+// Survey history tabs, each with its own address: #/survey-history/<tab> (By product has none).
+const HISTORY_TABS = ["products", "surveys", "checks", "analytics", "reviews"];
+
 function ProductHistory({ onOpenProduct, onOpenUnlinked, onOpenFeedback, tab = "products", onTabChange }) {
   // Product checks waiting for review (badge on the tab)
   const [checkCounts, setCheckCounts] = useState({});
@@ -5145,7 +5148,7 @@ function AppContent({ user }) {
 
   const goHistory = (tab = "products") => {
     loadFeedbackHistory();
-    openRoute(tab === "surveys" ? "survey-history/surveys" : "survey-history");
+    openRoute(HISTORY_TABS.includes(tab) && tab !== "products" ? `survey-history/${tab}` : "survey-history");
   };
 
   const [historyRound, setHistoryRound] = useState(null); // round shown on the product page (null = all)
@@ -5295,7 +5298,7 @@ function AppContent({ user }) {
   };
 
   /* The inner page of the address (onHash, and once when the app opens):
-       #/survey-history                        products tab    #/survey-history/surveys  every survey
+       #/survey-history                        products tab    #/survey-history/surveys  every survey (also /checks, /analytics, /reviews)
        #/survey-history/unlinked               recordings without a product
        #/survey-history/product/5[/round/2]    a product's report (that round)
        #/survey-history/feedback/9             one recording's analysis
@@ -5329,7 +5332,7 @@ function AppContent({ user }) {
       return;
     }
     setHistoryMode("products");
-    setHistoryTab(kind === "surveys" ? "surveys" : "products");
+    setHistoryTab(HISTORY_TABS.includes(kind) ? kind : "products");
   }
 
   // Address bar -> page, refusing pages this role may not open. Redirects REPLACE the address, so
@@ -5874,7 +5877,7 @@ function AppContent({ user }) {
                 onOpenUnlinked={openUnlinked}
                 onOpenFeedback={openFeedback}
                 tab={historyTab}
-                onTabChange={(t) => openRoute(t === "surveys" ? "survey-history/surveys" : "survey-history")}
+                onTabChange={(t) => openRoute(t !== "products" && HISTORY_TABS.includes(t) ? `survey-history/${t}` : "survey-history")}
               />
             </ResultsBoundary>
           )

@@ -86,7 +86,7 @@ const ROLE_BRAND = {
     headline: "Every survey, captured right in the field.",
     line: "Pick the product, ask the questions, record the customer; the app does the rest.",
     features: [
-      ["⚡", "Quick surveys", "Product, customer and questions in a few taps"],
+      ["⚡", "Quick surveys", "Pick the product, add the customer and record their answers in minutes"],
       ["☁️", "Works offline", "Surveys upload by themselves when you're back online"],
       ["🎙️", "Any language", "Customers answer in English or Indian languages"],
     ],
@@ -120,9 +120,8 @@ const ROLE_FROM_LABEL = { Admin: "admin", "Super Admin": "client", Organization:
 const SIGN_IN_COPY = {
   title: "Sign in",
   sub: "Enter your mobile number or email and your password. You go straight to the screens of your account.",
-  label: "Number or EMail",
+  label: "Number or Email",
   placeholder: "98765 43210 or name@company.com",
-  foot: "Accounts are created by your admin or the research team. The mobile app uses the same login.",
 };
 
 function savedRole() {
@@ -215,7 +214,7 @@ function ResetPasswordCard({ apiBase, roleName, initialEmail, simple = false, on
       )}
 
       <label className="login-field">
-        <span>{simple ? "Number or EMail" : "Work email"}</span>
+        <span>{simple ? "Number or Email" : "Work email"}</span>
         <input className="login-input" type={simple ? "text" : "email"} value={email} autoComplete="username" inputMode="email"
           readOnly={!simple && step === 2} onChange={(e) => setEmail(e.target.value)}
           placeholder={simple ? "98765 43210 or name@company.com" : "name@company.com"} autoFocus={simple || step === 1} />
@@ -419,7 +418,7 @@ export default function LoginPage({ apiBase, onSignedIn }) {
               )}
 
               <label className="login-field">
-                <span>{setup ? "Number or EMail" : copy.label}</span>
+                <span>{setup ? "Number or Email" : copy.label}</span>
                 <input ref={setup ? undefined : firstField} className="login-input" value={identifier}
                   inputMode="email" autoComplete="username"
                   onChange={(e) => setIdentifier(e.target.value)}
@@ -477,11 +476,9 @@ export default function LoginPage({ apiBase, onSignedIn }) {
                 {busy ? (setup ? "Creating…" : "Signing in…") : setup ? "Create admin account" : "Sign in"}
               </button>
 
-              <p className="login-foot">
-                {setup
-                  ? "This setup appears only once, before the first admin exists."
-                  : copy.foot}
-              </p>
+              {setup && (
+                <p className="login-foot">This setup appears only once, before the first admin exists.</p>
+              )}
 
               {!setup && recent.length > 0 && (
                 <div className="login-recent">

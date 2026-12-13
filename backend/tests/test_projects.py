@@ -459,6 +459,9 @@ def test_the_admin_shares_the_target_among_the_team_and_nobody_exceeds_their_sha
     client.put(f"/action-plans/{plan['id']}", headers=auth(org), json={**PLAN_DATES, **PLAN, "target": 4, "cities": []})
     assert db.query(Notification).filter_by(user_id=admin.id, kind="allocation_needed").count() >= 1, "Admin told to reallocate"
     client.put(url, headers=auth(admin), json={"members": [{"user_id": ishaan.id, "target": 3}, {"user_id": suresh.id, "target": 1}]})
+    # The team is allocated: the Super Admin can only increase the plan's responses, never lower them.
+    lower = client.put(f"/action-plans/{plan['id']}", headers=auth(org), json={**PLAN_DATES, **PLAN, "target": 3, "cities": []})
+    assert lower.status_code == 409 and "can't go below 4 responses" in lower.json()["detail"]
     assert client.post(f"/org/projects/{proj}/start", headers=auth(org), json={"due_date": survey_end(client, auth(org), proj)}).status_code == 200
 
     hist = client.get(f"/admin/action-plans/{plan['id']}/allocation-history", headers=auth(admin)).json()["history"]
@@ -612,3 +615,14 @@ def test_a_round_started_without_a_project_checks_its_plans_end_too(client, db):
     assert db.query(SurveyRound).filter(SurveyRound.product_id == pid).count() == 0, "a refused date leaves no round behind"
     good = client.post(f"/org/products/{pid}/rounds", headers=auth(org), json={"due_date": day(7)})
     assert good.status_code == 201, good.text
+
+def test_a_project_needs_the_products_setup_finished_whatever_the_screen_shows(client, db):
+    """No project for a product whose recipe isn't saved: checked on the server, so a refresh or an
+    old screen can't skip the step."""
+    org = make_user(db, role="client")
+    cid, _other, pid = _setup(client, org, recipe=False, project=False)
+    r = client.post("/org/projects", headers=auth(org), json={"project_name": "Too early", "category_id": cid, "product_id": pid})
+    assert r.status_code == 409 and "isn't ready for a project" in r.json()["detail"] and "Recipe" in r.json()["detail"]
+    client.put(f"/products/{pid}/recipe", headers=auth(org), json=RECIPE)
+    assert client.post("/org/projects", headers=auth(org), json={"project_name": "Now ready", "category_id": cid,
+                                                                  "product_id": pid}).status_code == 201

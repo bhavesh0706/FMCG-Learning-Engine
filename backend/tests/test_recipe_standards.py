@@ -164,3 +164,15 @@ def test_the_same_rule_cant_be_added_twice(client, db, org, shop):
         assert r.status_code == 409, body
     # a different check on the same ingredient is fine
     _rule(client, org, name="Sugar usage", kind="ingredient_share", ingredient="Sugar", max_value=10, product_id=p.id)
+
+
+def test_an_unmet_usage_range_names_both_the_minimum_and_the_maximum():
+    from types import SimpleNamespace
+
+    from app.services.recipe_tools import check_rule, costing
+
+    rule = SimpleNamespace(id=1, kind="ingredient_share", ingredient="Water", min_value=20, max_value=30, unit=None, name="Water usage %")
+    recipe = {"batch_size": "100 kg", "ingredients": [{"name": "Water", "quantity": "5", "unit": "kg"},
+                                                       {"name": "Curd", "quantity": "95", "unit": "kg"}]}
+    r = check_rule(rule, costing(recipe))
+    assert "below the minimum 20%" in r["reason"] and "(allowed 20% – 30%)" in r["reason"]

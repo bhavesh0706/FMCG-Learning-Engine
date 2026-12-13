@@ -139,19 +139,18 @@ export function useFocusTrap({ initialFocus, lockScroll = true } = {}) {
       node.focus();
     }
 
+    // Tab / Shift+Tab move through every field AND button of the popup (Back, Cancel, Save…).
+    // Moved here by hand: Safari's Tab skips buttons by default, so every browser behaves the same.
     const onKey = (e) => {
-      if (e.key !== "Tab") return;
-      const items = Array.from(node.querySelectorAll(selector));
+      if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
+      const items = Array.from(node.querySelectorAll(selector))
+        .filter((el) => el.type !== "hidden" && el.getClientRects().length > 0 && !el.closest("[inert]"));
       if (!items.length) return;
-      const firstItem = items[0];
-      const lastItem = items[items.length - 1];
-      if (e.shiftKey && document.activeElement === firstItem) {
-        e.preventDefault();
-        lastItem.focus();
-      } else if (!e.shiftKey && document.activeElement === lastItem) {
-        e.preventDefault();
-        firstItem.focus();
-      }
+      e.preventDefault();
+      const at = items.indexOf(document.activeElement);
+      const next = at === -1 ? (e.shiftKey ? items.length - 1 : 0)
+        : (at + (e.shiftKey ? -1 : 1) + items.length) % items.length;
+      items[next].focus();
     };
     node.addEventListener("keydown", onKey);
 

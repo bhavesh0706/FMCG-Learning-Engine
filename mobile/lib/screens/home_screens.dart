@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../main.dart';
 import '../widgets/design.dart';
 import '../services/api_service.dart';
+import '../services/connectivity_service.dart';
 import '../services/session.dart';
 import '../services/offline_catalog.dart';
 import '../services/survey_queue.dart';
@@ -411,10 +412,27 @@ class _AssignedToYou extends StatefulWidget {
 class _AssignedToYouState extends State<_AssignedToYou> {
   List<Map<String, dynamic>> _plans = const [];
 
+  // Reload when the app gets back online, signs in to the server, or Home is pulled to refresh
+  // (stats change), so an offline copy from earlier is replaced by the server's current list.
+  late final List<Listenable> _triggers = [
+    ConnectivityService.online, Session.offlineMode, Session.needsOnlineSignIn, Session.user, Session.stats,
+  ];
+
   @override
   void initState() {
     super.initState();
+    for (final t in _triggers) {
+      t.addListener(_load);
+    }
     _load();
+  }
+
+  @override
+  void dispose() {
+    for (final t in _triggers) {
+      t.removeListener(_load);
+    }
+    super.dispose();
   }
 
   Future<void> _load() async {

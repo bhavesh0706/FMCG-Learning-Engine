@@ -1063,20 +1063,18 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                   </div>
                 )}
                 <div className="field">
-                  <span className="field-label" id="audience-label">Consumer group</span>
+                  <span className="field-label" id="audience-label">Audience Type</span>
                   {planAudience ? (
                     // Set by the survey plan: the survey person can't change it (the server uses the plan's too).
+                    // Same words as the survey plan card ("Internal only" / "External only").
                     <p className="ap-note audience-fixed" role="note">
-                      <strong>{AUDIENCE_LABEL[planAudience]}</strong> only · set by the survey plan “{myPlan.plan_name}”
+                      <strong>{planAudience === "internal" ? "Internal only" : "External only"}</strong>
                     </p>
                   ) : (
-                    <ChoiceGroup label="Consumer group" options={[AUDIENCE_LABEL.external, AUDIENCE_LABEL.internal]} compact
+                    <ChoiceGroup label="Audience Type" options={[AUDIENCE_LABEL.external, AUDIENCE_LABEL.internal]} compact
                       value={AUDIENCE_LABEL[audience === "internal" ? "internal" : "external"]}
                       onChange={(v) => setAudience(v === AUDIENCE_LABEL.internal ? "internal" : "external")} />
                   )}
-                  <span className="field-hint">
-                    External: a real consumer from the market. Internal: our own staff, their family or friends.
-                  </span>
                 </div>
                 <div className="form-grid cols-2">
                   {/* Signed in: the survey person is shown above; otherwise their name is asked */}
@@ -1089,7 +1087,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                     </Field>
                   )}
                   <div className={`field${signedInName ? " is-wide" : ""}`}>
-                    <span className="field-label">Where the survey is taken</span>
+                    <span className="field-label">Assigned City</span>
                     <p className="ap-note survey-place-same" role="note">
                       {surveyLocation
                         ? <><strong>{surveyLocation}</strong><span className="muted small"> · the consumer's location</span></>
@@ -1187,7 +1185,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
           onClick={next}
           disabled={step === 0 && catalogLoading}
         >
-          {assignedScreen ? "Next: choose the product" : step < 2 ? "Continue" : locked ? "Back to the analysis" : "Continue to feedback"}
+          {assignedScreen ? "Next" : step < 2 ? "Continue" : locked ? "Back to the analysis" : "Continue to feedback"}
         </button>
       </div>
     </section>

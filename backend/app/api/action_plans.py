@@ -221,6 +221,12 @@ def update_action_plan(plan_id: int, body: ActionPlanBody, request: Request, db:
             floor = sum(done.get((plan.id, m.user_id), 0) for m in members)
             if plan.target < floor:
                 raise P.PlanError(f"The team already submitted {floor} response(s) in this plan: its target can't go below {floor}.", 409)
+            # Once the Admin has allocated the team, the target can only go up: lowering it would
+            # undo responses the Admin already gave out to survey persons.
+            allocated = sum(m.target or 0 for m in members)
+            if allocated and plan.target < old_target:
+                raise P.PlanError(f"“{plan.name}” can't go below {old_target} responses: the team is already allocated. "
+                                  "You can only increase it.", 409)
     except P.PlanError as e:
         db.rollback()
         _fail(e)

@@ -1203,13 +1203,15 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
           padding: const EdgeInsets.only(bottom: 12),
           child: _planAudience != null
               // Set by the survey plan: fixed (the server uses the plan's audience too)
-              ? Text.rich(TextSpan(children: [
-                  TextSpan(text: _planAudience == 'internal' ? 'Internal (staff, family)' : 'External consumer',
+              ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Audience Type', style: TextStyle(fontSize: 12.5, color: AppColors.muted, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  // Same words as the survey plan card
+                  Text(_planAudience == 'internal' ? 'Internal only' : 'External only',
                       style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.ink)),
-                  TextSpan(text: ' only · set by the survey plan “${_myPlan?['plan_name'] ?? ''}”', style: TextStyle(color: AppColors.muted)),
-                ]))
+                ])
               : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Consumer group', style: TextStyle(fontSize: 12.5, color: AppColors.muted, fontWeight: FontWeight.w600)),
+                  Text('Audience Type', style: TextStyle(fontSize: 12.5, color: AppColors.muted, fontWeight: FontWeight.w600)),
                   const SizedBox(height: 6),
                   SegmentedButton<String>(
                     segments: const [
@@ -1219,9 +1221,6 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
                     selected: {_audience},
                     onSelectionChanged: (s) => setState(() => _audience = s.first),
                   ),
-                  const SizedBox(height: 4),
-                  Text('External: a real consumer from the market. Internal: our own staff, their family or friends.',
-                      style: TextStyle(fontSize: 12, color: AppColors.muted)),
                 ]),
         ),
         if (Session.user.value != null)
@@ -1248,7 +1247,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
           decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: AppColors.line)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Where the survey is taken', style: TextStyle(fontSize: 12.5, color: AppColors.muted, fontWeight: FontWeight.w600)),
+            Text('Assigned City', style: TextStyle(fontSize: 12.5, color: AppColors.muted, fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
             Text(_surveyPlaceText.isEmpty ? "The consumer's location, once it's found or chosen." : _surveyPlaceText,
                 style: TextStyle(fontWeight: _surveyPlaceText.isEmpty ? FontWeight.w400 : FontWeight.w800, color: _surveyPlaceText.isEmpty ? AppColors.muted : AppColors.ink)),
