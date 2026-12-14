@@ -70,8 +70,8 @@ def test_three_failed_standards_block_the_round_and_nothing_is_created(client, d
     failed = {f["name"]: f for f in detail["failed_standards"]}
     assert set(failed) == {"Cardamom at most 2500/kg", "Recipe at most 80/kg", "Sugar at most 5%"}, "the met rule isn't listed"
     c = failed["Cardamom at most 2500/kg"]
-    assert (c["ingredient"], c["expected"], c["actual"]) == ("cardamom powder", "cardamom powder at most ₹2,500.00/kg", "Cardamom powder: ₹2,600.00/kg")
-    assert failed["Recipe at most 80/kg"]["actual"] == "₹84.14/kg" and failed["Recipe at most 80/kg"]["ingredient"] is None
+    assert (c["ingredient"], c["expected"], c["actual"]) == ("cardamom powder", "cardamom powder at most GH₵2,500.00/kg", "Cardamom powder: GH₵2,600.00/kg")
+    assert failed["Recipe at most 80/kg"]["actual"] == "GH₵84.14/kg" and failed["Recipe at most 80/kg"]["ingredient"] is None
     assert (failed["Sugar at most 5%"]["ingredient"], failed["Sugar at most 5%"]["expected"], failed["Sugar at most 5%"]["actual"]) == ("sugar", "at most 5%", "8.5%")
     assert _counts(db, lassi) == before, "no round, no notification, product unchanged"
     assert db.query(AuditLog).filter(AuditLog.summary.like(f"Survey not started for product #{lassi.id}%")).count() == 1

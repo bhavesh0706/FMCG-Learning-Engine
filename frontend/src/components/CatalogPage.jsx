@@ -7,12 +7,12 @@ import { WordCounter, overWords } from "./WordLimit";
 import { CostComparison, RecommendationsPanel } from "./RecipeEconomics";
 import { ActionPlansSection } from "./ActionPlans";
 import KpiIcon from "./KpiIcon";
-import { fillMap, lovValues, onLovLoaded, patchMap } from "../services/lov";
+import { fillMap, lovReady, lovValues, masterOptions, onLovLoaded, patchMap } from "../services/lov";
 import { toKg, unitCode, unitGroups, unitTable } from "../services/units";
 import { AttachmentsCard, LegacyStepsCard, StandardsCard } from "./RecipeExtras";
 
-// ₹ with up to 2 decimals; "—" when unknown (same as the old Costing table)
-const money = (v) => (v == null ? "—" : `₹${Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 })}`);
+// Price with up to 2 decimals; "—" when unknown (same as the old Costing table)
+const money = (v) => formatMoney(v); // in the currency chosen in Master > Currency
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { confirmDialog } from "./ConfirmDialog";
 import Modal from "./Modal";
@@ -43,6 +43,7 @@ import {
 } from "../services/catalogAdminApi";
 import Select from "./Select";
 import { canDo } from "../services/permissions";
+import { money as formatMoney, currencySymbol } from "../services/currency";
 
 /*
   Catalog (admin)
@@ -1015,7 +1016,9 @@ function DetailsTab({ product, categories, onChanged, notify, onDeleted, readOnl
 
 /* ---------------- Questions ---------------- */
 
-const emptyQuestion = { text: "", question_type: "rating", options: "", required: true, report_role: "" };
+const emptyQuestion = { text: "", question_type: "rating", options: "", required: true, report_role: "", type_label: "", allow_other: false };
+// Choice types that can also offer "Other (please specify)" to the respondent.
+const OTHER_OPTION_TYPES = ["single_choice", "multiple_choice"];
 
 // How a question feeds the client summary of the consolidated report.
 const REPORT_ROLES = {
@@ -1075,6 +1078,8 @@ export function QuestionsTab({ product, onChanged = () => {}, onNotice, readOnly
       question_type: editing.question_type,
       required: editing.required,
       report_role: editing.report_role || null,
+      type_label: editing.question_type === "other" ? (editing.type_label || "").trim() : null,
+      allow_other: OTHER_OPTION_TYPES.includes(baseType(editing.question_type)) && Boolean(editing.allow_other),
       options: OPTION_TYPES.includes(baseType(editing.question_type))
         ? editing.options.split("\n").map((o) => o.trim()).filter(Boolean)
         : null,
@@ -1137,7 +1142,11 @@ export function QuestionsTab({ product, onChanged = () => {}, onNotice, readOnly
         <label className="field">
           <span className="field-label">Answer type</span>
           <Select className="input" value={editing.question_type} onChange={(e) => setEditing({ ...editing, question_type: e.target.value })}>
-            {Object.entries(TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            {/* Only the types in Master > Question type (nothing written in the code). */}
+            {masterOptions("QUESTION_TYPE").map((v) => <option key={v.code} value={v.code}>{v.label}</option>)}
+            {!masterOptions("QUESTION_TYPE").some((v) => v.code === editing.question_type) && (editing.id || !lovReady()) && (
+              <option value={editing.question_type}>{TYPES[editing.question_type] || editing.question_type}</option>
+            )}
           </Select>
         </label>
         <label className="catalog-check">
@@ -1151,6 +1160,8 @@ export function QuestionsTab({ product, onChanged = () => {}, onNotice, readOnly
           onChange={(e) => setEditing({ ...editing, report_role: e.target.value })}>
           <option value="">Not in the client summary (still in survey answers)</option>
           {Object.entries(REPORT_ROLES)
+            // Only the roles in Master > Question report role (the saved one stays visible).
+            .filter(([k]) => masterOptions("REPORT_ROLE").some((v) => v.code === k) || k === editing.report_role)
             .filter(([k, r]) => r.types.includes(baseType(editing.question_type)) || k === editing.report_role)
             .map(([k, r]) => <option key={k} value={k}>{r.label}</option>)}
         </Select>
@@ -1162,6 +1173,14 @@ export function QuestionsTab({ product, onChanged = () => {}, onNotice, readOnly
           </span>
         )}
       </label>
+      {editing.question_type === "other" && (
+        <label className="field">
+          <span className="field-label">Write The Answer Type <span className="req" aria-hidden="true">*</span></span>
+          <input className="input" maxLength={80} value={editing.type_label || ""} placeholder="e.g. Age in years, Favourite brand, Price paid"
+            onChange={(e) => setEditing({ ...editing, type_label: e.target.value })} />
+          <span className="field-hint">The respondent answers this question in their own words.</span>
+        </label>
+      )}
       {OPTION_TYPES.includes(baseType(editing.question_type)) && (
         <label className="field">
           <span className="field-label">
@@ -1176,9 +1195,16 @@ export function QuestionsTab({ product, onChanged = () => {}, onNotice, readOnly
             onChange={(e) => setEditing({ ...editing, options: e.target.value })} />
         </label>
       )}
+      {OTHER_OPTION_TYPES.includes(baseType(editing.question_type)) && (
+        <label className="catalog-check">
+          <input type="checkbox" checked={Boolean(editing.allow_other)} onChange={(e) => setEditing({ ...editing, allow_other: e.target.checked })} />
+          Add An “Other (Please Specify)” Option: The Respondent Writes Their Own Answer
+        </label>
+      )}
       <div className="catalog-form-actions">
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing(null)}>Cancel</button>
-        <button type="button" className="btn btn-primary btn-sm" disabled={busy || editing.text.trim().length < 5} onClick={save}>
+        <button type="button" className="btn btn-primary btn-sm"
+          disabled={busy || editing.text.trim().length < 5 || (editing.question_type === "other" && (editing.type_label || "").trim().length < 2)} onClick={save}>
           {busy ? "Saving…" : editing.id ? "Save question" : "Add question"}
         </button>
       </div>
@@ -1232,7 +1258,10 @@ export function QuestionsTab({ product, onChanged = () => {}, onNotice, readOnly
                   {/* A red star marks a mandatory question; optional ones have none (and the Optional tag) */}
                   <strong>{q.text}{q.required && <span className="req" title="Mandatory"> *<span className="visually-hidden"> (mandatory)</span></span>}</strong>
                   <span className="question-meta">
-                    <span className={`qtype qtype-${q.question_type}`}>{TYPES[q.type_code] || TYPES[q.question_type] || q.type_code || q.question_type}</span>
+                    <span className={`qtype qtype-${q.question_type}`}>
+                      {q.type_code === "other" && q.type_label ? `Other: ${q.type_label}` : TYPES[q.type_code] || TYPES[q.question_type] || q.type_code || q.question_type}
+                      {q.allow_other ? " + Other" : ""}
+                    </span>
                     {!q.required && <span className="qtag">Optional</span>}
                     {snapshot && q.still_asked === false && <span className="qtag">No longer asked</span>}
                     {q.report_role && REPORT_ROLES[q.report_role] && (
@@ -1246,7 +1275,7 @@ export function QuestionsTab({ product, onChanged = () => {}, onNotice, readOnly
                   <button type="button" className="icon-btn" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
                   <button type="button" className="icon-btn" aria-label="Move down" disabled={i === count - 1} onClick={() => move(i, 1)}>↓</button>
                   <button type="button" className="link-btn"
-                    onClick={() => setEditing({ id: q.id, text: q.text, question_type: q.type_code && TYPES[q.type_code] ? q.type_code : q.question_type, required: q.required, options: (q.options || []).join("\n"), report_role: q.report_role || "" })}>
+                    onClick={() => setEditing({ id: q.id, text: q.text, question_type: q.type_code && TYPES[q.type_code] ? q.type_code : q.question_type, required: q.required, options: (q.options || []).join("\n"), report_role: q.report_role || "", type_label: q.type_label || "", allow_other: Boolean(q.allow_other) })}>
                     Edit
                   </button>
                   <button type="button" className="link-btn danger-link" onClick={() => remove(q)}>Remove</button>
@@ -1495,9 +1524,10 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
   const anyEditing = Boolean(editing.batch || editing.ingredients || editing.steps);
   useEffect(() => {
     if (snapshot) return undefined;
-    markEditing(Number(product.id), anyEditing);
+    // Only a real change holds the next step: a section just opened (nothing changed) doesn't.
+    markEditing(Number(product.id), anyEditing && dirty);
     return () => markEditing(Number(product.id), false);
-  }, [product.id, snapshot, anyEditing]);
+  }, [product.id, snapshot, anyEditing, dirty]);
   // Keep unsaved changes in this tab's session (until saved, discarded or sign-out).
   useEffect(() => {
     if (snapshot || !recipe || !saved) return;
@@ -1514,6 +1544,29 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
     return setRecipe((r) => ({ ...r, [key]: r[key].map((row, k) => (k === i ? { ...row, [field]: value } : row)) }));
   };
   const addRow = (key) => setRecipe((r) => ({ ...r, [key]: [...r[key], key === "steps" ? blankStep() : blankIngredient()] }));
+  // Recipe standards per ingredient (Usage % of the batch, Cost per KG): choosing an ingredient
+  // fills its Quantity (batch size × Usage %, in the batch's unit) and Cost per KG. Both stay editable.
+  const presetOf = (name) => (extras?.presets || []).find((p) => String(p.ingredient).trim().toLowerCase() === String(name || "").trim().toLowerCase());
+  const batchFor = () => {
+    const q = Number(recipe.batch_qty), u = String(recipe.batch_unit || "").trim();
+    if (u && q > 0) return { qty: q, unit: u };
+    const kg = batchKgOf(recipe);
+    return kg ? { qty: kg, unit: "kg" } : null;
+  };
+  const pickIngredient = (i, name) => {
+    setDoneCheck((d) => (d.failures.length || d.problem ? { busy: false, failures: [], problem: "" } : d));
+    const p = presetOf(name), b = batchFor();
+    setRecipe((r) => ({ ...r, ingredients: r.ingredients.map((row, k) => {
+      if (k !== i) return row;
+      const next = { ...row, name };
+      if (p?.usage_pct != null && b) {
+        next.quantity = String(+(b.qty * p.usage_pct / 100).toFixed(3));
+        next.unit = b.unit;
+      }
+      if (p?.cost_per_kg != null) next.cost_per_kg = String(+Number(p.cost_per_kg).toFixed(2));
+      return next;
+    }) }));
+  };
   const removeRow = (key, i) => setRecipe((r) => ({ ...r, [key]: r[key].filter((_, k) => k !== i) }));
   const edit = (part, on = true) => {
     setEditing((e) => ({ ...e, [part]: on }));
@@ -1764,14 +1817,14 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
         {editing.ingredients ? (
           <div className="ing-edit">
             <div className="ing-edit-head" aria-hidden="true">
-              <span>Ingredient</span><span>Quantity</span><span>UOM</span><span>Cost per KG (₹)</span><span>Purpose in the recipe</span><span />
+              <span>Ingredient</span><span>Quantity</span><span>UOM</span><span>{`Cost per KG (${currencySymbol()})`}</span><span>Purpose in the recipe</span><span />
             </div>
             {recipe.ingredients.map((ing, i) => (
               <div className="ing-edit-row" key={i}>
                 {approvedList.length ? (
                   // Recipe standards list the approved ingredients: choose one; each only once per recipe.
                   <Select className="input" aria-label={`Ingredient ${i + 1}`} value={ing.name}
-                    onChange={(e) => setList("ingredients", i, "name", e.target.value)}>
+                    onChange={(e) => pickIngredient(i, e.target.value)}>
                     <option value="">Choose an ingredient</option>
                     {/* Only ingredients not yet in the recipe (and this row's own one). */}
                     {approvedList
@@ -1783,7 +1836,8 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
                   </Select>
                 ) : (
                   <input className="input" aria-label={`Ingredient ${i + 1}`} placeholder="e.g. Sugar" value={ing.name}
-                    onChange={(e) => setList("ingredients", i, "name", e.target.value)} />
+                    onChange={(e) => setList("ingredients", i, "name", e.target.value)}
+                    onBlur={(e) => { if (presetOf(e.target.value)) pickIngredient(i, e.target.value); }} />
                 )}
                 {/* Quantity and its unit (Other Master > Measurement unit: Weight/Mass or Volume) */}
                 <>
@@ -1804,6 +1858,14 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
                 <input className="input" aria-label="Purpose" placeholder="e.g. Sweetness" value={ing.notes}
                   onChange={(e) => setList("ingredients", i, "notes", e.target.value)} />
                 <button type="button" className="icon-btn danger" aria-label={`Remove ingredient ${i + 1}`} onClick={() => removeRow("ingredients", i)}>×</button>
+                {presetOf(ing.name) && (presetOf(ing.name).usage_pct != null || presetOf(ing.name).cost_per_kg != null) && (
+                  <p className="ing-preset">
+                    From the recipe standards:{" "}
+                    {[presetOf(ing.name).usage_pct != null && `${+presetOf(ing.name).usage_pct}% of the batch${batchFor() ? ` = ${+(batchFor().qty * presetOf(ing.name).usage_pct / 100).toFixed(3)} ${batchFor().unit}` : " (set the batch size to fill the quantity)"}`,
+                      presetOf(ing.name).cost_per_kg != null && `${formatMoney(presetOf(ing.name).cost_per_kg)} per kg`].filter(Boolean).join(" · ")}
+                    {" "}· you can change both.
+                  </p>
+                )}
                 {unmetFor(ing.name).length > 0 && (
                   <p className="ing-unmet" role="alert">{unmetFor(ing.name).map(unmetText).join(" · ")}</p>
                 )}

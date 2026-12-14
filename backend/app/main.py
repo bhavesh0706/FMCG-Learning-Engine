@@ -8,6 +8,7 @@ from app.api.video import router as video_router
 from app.api.feedback import router as feedback_router
 from app.api.catalog import router as catalog_router
 from app.api.surveys import router as surveys_router
+from app.api.voice_answers import router as voice_answers_router
 from app.api.product_feedback import router as product_feedback_router
 from app.api.auth import router as auth_router
 from app.api.admin import router as admin_router
@@ -138,6 +139,11 @@ app.include_router(
 
 app.include_router(
     feedback_router
+)
+
+# Answers spoken during a survey's questions ("Answer By Voice")
+app.include_router(
+    voice_answers_router
 )
 
 # Categories, products and survey questions

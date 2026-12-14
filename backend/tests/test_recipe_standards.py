@@ -84,13 +84,13 @@ def test_ingredient_cost_per_kg_met_and_not_met(client, org, shop):
                  max_value=2500, product_id=lassi.id)
     res = _results(client, org, lassi)["Cardamom at most 2500/kg"]
     assert res["status"] == "NOT MET" and res["passed"] is False
-    assert res["expected"] == "cardamom powder at most ₹2,500.00/kg"
-    assert res["actual"] == "Cardamom powder: ₹2,600.00/kg"
-    assert res["reason"] == "Cardamom powder costs ₹2,600.00/kg, ₹100.00 above the maximum ₹2,500.00/kg"
+    assert res["expected"] == "cardamom powder at most GH₵2,500.00/kg"
+    assert res["actual"] == "Cardamom powder: GH₵2,600.00/kg"
+    assert res["reason"] == "Cardamom powder costs GH₵2,600.00/kg, GH₵100.00 above the maximum GH₵2,500.00/kg"
     cheaper = [(n, q, 2400 if n == "Cardamom powder" else c) for n, q, c in LASSI]
     assert client.put(f"/products/{lassi.id}/recipe", headers=auth(org), json=_recipe(cheaper)).status_code == 200
     res = _results(client, org, lassi)["Cardamom at most 2500/kg"]
-    assert res["status"] == "MET" and res["actual"] == "Cardamom powder: ₹2,400.00/kg"
+    assert res["status"] == "MET" and res["actual"] == "Cardamom powder: GH₵2,400.00/kg"
     assert rule["kind"] == "ingredient_cost_per_kg" and rule["scope"] == "product"
 
 
@@ -100,7 +100,7 @@ def test_the_recipe_cost_rule_is_independent_of_ingredient_costs(client, org, sh
     cost = _rule(client, org, name="Recipe at most 90/kg", kind="max_cost_per_kg", max_value=90, product_id=lassi.id)
     res = _results(client, org, lassi)
     assert res["Cardamom at most 2500/kg"]["status"] == "NOT MET", "one ingredient too expensive"
-    assert res["Recipe at most 90/kg"]["status"] == "MET" and res["Recipe at most 90/kg"]["actual"] == "₹84.14/kg", "the whole recipe is fine"
+    assert res["Recipe at most 90/kg"]["status"] == "MET" and res["Recipe at most 90/kg"]["actual"] == "GH₵84.14/kg", "the whole recipe is fine"
     # One recipe cost limit per product: a lower limit is an edit of that rule, not a second one
     twice = client.post("/recipe-standards", headers=auth(org), json={"name": "Recipe at most 80/kg", "kind": "max_cost_per_kg",
                                                                      "max_value": 80, "product_id": lassi.id})
@@ -108,7 +108,7 @@ def test_the_recipe_cost_rule_is_independent_of_ingredient_costs(client, org, sh
     assert client.put(f"/recipe-standards/{cost['id']}", headers=auth(org), json={"name": "Recipe at most 80/kg", "kind": "max_cost_per_kg",
                                                                                   "max_value": 80, "product_id": lassi.id}).status_code == 200
     over = _results(client, org, lassi)["Recipe at most 80/kg"]
-    assert over["status"] == "NOT MET" and "₹4.14 above the maximum ₹80.00/kg" in over["reason"]
+    assert over["status"] == "NOT MET" and "GH₵4.14 above the maximum GH₵80.00/kg" in over["reason"]
 
 
 def test_missing_costs_for_ingredient_and_recipe_rules(client, org, shop):

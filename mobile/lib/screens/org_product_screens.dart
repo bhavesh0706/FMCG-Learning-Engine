@@ -589,7 +589,7 @@ class RecipeEditorPage extends StatefulWidget {
 }
 
 class _RecipeEditorPageState extends State<RecipeEditorPage> {
-  String _rs(dynamic v) => v == null ? '—' : '₹${(v as num).toStringAsFixed(2)}';
+  String _rs(dynamic v) => AppCurrency.money(v);
 
   /// The new version's cost and profit against the current one; a version over the cost limit or
   /// below the minimum margin is released only after "Release anyway".
@@ -631,6 +631,32 @@ class _RecipeEditorPageState extends State<RecipeEditorPage> {
   String? _error;
   /// Recipe standards: the ingredients this recipe may use (empty = any ingredient may be typed).
   List<String> _approved = const [];
+  // Recipe standards per ingredient: Usage % of the batch and Cost per KG (fill a row in).
+  List<Json> _presets = const [];
+  Json? _presetOf(String name) => _presets.where((p) => _k(str(p['ingredient'])) == _k(name)).firstOrNull;
+  // The batch size in its own unit: the saved batch_qty/batch_unit, else the first "100 kg" in the text.
+  (double, String)? get _batchSize {
+    final q = widget.recipe['batch_qty'], u = str(widget.recipe['batch_unit']);
+    if (q is num && q > 0 && u.isNotEmpty && _batch.text == str(widget.recipe['batch_size'])) return (q.toDouble(), u);
+    final m = RegExp(r'(\d+(?:\.\d+)?)\s*([a-zA-Z]+)').firstMatch(_batch.text.replaceAll(',', ''));
+    return m == null ? null : (double.parse(m.group(1)!), m.group(2)!);
+  }
+
+  String _fmt(double v) => v.toStringAsFixed(3).replaceAll(RegExp(r'\.?0+$'), '');
+
+  /// Choosing an ingredient fills its Quantity (batch × Usage %) and Cost per KG from the
+  /// recipe standards. Both stay editable.
+  void _pick(int k, String name) {
+    final row = _ingredients[k];
+    row[0].text = name;
+    final p = _presetOf(name);
+    final pct = p?['usage_pct'], cpk = p?['cost_per_kg'], b = _batchSize;
+    if (pct is num && b != null) {
+      row[1].text = _fmt(b.$1 * pct / 100);
+      row[2].text = b.$2;
+    }
+    if (cpk is num) row[4].text = _fmt(cpk.toDouble());
+  }
 
   String _k(String s) => s.trim().toLowerCase();
   Set<String> get _used => {for (final r in _ingredients) if (r[0].text.trim().isNotEmpty) _k(r[0].text)};
@@ -638,7 +664,12 @@ class _RecipeEditorPageState extends State<RecipeEditorPage> {
   Future<void> _loadApproved() async {
     try {
       final full = await OrgApi.recipeFull(widget.productId);
-      if (mounted) setState(() => _approved = [for (final n in (full['approved_ingredients'] as List? ?? const [])) '$n']);
+      if (mounted) {
+        setState(() {
+          _approved = [for (final n in (full['approved_ingredients'] as List? ?? const [])) '$n'];
+          _presets = asJsonList(full['presets']);
+        });
+      }
     } catch (_) {
       // Offline or older server: free typing as before.
     }
@@ -776,7 +807,7 @@ class _RecipeEditorPageState extends State<RecipeEditorPage> {
                                 if (_ingredients[k][0].text.trim().isNotEmpty && !_approved.any((n) => _k(n) == _k(_ingredients[k][0].text)))
                                   DropdownMenuItem(value: _ingredients[k][0].text.trim(), child: Text('${_ingredients[k][0].text.trim()} (not approved)')),
                               ],
-                              onChanged: (v) => setState(() => _ingredients[k][0].text = v ?? ''),
+                              onChanged: (v) => setState(() => _pick(k, v ?? '')),
                             ),
                           ),
                   ),
@@ -793,10 +824,21 @@ class _RecipeEditorPageState extends State<RecipeEditorPage> {
                     const SizedBox(width: 8),
                     Expanded(child: _field(_ingredients[k][2], 'Unit', hint: 'kg, g, ml, %')),
                     const SizedBox(width: 8),
-                    Expanded(child: _field(_ingredients[k][4], 'Cost per KG (₹)', hint: '45', keyboard: const TextInputType.numberWithOptions(decimal: true))),
+                    Expanded(child: _field(_ingredients[k][4], 'Cost per KG (${AppCurrency.symbol})', hint: '45', keyboard: const TextInputType.numberWithOptions(decimal: true))),
                   ]),
                 ),
                 Padding(padding: const EdgeInsets.only(right: 8), child: _field(_ingredients[k][3], 'Why it\'s there (optional)')),
+                if (_presetOf(_ingredients[k][0].text) case final p?)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 0, 8, 8),
+                    child: Text(
+                      'From the recipe standards: ${[
+                        if (p['usage_pct'] is num) '${_fmt((p['usage_pct'] as num).toDouble())}% of the batch${_batchSize == null ? ' (enter the batch size to fill the quantity)' : ''}',
+                        if (p['cost_per_kg'] is num) '${AppCurrency.symbol}${_fmt((p['cost_per_kg'] as num).toDouble())} per kg',
+                      ].join(' · ')} · you can change both.',
+                      style: const TextStyle(color: AppColors.steel, fontSize: 12.5),
+                    ),
+                  ),
               ]),
             ),
           Wrap(spacing: 8, children: [
@@ -867,8 +909,11 @@ const _optionTypes = {'single_choice', 'multiple_choice', 'preference'};
 /// type each added one works like. Falls back to the six built-in types until the lists load.
 class _QuestionTypes {
   _QuestionTypes._();
+  // Labels of saved questions (built-in names until Master loads; display only).
   static final labels = Map<String, String>.of(_typeLabels);
   static final base = <String, String>{};
+  /// The dropdown's choices: exactly Master > Question type (empty until it loads; nothing written in the code).
+  static final choices = <String, String>{};
 
   static Future<void> load() async {
     try {
@@ -876,6 +921,9 @@ class _QuestionTypes {
       final values = lov.values('QUESTION_TYPE');
       if (values.isEmpty) return;
       labels
+        ..clear()
+        ..addEntries(values.where((v) => v.code.isNotEmpty).map((v) => MapEntry(v.code, v.label)));
+      choices
         ..clear()
         ..addEntries(values.where((v) => v.code.isNotEmpty).map((v) => MapEntry(v.code, v.label)));
       base
@@ -887,8 +935,12 @@ class _QuestionTypes {
   }
 
   static String baseOf(String code) => base[code] ?? code;
-  static String labelOf(Json q) =>
-      labels[str(q['type_code'])] ?? labels[str(q['question_type'])] ?? _typeLabels[str(q['question_type'])] ?? str(q['question_type']);
+  static String labelOf(Json q) {
+    final name = str(q['type_code']) == 'other' && str(q['type_label']).isNotEmpty
+        ? 'Other: ${str(q['type_label'])}'
+        : labels[str(q['type_code'])] ?? labels[str(q['question_type'])] ?? _typeLabels[str(q['question_type'])] ?? str(q['question_type']);
+    return q['allow_other'] == true ? '$name + Other' : name;
+  }
 }
 
 class ProductQuestionsTab extends StatelessWidget {
@@ -1045,6 +1097,11 @@ class _QuestionEditorSheetState extends State<QuestionEditorSheet> {
     _QuestionTypes.load().then((_) { if (mounted) setState(() {}); });
   }
   late bool _required = widget.question?['required'] != false;
+  // Answer type "Other": the answer type written for this question.
+  late final TextEditingController _typeLabel = TextEditingController(text: str(widget.question?['type_label']));
+  // Choice / Multiple choice: also offer "Other (please specify)".
+  late bool _allowOther = widget.question?['allow_other'] == true;
+  bool get _canOfferOther => _base == 'single_choice' || _base == 'multiple_choice';
   bool _saving = false;
   String? _error;
 
@@ -1052,6 +1109,7 @@ class _QuestionEditorSheetState extends State<QuestionEditorSheet> {
   void dispose() {
     _text.dispose();
     _options.dispose();
+    _typeLabel.dispose();
     super.dispose();
   }
 
@@ -1065,10 +1123,16 @@ class _QuestionEditorSheetState extends State<QuestionEditorSheet> {
       setState(() => _error = 'Add at least two answer options, one per line.');
       return;
     }
+    if (_type == 'other' && _typeLabel.text.trim().length < 2) {
+      setState(() => _error = 'Write the answer type, e.g. Age in years.');
+      return;
+    }
     final body = <String, dynamic>{
       'text': _text.text.trim(),
       'question_type': _type,
       'required': _required,
+      'type_label': _type == 'other' ? _typeLabel.text.trim() : null,
+      'allow_other': _canOfferOther && _allowOther,
       'options': _optionTypes.contains(_base) ? (_base == 'preference' && options.isEmpty ? null : options) : null,
     };
     setState(() {
@@ -1105,7 +1169,12 @@ class _QuestionEditorSheetState extends State<QuestionEditorSheet> {
             isExpanded: true,
             value: _type,
             decoration: const InputDecoration(labelText: 'Answer type'),
-            items: [for (final e in _QuestionTypes.labels.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+            // Only Master > Question type; a saved question keeps its own type even if Master dropped it.
+            items: [
+              for (final e in _QuestionTypes.choices.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+              if (!_QuestionTypes.choices.containsKey(_type))
+                DropdownMenuItem(value: _type, child: Text(_QuestionTypes.labels[_type] ?? _typeLabels[_type] ?? _type)),
+            ],
             onChanged: (v) => setState(() => _type = v ?? 'rating'),
           ),
           if (_optionTypes.contains(_base)) ...[
@@ -1120,6 +1189,25 @@ class _QuestionEditorSheetState extends State<QuestionEditorSheet> {
               ),
             ),
           ],
+          if (_type == 'other') ...[
+            const SizedBox(height: 12),
+            TextField(
+              controller: _typeLabel,
+              maxLength: 80,
+              decoration: const InputDecoration(
+                labelText: 'Write the answer type',
+                hintText: 'e.g. Age in years, Favourite brand',
+                helperText: 'The respondent answers in their own words.',
+              ),
+            ),
+          ],
+          if (_canOfferOther)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _allowOther,
+              onChanged: (v) => setState(() => _allowOther = v),
+              title: const Text('Add an “Other (please specify)” option'),
+            ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             value: _required,

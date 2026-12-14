@@ -72,3 +72,80 @@ def test_replace_keeps_old_answers_add_respects_the_limit_and_products_are_sourc
     assert over.status_code == 400 and "at most 10" in over.json()["detail"]
     # survey persons can't use templates
     assert client.get("/question-templates", headers=auth(alice)).status_code == 403
+
+def test_category_templates_are_offered_first_and_managed_by_category(client, db):
+    """A template made for a category comes first for that category's products, then the general ones,
+    then other categories'; a template can be created, moved to another category and removed."""
+    org = make_user(db, role="client")
+    bev = client.post("/categories", headers=auth(org), json={"name": _unique("Beverage ")}).json()["id"]
+    snacks = client.post("/categories", headers=auth(org), json={"name": _unique("Snacks ")}).json()["id"]
+    questions = [{"text": "How would you rate the taste of {product}?", "question_type": "rating"},
+                 {"text": "Would you buy {product} again?", "question_type": "yes_no"}]
+    made = {}
+    for key, cat in (("bev", bev), ("general", None), ("snacks", snacks)):
+        r = client.post("/question-templates", headers=auth(org),
+                        json={"name": _unique(f"{key} set "), "category_id": cat, "questions": questions})
+        assert r.status_code == 201, r.text
+        made[key] = r.json()
+    assert made["bev"]["category_id"] == bev and made["general"]["category_id"] is None
+    listed = client.get(f"/question-templates?category_id={bev}", headers=auth(org)).json()["templates"]
+    mine = [t for t in listed if t["id"] in {m["id"] for m in made.values()}]
+    assert [t["id"] for t in mine] == [made["bev"]["id"], made["general"]["id"], made["snacks"]["id"]]
+    assert [t["relevance"] for t in mine] == ["category", "general", "other"]
+    # move the snacks template to Beverage, then remove it
+    r = client.put(f"/question-templates/{made['snacks']['id']}", headers=auth(org), json={"category_id": bev})
+    assert r.status_code == 200 and r.json()["category_id"] == bev
+    assert client.delete(f"/question-templates/{made['snacks']['id']}", headers=auth(org)).status_code == 200
+    ids = {t["id"] for t in client.get("/question-templates", headers=auth(org)).json()["templates"]}
+    assert made["snacks"]["id"] not in ids and made["bev"]["id"] in ids
+    # applied to a Beverage product, {product} reads its name
+    pid = client.post("/products", headers=auth(org), json={"category_id": bev, "name": _unique("Mango Lassi ")}).json()["id"]
+    pname = client.get(f"/products/{pid}", headers=auth(org)).json()["name"]
+    r = client.post("/question-templates/apply", headers=auth(org), json={"product_id": pid, "template_id": made["bev"]["id"]})
+    assert r.status_code == 200, r.text
+    assert _active(db, pid)[0].text == f"How would you rate the taste of {pname}?"
+
+
+def test_questions_by_recipe_version_and_by_category(client, db):
+    """An earlier recipe version that asked different questions is offered on its own (and can be
+    applied); the same questions as now are not repeated. Each category offers one starting set."""
+    from app.database.models import RecipeVersion, Respondent, SurveyAnswer, SurveyResponse, SurveyRound
+
+    org = make_user(db, role="client")
+    cat = client.post("/categories", headers=auth(org), json={"name": _unique("Cereals ")}).json()["id"]
+    src = client.post("/products", headers=auth(org), json={"category_id": cat, "name": _unique("Corn Flakes ")}).json()["id"]
+    sname = client.get(f"/products/{src}", headers=auth(org)).json()["name"]
+    old = [client.post(f"/products/{src}/questions", headers=auth(org),
+                       json={"text": f"Old question {i} about {sname}?", "question_type": "rating"}).json() for i in range(5)]
+    # Survey 1 (recipe v1) asked the old questions
+    db.add_all([RecipeVersion(product_id=src, version=1), RecipeVersion(product_id=src, version=2)])
+    rnd = SurveyRound(product_id=src, number=1, recipe_version=1, target=5, status="closed")
+    who = Respondent(name="Test consumer")
+    db.add_all([rnd, who])
+    db.flush()
+    resp = SurveyResponse(product_id=src, respondent_id=who.id, round_id=rnd.id, status="submitted")
+    db.add(resp)
+    db.flush()
+    db.add_all([SurveyAnswer(response_id=resp.id, question_id=q["id"], question_text=q["text"], question_type="rating") for q in old])
+    db.commit()
+    # Recipe v2 has new questions
+    r = client.post("/question-templates/apply", headers=auth(org), json={"product_id": src, "template_id": client.post(
+        "/question-templates", headers=auth(org), json={"name": _unique("v2 set "), "questions": [
+            {"text": f"New question {i} about {{product}}?", "question_type": "yes_no"} for i in range(5)]}).json()["id"]})
+    assert r.status_code == 200, r.text
+    listed = client.get(f"/question-templates/products?category_id={cat}", headers=auth(org)).json()["products"]
+    mine = next(p for p in listed if p["id"] == src)
+    assert [(v["version"], v["current"]) for v in mine["versions"]] == [(2, True), (1, False)]
+    assert mine["versions"][1]["questions"][0]["text"] == f"Old question 0 about {sname}?"
+    # applying recipe v1's questions to another product of the category
+    dst = client.post("/products", headers=auth(org), json={"category_id": cat, "name": _unique("Choco Flakes ")}).json()["id"]
+    dname = client.get(f"/products/{dst}", headers=auth(org)).json()["name"]
+    r = client.post("/question-templates/apply", headers=auth(org), json={"product_id": dst, "from_product_id": src, "from_version": 1})
+    assert r.status_code == 200, r.text
+    assert _active(db, dst)[0].text == f"Old question 0 about {dname}?"
+    bad = client.post("/question-templates/apply", headers=auth(org), json={"product_id": dst, "from_product_id": src, "from_version": 7})
+    assert bad.status_code == 404
+    # By category: this category first, its latest product with questions (other than dst itself)
+    cats = client.get(f"/question-templates/categories?product_id={dst}", headers=auth(org)).json()["categories"]
+    assert cats[0]["id"] == cat and cats[0]["source_kind"] == "product" and cats[0]["source_id"] == src
+    assert "{product}" in cats[0]["questions"][0]["text"]

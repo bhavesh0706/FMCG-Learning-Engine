@@ -75,9 +75,13 @@ export const updateQuestionTemplate = (id, body) => change(api.put(`/question-te
 export const removeQuestionTemplate = (id) => change(api.delete(`/question-templates/${id}`));
 // Reuse at Add project: earlier products' question sets, and copying a template's (or a product's)
 // questions into a product as its own independent questions
-export const questionSourceProducts = (excludeProductId) =>
-  data(api.get("/question-templates/products", { params: excludeProductId ? { exclude_product_id: excludeProductId } : {} }));
+export const questionSourceProducts = (excludeProductId, categoryId) =>
+  data(api.get("/question-templates/products", { params: {
+    ...(excludeProductId ? { exclude_product_id: excludeProductId } : {}), ...(categoryId ? { category_id: categoryId } : {}) } }));
 export const applyQuestionTemplate = (body) => change(api.post("/question-templates/apply", body));
+// One starting question set per category (its template, else its latest product's questions)
+export const categoryQuestionSets = (productId) =>
+  data(api.get("/question-templates/categories", { params: productId ? { product_id: productId } : {} }));
 
 // Permanent deletion (only for deactivated items with no surveys / no products)
 export const deleteProductPermanently = (id) => change(api.delete(`/products/${id}/permanent`));

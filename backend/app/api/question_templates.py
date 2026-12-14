@@ -6,7 +6,12 @@ product never requires editing Python files. Creating a product can copy a
 template's questions (POST /products with question_template_id); the product
 then owns its own questions, so later template edits don't change it.
 
-GET    /question-templates                  active templates (?category_id= puts that category's first)
+GET    /question-templates                  active templates (?category_id= puts that category's first,
+                                            then the general ones, then other categories' templates)
+GET    /question-templates/products         earlier products' question sets (?category_id= same category first);
+                                            each with its recipe versions' sets when they asked different questions
+GET    /question-templates/categories       one question set per category (its template, else its latest product's)
+POST   /question-templates/apply            {product_id, template_id | from_product_id (+ from_version)}
 GET    /question-templates/{id}
 POST   /question-templates                  {name, description?, category_id?, questions[] | from_product_id}
 PUT    /question-templates/{id}             {name?, description?, category_id?, questions?}
@@ -106,8 +111,12 @@ def list_templates(category_id: Optional[int] = None, db: Session = Depends(get_
     rows = db.query(QuestionTemplate).filter(QuestionTemplate.is_active == 1).order_by(QuestionTemplate.name).all()
     items = [_out(t, names) for t in rows]
     if category_id is not None:
-        # Templates made for this category first: the frontend suggests the first one.
-        items.sort(key=lambda t: (t["category_id"] != category_id, t["category_id"] is not None, t["name"].lower()))
+        # This category's templates first (the frontend suggests them), then the general ones
+        # (for every category), then other categories' templates.
+        for t in items:
+            t["relevance"] = "category" if t["category_id"] == category_id else "general" if t["category_id"] is None else "other"
+        rank = {"category": 0, "general": 1, "other": 2}
+        items.sort(key=lambda t: (rank[t["relevance"]], (t["category_name"] or "").lower(), t["name"].lower()))
     return {"templates": items}
 
 
@@ -132,8 +141,60 @@ def _for_product(questions: list, product_name: str, source_name: Optional[str] 
     return out
 
 
+def _signature(questions: list) -> tuple:
+    return tuple((str(q.get("text", "")).strip().lower(), q.get("question_type")) for q in questions)
+
+
+def _recipe_version_sets(db: Session, product: Product) -> list:
+    """The product's question sets by recipe version, newest first: the current questions (for the
+    current recipe version), then each earlier version whose surveys asked DIFFERENT questions
+    (rebuilt from the answers, which keep each question as asked). A version that asked the same
+    questions as the current ones is left out."""
+    from app.database.models import RecipeVersion, SurveyAnswer, SurveyQuestion, SurveyResponse, SurveyRound
+
+    current_version = (db.query(func.max(RecipeVersion.version)).filter(RecipeVersion.product_id == product.id).scalar()
+                       or (product.recipe or {}).get("version"))
+    current = question_dicts(_active_questions(db, product.id))
+    sets = [{"version": current_version, "current": True, "questions": current}]
+    seen = {_signature(current)}
+    rows = {q.id: q for q in db.query(SurveyQuestion).filter(SurveyQuestion.product_id == product.id)}
+    rounds = (db.query(SurveyRound).filter(SurveyRound.product_id == product.id, SurveyRound.recipe_version.isnot(None))
+              .order_by(SurveyRound.recipe_version.desc(), SurveyRound.number.desc()).all())
+    done_versions = set()
+    for r in rounds:
+        if r.recipe_version in done_versions or r.recipe_version == current_version:
+            continue
+        asked = {}
+        for qid, text_, kind in (db.query(SurveyAnswer.question_id, SurveyAnswer.question_text, SurveyAnswer.question_type)
+                                 .join(SurveyResponse, SurveyResponse.id == SurveyAnswer.response_id)
+                                 .filter(SurveyResponse.round_id == r.id).order_by(SurveyAnswer.id).all()):
+            asked.setdefault(qid, (text_, kind))
+        if not asked:
+            continue  # nothing answered in this survey: try an earlier survey of the version
+        raw = []
+        for qid, (text_, kind) in sorted(asked.items(), key=lambda kv: (getattr(rows.get(kv[0]), "position", 999), kv[0])):
+            row = rows.get(qid)
+            raw.append({"text": text_, "question_type": (row.type_code or row.question_type) if row is not None else kind,
+                        "options": (row.options if row is not None else None) or None,
+                        "required": bool(row.required) if row is not None else True,
+                        "report_role": row.report_role if row is not None else None,
+                        "type_label": row.type_label if row is not None else None,
+                        "allow_other": bool(row.allow_other) if row is not None else False})
+        try:
+            questions = question_dicts(raw)
+        except HTTPException:
+            continue  # an older question that no longer validates: the version isn't offered
+        done_versions.add(r.recipe_version)
+        if _signature(questions) in seen:
+            continue
+        seen.add(_signature(questions))
+        sets.append({"version": r.recipe_version, "current": False, "survey": r.number, "questions": questions})
+    return sets
+
+
 @router.get("/products")
-def question_sources(exclude_product_id: Optional[int] = None, db: Session = Depends(get_db)):
+def question_sources(exclude_product_id: Optional[int] = None, category_id: Optional[int] = None,
+                     db: Session = Depends(get_db)):
     """Earlier products with survey questions: each can be used as a starting set (copied, never linked)."""
     from app.database.models import SurveyQuestion
     names = _names(db)
@@ -149,15 +210,68 @@ def question_sources(exclude_product_id: Optional[int] = None, db: Session = Dep
             questions = question_dicts(_active_questions(db, p.id))
         except HTTPException:
             continue
-        out.append({"id": p.id, "name": p.name, "category_name": names.get(p.category_id),
-                    "question_count": len(questions), "questions": questions})
+        try:
+            versions = _recipe_version_sets(db, p)
+        except Exception:  # noqa: BLE001 - older data must never hide the product
+            versions = []
+        out.append({"id": p.id, "name": p.name, "category_id": p.category_id, "category_name": names.get(p.category_id),
+                    "question_count": len(questions), "questions": questions,
+                    # more than one entry = its recipe versions asked different questions (a choice is offered)
+                    "versions": versions if len(versions) > 1 else []})
+    if category_id is not None:  # products of the same category first
+        out.sort(key=lambda p: (p["category_id"] != category_id, p["name"].lower()))
     return {"products": out}
+
+
+@router.get("/categories")
+def category_sets(product_id: Optional[int] = None, db: Session = Depends(get_db)):
+    """One starting question set per category: the category's own template (latest), else the
+    questions of its latest product that has some. The product being set up is never its own source;
+    its category comes first."""
+    from app.database.models import SurveyQuestion
+    target = db.get(Product, product_id) if product_id else None
+    cats = db.query(Category).filter(Category.is_active == 1).all()
+    templates = (db.query(QuestionTemplate).filter(QuestionTemplate.is_active == 1, QuestionTemplate.category_id.isnot(None))
+                 .order_by(QuestionTemplate.mod_at.desc(), QuestionTemplate.id.desc()).all())
+    with_questions = {pid for (pid,) in db.query(SurveyQuestion.product_id).filter(SurveyQuestion.is_active == 1).distinct()}
+    out = []
+    for c in cats:
+        products = (db.query(Product).filter(Product.category_id == c.id, Product.is_active == 1)
+                    .order_by(Product.id.desc()).all())
+        tpl = next((t for t in templates if t.category_id == c.id), None)
+        source = None
+        if tpl is not None:
+            try:
+                source = {"kind": "template", "id": tpl.id, "name": tpl.name, "questions": question_dicts(tpl.questions)}
+            except HTTPException:
+                source = None
+        if source is None:
+            for p in products:
+                if p.id == product_id or p.id not in with_questions:
+                    continue
+                try:
+                    qs = question_dicts(_active_questions(db, p.id))
+                except HTTPException:
+                    continue
+                if qs:  # the product's name becomes {product}, so the preview reads the new product's name
+                    source = {"kind": "product", "id": p.id, "name": p.name,
+                              "questions": [{**q, "text": _to_placeholder(q["text"], p.name)} for q in qs]}
+                    break
+        if source is None:
+            continue
+        out.append({"id": c.id, "name": c.name, "product_count": len(products), "source_kind": source["kind"],
+                    "source_id": source["id"], "source_name": source["name"],
+                    "question_count": len(source["questions"]), "questions": source["questions"]})
+    mine = target.category_id if target is not None else None
+    out.sort(key=lambda c: (c["id"] != mine, c["name"].lower()))
+    return {"categories": out}
 
 
 class ApplyIn(BaseModel):
     product_id: int
     template_id: Optional[int] = None
     from_product_id: Optional[int] = None
+    from_version: Optional[int] = None  # with from_product_id: the questions that recipe version's surveys asked
     replace: bool = True  # replace the product's current questions (answers already collected are kept)
 
     @model_validator(mode="after")
@@ -197,6 +311,11 @@ def apply_template(body: ApplyIn, request: Request, db: Session = Depends(get_db
         if not src:
             raise HTTPException(status_code=404, detail="Product not found.")
         incoming, source_name = question_dicts(_active_questions(db, src.id)), src.name
+        if body.from_version is not None:
+            chosen = next((s for s in _recipe_version_sets(db, src) if s["version"] == body.from_version), None)
+            if chosen is None:
+                raise HTTPException(status_code=404, detail=f"Recipe v{body.from_version} of {src.name} has no questions of its own.")
+            incoming = chosen["questions"]
     incoming = _for_product(incoming, product.name, source_name)
     current = _active_questions(db, product.id)
     keep = [] if body.replace else current
@@ -208,7 +327,8 @@ def apply_template(body: ApplyIn, request: Request, db: Session = Depends(get_db
             q.is_active = 0
     for i, q in enumerate(incoming, start=len(keep) + 1):
         db.add(SurveyQuestion(product_id=product.id, position=i, text=q["text"], question_type=q["question_type"],
-                              type_code=q.get("type_code"), options=q.get("options"), required=1 if q.get("required", True) else 0,
+                              type_code=q.get("type_code"), type_label=q.get("type_label"), allow_other=1 if q.get("allow_other") else 0,
+                              options=q.get("options"), required=1 if q.get("required", True) else 0,
                               report_role=q.get("report_role")))
     db.commit()
     audit.note(request, target_id=product.id, summary=(

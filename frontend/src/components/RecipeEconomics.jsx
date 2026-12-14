@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { compareRecipe, getRecipeRecommendations, saveCommercials } from "../services/catalogAdminApi";
+import { money as formatMoney, currencySymbol } from "../services/currency";
 
 /* Recipe economics, used while adding a new recipe version (all figures come from the server):
 - RecommendationsPanel: the latest consumer report's recipe recommendations; Apply puts the
@@ -8,12 +9,12 @@ import { compareRecipe, getRecipeRecommendations, saveCommercials } from "../ser
      kg, gross profit and margin at the selling price), the commercial targets, the warnings, and the
      approval a version needs when it breaks the cost limit or the minimum margin. */
 
-const rs = (v) => (v == null ? "—" : `₹${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`);
+const rs = (v) => formatMoney(v);
 const kg = (v) => (v == null ? "—" : `${+Number(v).toFixed(3)} kg`);
 const pct = (v) => (v == null ? "—" : `${v}%`);
 // a rise in cost is bad (red); a rise in margin is good (green)
 const delta = (v, unit = "rs", upIsGood = false) => {
-  if (v == null || Number(v) === 0) return <span className="muted">no change</span>;
+  if (v == null || Number(v) === 0) return <span className="muted">No Change</span>;
   const up = Number(v) > 0;
   const good = up === upIsGood;
   const text = unit === "rs" ? rs(Math.abs(v)) : unit === "pp" ? `${Math.abs(v)} pts` : kg(Math.abs(v));
@@ -42,6 +43,7 @@ export function RecommendationsPanel({ productId, decisions, onDecide, onApply }
             <li key={r.id} className={`econ-rec${d ? ` is-${d}` : ""}`}>
               <div>
                 <strong>{r.change}</strong>
+                {r.balance && <span className="status-chip is-neutral econ-balance-chip">Keeps The Batch Size</span>}
                 <span className="muted small">{r.reason ? ` · ${r.reason}` : ""}{r.customers ? ` · ${r.customers} customer${r.customers === 1 ? "" : "s"}` : ""}</span>
                 {r.applicable
                   ? <p className="small">{r.ingredient}: {kg(r.current_kg)} → <strong>{kg(r.proposed_kg)}</strong></p>
@@ -107,8 +109,8 @@ function TargetsEditor({ productId, targets, onSaved }) {
   );
   return (
     <div className="econ-targets-edit" data-enter-scope>
-      {field("selling_price_per_kg", "Selling price (₹ per kg)")}
-      {field("target_cost_per_kg", "Cost limit (₹ per kg)")}
+      {field("selling_price_per_kg", `Selling price (${currencySymbol()} per kg)`)}
+      {field("target_cost_per_kg", `Cost limit (${currencySymbol()} per kg)`)}
       {field("min_margin_pct", "Minimum margin (%)")}
       <span className="econ-rec-actions">
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => setOpen(false)}>Cancel</button>
@@ -121,7 +123,7 @@ function TargetsEditor({ productId, targets, onSaved }) {
 export function CostComparison({ productId, recipe, fromVersion, approve, onApprove, onResult, saved = null }) {
   const [cmp, setCmp] = useState(saved);
   const [error, setError] = useState("");
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useState(true); // the complete batch, every ingredient
   const [tick, setTick] = useState(0);
   const timer = useRef(null);
   useEffect(() => {
@@ -177,6 +179,13 @@ export function CostComparison({ productId, recipe, fromVersion, approve, onAppr
         </div>
       )}
       <div className="econ-totals">
+        {cmp.batch && (
+          <div className={cmp.batch.matches ? "econ-weight is-ok" : "econ-weight is-off"}>
+            <span className="muted small">Total weight{cmp.batch.batch_kg ? ` · batch ${kg(cmp.batch.batch_kg)}` : ""}</span>
+            <strong>{kg(cmp.batch.old_total_kg)} → {kg(cmp.batch.new_total_kg)}</strong>
+            <span className={cmp.batch.matches ? "econ-down" : "econ-up"}>{cmp.batch.matches ? "✓ Matches the batch" : `${cmp.batch.new_total_kg > cmp.batch.batch_kg ? "+" : "−"}${kg(Math.abs(cmp.batch.new_total_kg - cmp.batch.batch_kg))} vs batch`}</span>
+          </div>
+        )}
         <div><span className="muted small">Total batch cost</span><strong>{rs(o.batch_cost)} → {rs(n.batch_cost)}</strong>{delta(cmp.change.batch_cost)}</div>
         <div><span className="muted small">Product cost per kg</span><strong>{rs(o.cost_per_kg)} → {rs(n.cost_per_kg)}</strong>{delta(cmp.change.cost_per_kg)}</div>
       </div>

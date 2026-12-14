@@ -14582,3 +14582,136 @@ button.stepper-btn:focus-visible { outline: 3px solid var(--focus-ring); outline
 .table-toolbar .switch-pill { min-height: 38px; height: 38px; padding: 0 14px; border-radius: var(--radius-md); border-color: var(--line-strong); }
 /* Pages laid out as a grid (.pc) already add a 16px gap after the title: cancel most of the title's own margin */
 .pc > .home-head { margin-bottom: -4px; }
+
+/* Question templates by category: group headings in the Use Template list, the suggestion banner,
+   the template editor and the Question Templates page */
+.qt-group { margin: 6px 0 -2px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.qt-group:first-child { margin-top: 0; }
+.qt-group-category { color: var(--brand); }
+.qt-item.is-relevant { border-color: color-mix(in srgb, var(--brand) 35%, var(--line)); background: color-mix(in srgb, var(--brand) 5%, var(--surface)); }
+.qt-suggest { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 10px 0 12px; padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--brand) 30%, var(--line)); border-radius: var(--radius-md); background: color-mix(in srgb, var(--brand) 6%, var(--surface)); }
+.qte-top { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 12px; }
+.qte-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 8px 0; }
+.qte-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; }
+.qte-row { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+.qte-row-main { display: grid; grid-template-columns: 26px minmax(0, 1fr) 190px auto auto; align-items: center; gap: 8px; }
+.qte-num { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--line); font-size: 12px; font-weight: 700; }
+.qte-req { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; white-space: nowrap; }
+.qte-actions { display: inline-flex; gap: 2px; }
+.qte-options { margin-left: 34px; width: calc(100% - 34px); }
+.qtp-toolbar .search { flex: 0 1 360px; }
+.qtp-toolbar .qtp-add { margin-left: auto; white-space: nowrap; }
+@media (max-width: 760px) {
+  .qte-top { grid-template-columns: 1fr; }
+  .qte-row-main { grid-template-columns: 26px minmax(0, 1fr); }
+  .qte-options { margin-left: 0; width: 100%; }
+}
+
+/* Use Template list: a delete button beside each saved template */
+.qt-row { display: flex; align-items: stretch; gap: 6px; }
+.qt-row .qt-item { flex: 1 1 auto; min-width: 0; }
+.qt-delete { flex: 0 0 40px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+  color: var(--muted); cursor: pointer; }
+.qt-delete:hover:not(:disabled) { color: var(--neg); border-color: color-mix(in srgb, var(--neg) 45%, transparent); background: var(--neg-soft); }
+.qt-delete:disabled { opacity: .5; cursor: not-allowed; }
+
+/* Use Template: which set a category offers, and the recipe version choice */
+.qt-source { margin: 0 0 10px; }
+.qt-version { max-width: 340px; margin: 0 0 12px; }
+.qt-versions { color: var(--brand); font-weight: 600; }
+
+/* Survey: "Other (please specify)" box under the options, and an "Other" question's answer type */
+.other-answer { margin-top: 10px; max-width: 520px; }
+.answer-type-label { display: inline-block; margin-bottom: 6px; font-size: 12.5px; font-weight: 700; color: var(--brand); }
+.qte-other { margin-top: 6px; }
+
+/* Survey Questions: Answer By Voice (bar for all questions, mic per question) */
+.voice-bar { display: flex; align-items: center; gap: 14px; margin: 0 0 16px; padding: 12px 16px; border: 1px solid #c9dcf2;
+  border-radius: 12px; background: linear-gradient(90deg, #eef5fd, #f8fbff); }
+.voice-bar.is-recording { border-color: #f1b3ad; background: linear-gradient(90deg, #fdeeee, #fff8f7); }
+.voice-bar.is-off { display: block; background: none; border-style: dashed; }
+.voice-bar-icon { display: grid; place-items: center; flex: 0 0 38px; height: 38px; border-radius: 10px; background: var(--brand); color: #fff; }
+.voice-bar.is-recording .voice-bar-icon { background: #c0392b; animation: voice-pulse 1.2s ease-in-out infinite; }
+.voice-bar-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; font-size: 13.5px; color: var(--ink-2); }
+.voice-bar-text strong { font-size: 14.5px; color: var(--ink); }
+.voice-bar-msg { font-weight: 600; }
+.voice-bar-msg.is-ok, .voice-q-msg.is-ok { color: #1f7a4d; }
+.voice-bar-msg.is-warn, .voice-q-msg.is-warn { color: #8a5a1f; }
+.voice-bar-msg.is-error, .voice-q-msg.is-error { color: var(--neg, #c0392b); }
+.voice-bar-actions { display: flex; gap: 8px; }
+.voice-start { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.voice-spinner { width: 18px; height: 18px; border: 2px solid #c9dcf2; border-top-color: var(--brand); border-radius: 50%;
+  animation: voice-spin .8s linear infinite; display: inline-block; flex: 0 0 auto; }
+.question-text { position: relative; }
+.question-text .q-mic { margin-left: auto; }
+.q-mic { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; height: 32px; min-width: 32px; padding: 0 8px;
+  border: 1px solid var(--line-strong, #cfd8e3); border-radius: 8px; background: #fff; color: var(--brand); cursor: pointer; font-size: 12.5px; font-weight: 700; }
+.q-mic:hover:not(:disabled) { background: #eef5fd; }
+.q-mic:disabled { opacity: .45; cursor: default; }
+.q-mic.is-recording { border-color: #e7a39c; background: #fdeeee; color: #c0392b; }
+.q-mic.is-working { color: var(--ink-2); cursor: default; }
+.q-mic-dot { width: 8px; height: 8px; border-radius: 50%; background: #c0392b; animation: voice-pulse 1.2s ease-in-out infinite; }
+.voice-q-msg { display: block; margin: -4px 0 8px; font-size: 12.5px; font-weight: 600; }
+.voice-tag { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: #e7f1fc; color: var(--brand);
+  font-size: 11.5px; font-weight: 700; vertical-align: middle; }
+@keyframes voice-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+@keyframes voice-spin { to { transform: rotate(360deg); } }
+@media (max-width: 640px) { .voice-bar { flex-wrap: wrap; } }
+
+/* Code snippets: the app is light-only, so never the starter template's dark-mode colours
+   (a Mac in dark mode turned them into black boxes). */
+code { background: #eef2f8; color: #1e3a5f; border: 1px solid #d7e0ec; border-radius: 6px; padding: 1px 7px;
+  font-size: .92em; line-height: 1.5; }
+
+/* Question template editor: the {product} placeholder hint */
+.qte-token-hint { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2, #475569); }
+.qte-token { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; border: 1px dashed #9cb8dc;
+  background: #eef5fd; color: var(--brand, #1e3a5f); font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; font-weight: 700;
+  text-transform: none; }
+
+/* Recipe row: what the recipe standards filled in (Usage % of the batch, Cost per KG) */
+.ing-edit-row > .ing-preset { grid-column: 1 / -1; margin: -2px 0 4px; }
+.ing-preset { display: block; font-size: 12.5px; font-weight: 500; color: #1e5a8a; }
+.ing-preset::before { content: "✦ "; color: #2f74c0; }
+
+/* Product page: setup held because the product's category is inactive */
+.org-callout.wf-bar-inactive { background: linear-gradient(90deg, #fff4e6, #fffaf3); border: 1px solid #f2c99a; color: #8a5a1f; }
+
+/* Cost comparison: the batch-balancing change and the total-weight check */
+.econ-balance-chip { margin-left: 8px; vertical-align: middle; background: #eef4fb; color: #1e5a8a; border-color: #c9dcf0; }
+.econ-totals .econ-weight.is-off strong { color: var(--neg); }
+
+/* Report: Feedback themes filling the empty half row beside the last summary card */
+.client-sections > .feedback-themes { margin: 0; align-self: stretch; }
+.feedback-themes.is-compact .theme-quote { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.feedback-themes.is-compact .mini-progress { min-width: 60px; }
+
+/* Report: Cost comparison and Feedback themes side by side, each table fitted to its half card
+   (fixed column widths: nothing runs out of the card, no sideways scrolling) */
+.client-section.is-cost .table-wrap, .feedback-themes.is-compact .table-wrap { overflow-x: hidden; }
+.client-section.is-cost .data-table, .feedback-themes.is-compact .data-table { table-layout: fixed; width: 100%; }
+.client-section.is-cost .data-table th, .client-section.is-cost .data-table td {
+  padding: 9px 10px; font-size: 13.5px; overflow-wrap: anywhere; word-break: normal; }
+.client-section.is-cost .data-table th:nth-child(1) { width: 27%; }
+.client-section.is-cost .data-table th:nth-child(2) { width: 18%; }
+.client-section.is-cost .data-table th:nth-child(3) { width: 15%; }
+.client-section.is-cost .data-table th:nth-child(4) { width: 24%; }
+.client-section.is-cost .data-table th:nth-child(5) { width: 16%; }
+.feedback-themes.is-compact .data-table th, .feedback-themes.is-compact .data-table td { padding-left: 10px; padding-right: 10px; }
+.feedback-themes.is-compact .data-table th:nth-child(1) { width: 40%; }
+.feedback-themes.is-compact .data-table th:nth-child(2) { width: 17%; }
+.feedback-themes.is-compact .data-table th:nth-child(3) { width: 13%; }
+.feedback-themes.is-compact .data-table th:nth-child(4) { width: 15%; }
+.feedback-themes.is-compact .data-table th:nth-child(5) { width: 15%; }
+.feedback-themes.is-compact .data-table th { white-space: normal; }
+.feedback-themes.is-compact .cell-progress-text { font-weight: 600; }
+
+/* Consolidated report: View Report For (overall, or one breakdown group) */
+.report-filter { padding: 16px 20px; margin-bottom: 16px; }
+.report-filter-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 10px; }
+.report-filter-head strong { font-size: 15px; }
+.report-filter-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.report-filter-row > .input, .report-filter-row .select-wrap { min-width: 240px; flex: 0 1 300px; }
+.report-filter-note { margin: 10px 0 0; font-size: 13.5px; }
+.report-filter-note.is-on { padding: 8px 12px; border-radius: 8px; background: #eef4fb; border: 1px solid #c9dcf0; color: #1e3a5f; }

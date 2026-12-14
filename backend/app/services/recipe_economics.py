@@ -15,7 +15,8 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from app.services.recipe_tools import TO_KG, _find, _number, costing  # TO_KG: Other Master units
+from app.services.currency import money
+from app.services.recipe_tools import TO_KG, _find, _number, applies, batch_target_kg, costing  # TO_KG: Other Master units
 
 UNIT = r"(kg|kgs|kilograms?|g|gm|gms|grams?)"
 
@@ -70,12 +71,14 @@ def compare(old: Optional[dict], new: Optional[dict], t: dict) -> dict:
             "batch_cost_change": _money((by or 0) - (bx or 0)) if (bx is not None or by is not None) else None,
         })
     old_cpk, new_cpk = a.get("cost_per_kg"), b.get("cost_per_kg")
+    total = lambda lines: round(sum(x["kg"] for x in lines.values() if x.get("kg") is not None), 4)  # noqa: E731
+    batch = batch_target_kg(new) or batch_target_kg(old)
     po, pn = _profit(old_cpk, t), _profit(new_cpk, t)
     limit, min_margin = t.get("target_cost_per_kg"), t.get("min_margin_pct")
     warnings = []
     if limit is not None and new_cpk is not None and new_cpk > limit:
         warnings.append({"code": "over_cost_limit",
-                         "message": f"The proposed recipe costs ₹{new_cpk:,.2f} per kg, above the cost limit of ₹{limit:,.2f} per kg."})
+                         "message": f"The proposed recipe costs {money(new_cpk)} per kg, above the cost limit of {money(limit)} per kg."})
     if min_margin is not None and pn["margin_pct"] is not None and pn["margin_pct"] < min_margin:
         warnings.append({"code": "margin_below_minimum",
                          "message": f"The margin is {pn['margin_pct']}%, below the minimum of {min_margin:g}%."})
@@ -90,6 +93,9 @@ def compare(old: Optional[dict], new: Optional[dict], t: dict) -> dict:
                    "cost_per_kg": _money(new_cpk - old_cpk) if old_cpk is not None and new_cpk is not None else None,
                    "margin_pct": round(pn["margin_pct"] - po["margin_pct"], 1) if pn["margin_pct"] is not None and po["margin_pct"] is not None else None},
         "targets": t,
+        # The whole batch: what the ingredients weigh before and after, against the batch size
+        "batch": {"batch_kg": batch, "old_total_kg": total(la), "new_total_kg": total(lb),
+                  "matches": batch is None or abs(total(lb) - batch) < 0.0005},
         "warnings": warnings,
         # these two need the Super Admin's explicit approval before a new version is released
         "needs_approval": any(w["code"] in ("over_cost_limit", "margin_below_minimum") for w in warnings),
@@ -129,6 +135,70 @@ def proposal(rec: dict, recipe: Optional[dict]) -> dict:
     return {"applicable": True, "ingredient": row["name"], "current_kg": current, "proposed_kg": proposed}
 
 
+def _limits_kg(name: str, rules, category_id, product_id, batch: float) -> tuple:
+    """(lowest, highest, locked) kg the recipe standards allow this ingredient in a batch."""
+    lo, hi, locked = 0.0, float("inf"), False
+    for rule in rules or []:
+        if not applies(rule, product_id, category_id) or (rule.ingredient or "").strip().lower() != name.lower():
+            continue
+        if rule.kind == "ingredient_share":
+            a, b = rule.min_value, rule.max_value
+            if a is not None and b is not None and abs(a - b) < 1e-9:
+                locked = True  # an exact R&D share: never moved to balance the batch
+            if a is not None:
+                lo = max(lo, a * batch / 100)
+            if b is not None:
+                hi = min(hi, b * batch / 100)
+        elif rule.kind == "custom":
+            f = TO_KG.get(str(getattr(rule, "unit", None) or "kg").strip().lower(), 1.0)
+            if rule.min_value is not None:
+                lo = max(lo, rule.min_value * f)
+            if rule.max_value is not None:
+                hi = min(hi, rule.max_value * f)
+    return lo, hi, locked
+
+
+def balance_batch(recipe: Optional[dict], changes: dict, rules=None, category_id=None, product_id=None) -> dict:
+    """After the recommended changes (ingredient lower-case name -> new kg), the extra changes that keep
+    the batch at its size: the difference is taken from (or added to) the ingredients that weren't
+    changed, the largest first, within what their recipe standards allow (an exact Usage % never moves).
+    Returns {"items": [{ingredient, from_kg, to_kg}], "batch_kg", "short_kg" (left unbalanced)}."""
+    rows = [r for r in costing(recipe)["ingredients"] if r.get("name") and r.get("kg") is not None]
+    batch = batch_target_kg(recipe) or round(sum(r["kg"] for r in rows), 4)
+    if not rows or not batch:
+        return {"items": [], "batch_kg": batch, "short_kg": 0}
+    new_total = sum(changes.get(r["name"].strip().lower(), r["kg"]) for r in rows)
+    diff = round(batch - new_total, 6)  # > 0: the batch needs more; < 0: less
+    items = []
+    if abs(diff) < 0.0005 or not changes:
+        return {"items": [], "batch_kg": batch, "short_kg": 0}
+    for r in sorted((r for r in rows if r["name"].strip().lower() not in changes and r["kg"] > 0), key=lambda r: -r["kg"]):
+        lo, hi, locked = _limits_kg(r["name"].strip(), rules, category_id, product_id, batch)
+        if locked:
+            continue
+        room = (hi - r["kg"]) if diff > 0 else (r["kg"] - lo)
+        if room <= 0.0005:
+            continue
+        take = min(abs(diff), room)
+        to = round(r["kg"] + take if diff > 0 else r["kg"] - take, 3)
+        items.append({"ingredient": r["name"].strip(), "from_kg": round(r["kg"], 4), "to_kg": to})
+        diff = round(diff - (to - r["kg"]), 6)
+        if abs(diff) < 0.0005:
+            break
+    return {"items": items, "batch_kg": batch, "short_kg": round(diff, 3) if abs(diff) >= 0.0005 else 0}
+
+
+def _balance_text(item: dict, batch) -> dict:
+    verb = "Increase" if item["to_kg"] > item["from_kg"] else "Reduce"
+    return {"change": f"{verb} {item['ingredient']} from {item['from_kg']:g} kg to {item['to_kg']:g} kg",
+            "reason": f"Keeps the {batch:g} kg batch size after the changes above", "balance": True}
+
+
+def _rules_for(db, product):
+    from app.database.models import RecipeStandard
+    return db.query(RecipeStandard).filter(RecipeStandard.is_active == 1).all()
+
+
 def recommendations(db, product, approved_only: bool = False) -> dict:
     """The latest consumer report's recipe recommendations for this product, ready to apply.
     approved_only (the Super Admin): only from survey reports an Admin approved and sent."""
@@ -147,6 +217,13 @@ def recommendations(db, product, approved_only: bool = False) -> dict:
         if isinstance(rec, dict) and rec.get("change"):
             out.append({"id": i, "change": rec["change"], "reason": rec.get("reason") or "", "customers": rec.get("customers"),
                         "step": rec.get("step") or "", **proposal(rec, product.recipe)})
+    # Changes that keep the batch size once the recommendations above are applied
+    changes = {o["ingredient"].lower(): o["proposed_kg"] for o in out if o.get("applicable")}
+    if changes:
+        bal = balance_batch(product.recipe, changes, _rules_for(db, product), product.category_id, product.id)
+        for k, b in enumerate(bal["items"]):
+            out.append({"id": len(items) + k, **_balance_text(b, bal["batch_kg"]), "customers": None, "step": "",
+                        "applicable": True, "ingredient": b["ingredient"], "current_kg": b["from_kg"], "proposed_kg": b["to_kg"]})
     return {"report_id": rep.id if rep else None, "responses": rep.response_count if rep else 0, "recommendations": out}
 
 
@@ -181,7 +258,18 @@ def report_cost_comparison(db, report) -> Optional[dict]:
                 break
     if not applied:
         return None
-    return {**compare(base, proposed, targets_of(product)), "recipe_version": version, "applied": applied}
+    # Keep the batch size: balance with the ingredients that weren't changed (within their standards)
+    bal = balance_batch(base, {a["ingredient"].lower(): a["to_kg"] for a in applied}, _rules_for(db, product),
+                        product.category_id, product.id)
+    for b in bal["items"]:
+        for ing in proposed["ingredients"]:
+            if str(ing.get("name") or "").strip().lower() == b["ingredient"].lower():
+                ing["quantity"], ing["unit"] = f"{b['to_kg']:g}", "kg"
+                applied.append({"ingredient": b["ingredient"], "from_kg": b["from_kg"], "to_kg": b["to_kg"],
+                                "change": _balance_text(b, bal["batch_kg"])["change"], "balance": True})
+                break
+    return {**compare(base, proposed, targets_of(product)), "recipe_version": version, "applied": applied,
+            "balanced": [b["ingredient"] for b in bal["items"]], "unbalanced_kg": bal["short_kg"]}
 
 
 def with_cost_comparison(report, narrative):

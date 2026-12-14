@@ -113,6 +113,27 @@ async def analyze_media(path: str | Path, filename: str) -> dict:
 
 
 # ============================================================
+# Speech to text only (answers spoken during a survey's questions)
+# ============================================================
+
+async def transcribe(path: str | Path, filename: str, timeout: float = 600) -> dict:
+    """{seconds, language, language_name, original_text, english_text} of a short recording."""
+    path = Path(path)
+    try:
+        async with httpx.AsyncClient(timeout=_timeout(timeout), headers=_headers()) as client:
+            with open(path, "rb") as handle:
+                response = await client.post(f"{AI_SERVICE_URL}/v1/transcribe",
+                                             files={"file": (filename, handle, "application/octet-stream")})
+    except httpx.TimeoutException:
+        raise AIServiceError(504, "Listening to the answers took too long. Try a shorter recording.", "ai_timeout")
+    except httpx.HTTPError as e:
+        raise _unreachable(e)
+    if response.status_code != 200:
+        raise _error_from(response)
+    return response.json()
+
+
+# ============================================================
 # Text feedback analysis (CSV / Excel upload)
 # ============================================================
 

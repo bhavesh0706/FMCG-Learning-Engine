@@ -345,6 +345,8 @@ def product_detail(product_id: int, request: Request, db: Session = Depends(get_
             "sku": product.sku,
             "description": product.description,
             "category_name": _categories(db).get(product.category_id),
+            # An inactive category holds its products' setup (no project can be created)
+            "category_active": bool(getattr(db.get(Category, product.category_id), "is_active", 1)) if product.category_id else True,
         },
         "recipe": product.recipe,
         "latest_version": versions[0]["version"] if versions else (first_version(product) if product.recipe else None),
@@ -364,6 +366,8 @@ def product_report(
     product_id: int,
     request: Request,
     round_number: Optional[int] = Query(default=None, ge=1, alias="round"),
+    by: Optional[str] = Query(default=None),
+    value: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ):
     viewer = _role(request)
@@ -382,6 +386,12 @@ def product_report(
         .filter(SurveyResponse.round_id == selected["id"], SurveyResponse.status == "submitted")
         .count()
     )
+    if by and value and report is not None:
+        # One breakdown group of the (approved) report, e.g. only the Female consumers
+        from app.api.product_feedback import breakdown_report
+        return {"product_id": product.id, "rounds": rounds, "round": selected,
+                "report": breakdown_report(db, product, report, by, value), "awaiting_approval": False,
+                "updating": False, "pending": 0}
     return {
         "product_id": product.id,
         "rounds": rounds,
@@ -452,10 +462,14 @@ def round_snapshot(product_id: int, number: int, request: Request, db: Session =
             q["required"] = bool(cur.required) if cur is not None else True
             q["still_asked"] = bool(cur is not None and cur.is_active)
             q["report_role"] = cur.report_role if cur is not None else None
+            q["type_code"] = cur.type_code if cur is not None else None
+            q["type_label"] = cur.type_label if cur is not None else None
+            q["allow_other"] = bool(cur.allow_other) if cur is not None else False
         source = "answers"
     else:  # nothing answered yet: the questions it asks now
         questions = [{"id": q.id, "text": q.text, "question_type": q.question_type, "options": q.options or [],
-                      "required": bool(q.required), "still_asked": True, "report_role": q.report_role}
+                      "required": bool(q.required), "still_asked": True, "report_role": q.report_role,
+                      "type_code": q.type_code, "type_label": q.type_label, "allow_other": bool(q.allow_other)}
                      for q in sorted(current.values(), key=lambda q: q.position) if q.is_active]
         source = "current"
     return {

@@ -19,6 +19,12 @@ DEFAULTS = [
     # Every ingredient the organization uses: approved ingredients are chosen from it, and an
     # ingredient added in a product is saved here automatically (services/ingredient_master.py).
     ("INGREDIENT", "Ingredient", 0, []),
+    # The currency of every price (services/currency.py): the ACTIVE value is the one used.
+    # GHS is the starting currency; INR is kept, inactive, to switch back.
+    ("CURRENCY", "Currency", 0, [
+        ("GHS", "Ghanaian Cedi (GH₵)", {"symbol": "GH₵"}),
+        ("INR", "Indian Rupee (₹)", {"symbol": "₹", "start_inactive": True}),
+    ]),
     ("USAGE_PERIOD", "Usage period", 0, [
         ("last_week", "Less than 7 days", None),
         ("last_month", "For the past 1 month", None),
@@ -62,6 +68,8 @@ DEFAULTS = [
         ("multiple_choice", "Multiple choice", None),
         ("preference", "Preference (Sample A vs B)", None),
         ("text", "Text answer", None),
+        # The Super Admin writes the answer type for the question; the respondent answers in words.
+        ("other", "Other", {"behaves_like": "text"}),
     ]),
     ("REPORT_ROLE", "Question report role", 1, [
         ("preference", "Product preference", {"hint": "This product vs the alternative. Put this product as the FIRST option."}),
@@ -150,7 +158,8 @@ def seed_lov() -> int:
             for position, (data_code, label, extra) in enumerate(values):
                 if data_code not in have:
                     db.add(OtherMasterData(master_id=master.id, data_code=data_code, data_value=label,
-                                           sort_order=position, extra=extra))
+                                           sort_order=position, extra=extra,
+                                           is_active=0 if (extra or {}).get("start_inactive") else 1))
                     added += 1
         added += _seed_geo(db)
         added += _seed_units(db)

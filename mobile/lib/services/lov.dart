@@ -19,6 +19,34 @@ class LovValue {
   final List<String> aliases;
 }
 
+/// The currency every price is shown in: the ACTIVE value of Master > Currency, the same as
+/// the web (frontend/src/services/currency.js). GHS (Ghanaian cedi) until the lists load.
+class AppCurrency {
+  static String code = 'GHS';
+  static String symbol = 'GH₵';
+  static const _symbols = {'GHS': 'GH₵', 'INR': '₹'};
+
+  /// A price on screen: GH₵12.50; "—" when unknown.
+  static String money(dynamic v) => v is num ? '$symbol${v.toStringAsFixed(2)}' : '—';
+
+  /// Read the CURRENCY list of GET /lov (called by Lov.parse).
+  static void readFrom(dynamic data) {
+    final list = data is Map ? data['CURRENCY'] : null;
+    final values = list is Map ? list['values'] : null;
+    if (values is! List) return;
+    for (final v in values) {
+      if (v is Map && v['is_active'] != false) {
+        final c = '${v['code'] ?? ''}'.trim().toUpperCase();
+        if (c.isEmpty) return;
+        final s = v['extra'] is Map ? v['extra']['symbol'] : null;
+        code = c;
+        symbol = s is String && s.isNotEmpty ? s : (_symbols[c] ?? c);
+        return;
+      }
+    }
+  }
+}
+
 class Lov {
   const Lov(this._lists);
 
@@ -28,6 +56,7 @@ class Lov {
 
   /// GET /lov: {COUNTRY: {values: [{id, label, parent_id, extra, is_active}, ...]}, ...}
   factory Lov.parse(dynamic data) {
+    AppCurrency.readFrom(data);
     final lists = <String, List<LovValue>>{};
     if (data is Map) {
       data.forEach((code, list) {

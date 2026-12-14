@@ -218,6 +218,12 @@ class SurveyQuestion(AuditMixin, Base):
     # The Question type chosen from Master when it isn't one of the six built-in ones (e.g.
     # "dropdown"): question_type then holds the built-in type it behaves like. NULL = built-in.
     type_code = Column(String(80), nullable=True)
+    # Answer type "Other": the answer type the Super Admin wrote for this question, e.g. "Age in
+    # years" (type_code "other"; answered as free text). NULL for every other type.
+    type_label = Column(String(80), nullable=True)
+    # Choice / Multiple choice: also offer "Other", where the respondent writes their own answer
+    # (saved as "Other: <their words>").
+    allow_other = Column(Integer, nullable=False, default=0)
     # Which section of the client summary this question feeds (optional):
     # preference | price | score | improvement | purchase_intent | ease
     report_role = Column(String(30), nullable=True)

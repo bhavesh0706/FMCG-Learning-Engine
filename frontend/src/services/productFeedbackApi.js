@@ -55,3 +55,10 @@ export async function restoreSurvey(responseId) {
   const res = await api.post(`/product-feedback/surveys/${responseId}/restore`);
   return res.data;
 }
+
+// GET /product-feedback/{productId}/reports/{reportId}/breakdown?by=gender&value=Female
+// -> the consolidated report recounted for one breakdown group
+export async function getReportBreakdown(productId, reportId, by, value) {
+  const res = await api.get(`/product-feedback/${productId}/reports/${reportId}/breakdown`, { params: { by, value } });
+  return res.data;
+}

@@ -30,9 +30,9 @@ def test_quantity_rules_in_any_unit():
 def test_cost_rules_per_unit():
     cost = costing(RECIPE)
     r = check_rule(rule("ingredient_cost_per_kg", "Roasted Cumin Powder", hi=0.6, unit="g"), cost)
-    assert r["passed"] and r["actual"] == "Roasted Cumin Powder: ₹0.50/g"
+    assert r["passed"] and r["actual"] == "Roasted Cumin Powder: GH₵0.50/g"
     assert not check_rule(rule("ingredient_cost_per_kg", "Roasted Cumin Powder", hi=0.4, unit="g"), cost)["passed"]
-    assert check_rule(rule("ingredient_cost_per_kg", "Roasted Cumin Powder", hi=600), cost)["passed"], "₹ per kg as before"
+    assert check_rule(rule("ingredient_cost_per_kg", "Roasted Cumin Powder", hi=600), cost)["passed"], "GH₵ per kg as before"
     whole = cost["cost_per_kg"]
     assert check_rule(rule("max_cost_per_kg", hi=whole * 1000 + 1, unit="MT"), cost)["passed"]
     assert not check_rule(rule("max_cost_per_kg", hi=whole * 1000 - 1, unit="MT"), cost)["passed"]

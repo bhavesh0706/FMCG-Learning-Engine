@@ -132,11 +132,16 @@ class QuestionIn(BaseModel):
     # type it behaves like; the chosen code is kept in type_code).
     question_type: str = Field(default="text", max_length=80)
     type_code: Optional[str] = None
+    # Answer type "Other": the answer type written for this question (required then).
+    type_label: Optional[str] = Field(default=None, max_length=80)
+    # Choice / Multiple choice: also offer "Other (please specify)" to the respondent.
+    allow_other: bool = False
     options: Optional[List[str]] = None
     required: bool = True
     report_role: Optional[ReportRole] = None
 
     _clean_text = field_validator("text", mode="before")(_clean)
+    _clean_label = field_validator("type_label", mode="before")(_clean)
 
     @model_validator(mode="before")
     @classmethod
@@ -151,6 +156,15 @@ class QuestionIn(BaseModel):
     @model_validator(mode="after")
     def check_options(self):
         opts = [o.strip() for o in (self.options or []) if o and o.strip()]
+        if self.type_code == "other":
+            if not self.type_label or len(self.type_label) < 2:
+                raise ValueError("Write the answer type for an \u201cOther\u201d question, e.g. Age in years.")
+        else:
+            self.type_label = None
+        if self.question_type not in ("single_choice", "multiple_choice"):
+            self.allow_other = False
+        elif self.allow_other and any(o.lower() in ("other", "others") or o.lower().startswith("other:") for o in opts):
+            raise ValueError("Remove \u201cOther\u201d from the options: it is added for you when \u201cOther\u201d is ticked.")
         if self.question_type in ("single_choice", "multiple_choice"):
             most = 8 if self.question_type == "single_choice" else 10
             if len(opts) < 2 or len(opts) > most:
@@ -177,6 +191,7 @@ class QuestionUpdate(QuestionIn):
     text: Optional[str] = Field(default=None, min_length=5, max_length=500)
     question_type: Optional[str] = Field(default=None, max_length=80)
     required: Optional[bool] = None
+    allow_other: Optional[bool] = None
     is_active: Optional[bool] = None
 
     @model_validator(mode="after")
@@ -216,6 +231,8 @@ def _question_out(q: SurveyQuestion) -> dict:
         "text": q.text,
         "question_type": q.question_type,
         "type_code": getattr(q, "type_code", None),  # a Master question type (behaving like question_type)
+        "type_label": getattr(q, "type_label", None),  # answer type "Other": the written answer type
+        "allow_other": bool(getattr(q, "allow_other", 0)),
         "options": q.options,
         "required": bool(q.required),
         "is_active": bool(q.is_active),
@@ -621,9 +638,11 @@ def question_dicts(questions) -> List[dict]:
         data = q if isinstance(q, dict) else {
             "text": q.text, "question_type": getattr(q, "type_code", None) or q.question_type, "options": q.options,
             "required": bool(q.required), "report_role": getattr(q, "report_role", None),
+            "type_label": getattr(q, "type_label", None), "allow_other": bool(getattr(q, "allow_other", 0)),
         }
         try:
-            checked = QuestionIn(**{k: data.get(k) for k in ("text", "question_type", "options", "required", "report_role") if data.get(k) is not None})
+            checked = QuestionIn(**{k: data.get(k) for k in ("text", "question_type", "options", "required", "report_role",
+                                                             "type_label", "allow_other") if data.get(k) is not None})
         except ValueError as e:
             raise HTTPException(status_code=422, detail=f"Question {i}: {e}")
         out.append(checked.model_dump())
@@ -911,6 +930,8 @@ def add_question(product_id: int, body: QuestionIn, request: Request, db: Sessio
         text=body.text,
         question_type=body.question_type,
         type_code=body.type_code,
+        type_label=body.type_label,
+        allow_other=1 if body.allow_other else 0,
         options=body.options,
         required=1 if body.required else 0,
         report_role=body.report_role,
@@ -942,6 +963,8 @@ def update_question(question_id: int, body: QuestionUpdate, request: Request, db
             options=data["options"] if "options" in data else question.options,
             required=data["required"] if data.get("required") is not None else bool(question.required),
             report_role=data["report_role"] if "report_role" in data else getattr(question, "report_role", None),
+            type_label=data["type_label"] if "type_label" in data else getattr(question, "type_label", None),
+            allow_other=data["allow_other"] if data.get("allow_other") is not None else bool(getattr(question, "allow_other", 0)),
         )
     except ValidationError as e:
         message = e.errors()[0].get("msg", "Invalid question.").replace("Value error, ", "")
@@ -949,6 +972,8 @@ def update_question(question_id: int, body: QuestionUpdate, request: Request, db
     question.text = final.text
     question.question_type = final.question_type
     question.type_code = final.type_code
+    question.type_label = final.type_label
+    question.allow_other = 1 if final.allow_other else 0
     question.options = final.options
     question.required = 1 if final.required else 0
     question.report_role = final.report_role

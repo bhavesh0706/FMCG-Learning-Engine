@@ -1,5 +1,6 @@
 import { jsPDF } from "jspdf";
 import { clean, normalizeNarrative } from "./consolidatedReportPdf";
+import { moneyText } from "./currency";
 
 // Ingredient names come from the AI in lower case ("edible vegetable oil"): show them as names
 // ("Edible Vegetable Oil"), also where the change sentence mentions them.
@@ -73,6 +74,8 @@ export function downloadDesignedReport({ report, product, survey = null, rounds 
   const name = String(product?.name || "Product").replace(/\s·\sSurvey\s\d+$/, "");
   const surveyNo = survey?.number ?? null;
   const recipeV = survey?.recipe_version ?? null;
+  // A report recounted for one breakdown group ("View Report For"): every page is that group only.
+  const group = report.breakdown?.value ? `${report.breakdown.label || report.breakdown.by}: ${report.breakdown.value}` : "";
   const surveyLabel = [surveyNo && `Survey ${surveyNo}`, recipeV && `Recipe v${recipeV}`].filter(Boolean).join(" · ");
   const generated = parseDate(report.generated_at) || new Date();
   const reportId = `SV-RPT-${generated.getFullYear()}-${String(report.id || surveyNo || 1).padStart(4, "0")}`;
@@ -92,7 +95,8 @@ export function downloadDesignedReport({ report, product, survey = null, rounds 
   const intentYes = intent?.rows?.[0] || null;
   const intentPct = intent?.positive_pct ?? null;
   const price = cs.price || null;
-  const prevRound = surveyNo
+  // Earlier surveys' scores are for all their consumers, so a group report doesn't compare with them.
+  const prevRound = surveyNo && !group
     ? [...rounds].filter((r) => r.number < surveyNo && r.rating != null).sort((a, b) => b.number - a.number)[0]
     : null;
   const short = (p) => {
@@ -297,6 +301,11 @@ export function downloadDesignedReport({ report, product, survey = null, rounds 
     txt(surveyLabel, M, cy + 40);
     cy += 40;
   }
+  if (group) {
+    font(18, "bold", [245, 170, 40]);
+    txt(clean(`Only ${group}`), M, cy + 34);
+    cy += 34;
+  }
   fill(ORANGE);
   doc.rect(M, cy + 22, 70, 4, "F");
   font(11.5, "normal", [200, 214, 230]);
@@ -332,7 +341,7 @@ export function downloadDesignedReport({ report, product, survey = null, rounds 
   const fieldwork = cities.length ? (cities.length <= 2 ? cities.join(", ") : `${cities.length} cities`) : "Not given";
   const ended = survey?.status && survey.status !== "live";
   const glance = [
-    ["Consumers surveyed", String(n), true],
+    group ? ["Consumers in this group", `${n} of ${report.breakdown.of ?? n}`, true] : ["Consumers surveyed", String(n), true],
     ["Category", product?.category_name || "-", true],
     ["Product code", product?.sku || "-", true],
     ["Fieldwork", fieldwork, true],
@@ -1100,7 +1109,7 @@ export function downloadDesignedReport({ report, product, survey = null, rounds 
     if (cc && Array.isArray(cc.rows)) {
       const changed = cc.rows.filter((r) => r.status !== "same");
       const kg = (v) => (v == null ? "-" : `${+Number(v).toFixed(3)} kg`);
-      const rs = (v) => (v == null ? "-" : `Rs ${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`);
+      const rs = (v) => moneyText(v, "-");
       if (changed.length) {
         sectionTitle("Recipe changes to test");
         const half = (CW - 18) / 2;
@@ -1139,7 +1148,7 @@ export function downloadDesignedReport({ report, product, survey = null, rounds 
       stroke(NAVY, 1.4);
       doc.line(M, y, W - M, y);
       const change = (v, fmt) => {
-        if (v == null || Number(v) === 0) return ["no change", MUTED, null];
+        if (v == null || Number(v) === 0) return ["No Change", MUTED, null];
         return [fmt(Math.abs(v)), Number(v) < 0 ? BLUE2 : CONCERN, Number(v) > 0];
       };
       const line = (cells, ch, bold, shade) => {
@@ -1158,7 +1167,17 @@ export function downloadDesignedReport({ report, product, survey = null, rounds 
         stroke(bold ? NAVY : LINE, bold ? 1 : 0.6);
         doc.line(M, y, W - M, y);
       };
-      changed.forEach((r) => line([r.ingredient, `${kg(r.old_kg)} » ${kg(r.new_kg)}`, rs(r.new_cost_per_kg), `${rs(r.old_batch_cost)} » ${rs(r.new_batch_cost)}`], change(r.batch_cost_change, rs)));
+      // The complete batch: changed ingredients first, then the unchanged ones, then the total weight
+      const balanced = new Set((cc.balanced || []).map((x) => String(x).toLowerCase()));
+      const all = [...changed, ...cc.rows.filter((r) => r.status === "same")];
+      all.forEach((r) => line([`${r.ingredient}${balanced.has(String(r.ingredient).toLowerCase()) ? " (keeps batch)" : ""}`,
+        r.old_kg === r.new_kg ? kg(r.new_kg) : `${kg(r.old_kg)} » ${kg(r.new_kg)}`, rs(r.new_cost_per_kg),
+        r.status === "same" ? rs(r.new_batch_cost) : `${rs(r.old_batch_cost)} » ${rs(r.new_batch_cost)}`], change(r.batch_cost_change, rs)));
+      if (cc.batch) {
+        const b = cc.batch;
+        line([`Total weight${b.batch_kg ? ` (batch ${kg(b.batch_kg)})` : ""}`, `${kg(b.old_total_kg)} » ${kg(b.new_total_kg)}`, "", ""],
+          b.matches ? ["Matches The Batch", BLUE2, null] : change(b.new_total_kg - b.batch_kg, kg), true, true);
+      }
       line(["Total batch cost", "", "", `${rs(cc.old.batch_cost)} » ${rs(cc.new.batch_cost)}`], change(cc.change.batch_cost, rs), true, true);
       line(["Product cost per kg", "", "", `${rs(cc.old.cost_per_kg)} » ${rs(cc.new.cost_per_kg)}`], change(cc.change.cost_per_kg, rs), true, true);
       y += 14;
@@ -1227,7 +1246,7 @@ export function downloadDesignedReport({ report, product, survey = null, rounds 
   // ================= A2 BREAKDOWNS AND TREND =================
   const groups = [["gender", "BY GENDER", "genders"], ["age_group", "BY AGE", "age groups"], ["city", "BY CITY", "cities"], ["usage_period", "BY USAGE PERIOD", "usage periods"]]
     .filter(([k]) => (bd[k] || []).length);
-  const trend = [...rounds]
+  const trend = (group ? [] : [...rounds])
     .map((r) => (avg != null && surveyNo != null && r.number === surveyNo ? { ...r, rating: avg } : r))
     .filter((r) => r.rating != null)
     .sort((a, b) => a.number - b.number);
@@ -1511,7 +1530,7 @@ export function downloadDesignedReport({ report, product, survey = null, rounds 
     font(8.5, "bold", NAVY);
     txt("ShelfVoice", M + 17, 39.5);
     font(8, "normal", MUTED);
-    txt(`${name}${surveyNo ? ` · Survey ${surveyNo}` : ""}`, W / 2, 39.5, { align: "center" });
+    txt(`${name}${surveyNo ? ` · Survey ${surveyNo}` : ""}${group ? ` · ${report.breakdown.value}` : ""}`, W / 2, 39.5, { align: "center" });
     font(8, "bold", NAVY);
     txt(orgUp || "CONSOLIDATED REPORT", W - M, 39.5, { align: "right" });
     stroke(LINE);
@@ -1525,5 +1544,5 @@ export function downloadDesignedReport({ report, product, survey = null, rounds 
   }
 
   const safe = (s) => clean(s).replace(/[^\w-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
-  doc.save(fileName || `${safe(name)}${surveyNo ? `-Survey-${surveyNo}` : ""}-report.pdf`);
+  doc.save(fileName || `${safe(name)}${surveyNo ? `-Survey-${surveyNo}` : ""}${group ? `-${safe(report.breakdown.value)}` : ""}-report.pdf`);
 }

@@ -1,4 +1,5 @@
 import { jsPDF } from "jspdf";
+import { moneyText } from "./currency";
 
 // Ingredient names come from the AI in lower case ("edible vegetable oil"): show them as names
 // ("Edible Vegetable Oil"), also where the change sentence mentions them.
@@ -283,17 +284,23 @@ export function buildClientSections(stats, narrative, n) {
   // What those recipe recommendations would cost (computed on the server; an estimate, nothing changed)
   const cc = nv.cost_comparison;
   if (cc && Array.isArray(cc.rows)) {
-    const rs = (v) => (v == null ? "—" : `₹${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`);
+    const rs = (v) => moneyText(v, "—");
     const kg = (v) => (v == null ? "—" : `${+Number(v).toFixed(3)} kg`);
-    const sign = (v, fmt) => (v == null ? "—" : Number(v) === 0 ? "no change" : `${Number(v) > 0 ? "+" : "−"}${fmt(Math.abs(v))}`);
-    const changed = cc.rows.filter((r) => r.status !== "same");
+    const sign = (v, fmt) => (v == null ? "—" : Number(v) === 0 ? "No Change" : `${Number(v) > 0 ? "+" : "−"}${fmt(Math.abs(v))}`);
+    // The complete batch: changed ingredients first, then the rest (unchanged)
+    const changed = [...cc.rows.filter((r) => r.status !== "same"), ...cc.rows.filter((r) => r.status === "same")];
+    const balanced = new Set((cc.balanced || []).map((x) => String(x).toLowerCase()));
+    const label = (r) => `${r.ingredient}${balanced.has(String(r.ingredient).toLowerCase()) ? " (keeps the batch size)" : ""}`;
+    const qty = (r) => (r.old_kg === r.new_kg ? kg(r.new_kg) : `${kg(r.old_kg)} → ${kg(r.new_kg)}`);
+    const b = cc.batch;
     out.push({
       title: "Cost comparison",
       sub: `If the recipe recommendations above are applied${cc.recipe_version ? ` to recipe v${cc.recipe_version}` : ""}: an estimate before any change.`,
       table: {
         head: ["Ingredient", "Quantity", "Cost per KG", "Batch cost", "Change"],
         rows: [
-          ...changed.map((r) => ({ cells: [r.ingredient, `${kg(r.old_kg)} → ${kg(r.new_kg)}`, rs(r.new_cost_per_kg), `${rs(r.old_batch_cost)} → ${rs(r.new_batch_cost)}`, sign(r.batch_cost_change, rs)] })),
+          ...changed.map((r) => ({ cells: [label(r), qty(r), rs(r.new_cost_per_kg), r.status === "same" ? rs(r.new_batch_cost) : `${rs(r.old_batch_cost)} → ${rs(r.new_batch_cost)}`, sign(r.batch_cost_change, rs)] })),
+          ...(b ? [{ cells: [`Total weight${b.batch_kg ? ` (batch ${kg(b.batch_kg)})` : ""}`, `${kg(b.old_total_kg)} → ${kg(b.new_total_kg)}`, "", "", b.matches ? "Matches The Batch" : sign(b.new_total_kg - b.batch_kg, kg)] }] : []),
           { cells: ["Total batch cost", "", "", `${rs(cc.old.batch_cost)} → ${rs(cc.new.batch_cost)}`, sign(cc.change.batch_cost, rs)] },
           { cells: ["Product cost per kg", "", "", `${rs(cc.old.cost_per_kg)} → ${rs(cc.new.cost_per_kg)}`, sign(cc.change.cost_per_kg, rs)] },
           ...(cc.new.margin_pct != null
@@ -336,6 +343,8 @@ export const clean = (s) =>
     .replace(/[\u2022\u25CF]/g, "-")
     .replace(/\u2605/g, "*")
     .replace(/[\u20B9]/g, "Rs ")
+    .replace(/GH\u20B5\s?/g, "GHS ")
+    .replace(/\u20B5\s?/g, "GHS ")
     // eslint-disable-next-line no-control-regex -- keeps tab/newline, drops characters the PDF font can't draw
     .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, "");
 

@@ -4,8 +4,8 @@ import Breadcrumb from "./Breadcrumb";
 import { WordCounter, overWords } from "./WordLimit";
 import { nextPlanCode, PlanCard, PlanDialog, wholeNumberProblem } from "./ActionPlans";
 import { ProductDialog, batchLabel, hasRecipeDraft, RECIPE_DRAFT_EVENT } from "./CatalogPage";
-import { SaveTemplateDialog, UseTemplateDialog } from "./QuestionTemplates";
-import { listCategories, listProducts } from "../services/catalogAdminApi";
+import QuestionTemplatesPage, { SaveTemplateDialog, UseTemplateDialog } from "./QuestionTemplates";
+import { listCategories, listProducts, listQuestionTemplates } from "../services/catalogAdminApi";
 import { dayLabel as isoDayLabel, lastPlanEnd } from "../services/surveyDates";
 import SuperAdminsCard from "./SuperAdminsCard";
 import { getRecipe } from "../services/catalogAdminApi";
@@ -73,6 +73,7 @@ function NoAccessNotice() {
 }
 import { replacePath, setHomePath } from "../services/navHistory";
 import Select from "./Select";
+import { money as formatMoney } from "../services/currency";
 
 /*
   Organization portal: the company whose products are surveyed (users.role = "client").
@@ -397,10 +398,10 @@ function PortalShell({ user, ReportView }) {
   }, [refreshUnread, page]);
 
   useEffect(() => {
-    if (!window.location.hash || !["overview", "products", "catalog", "projects", "recipes", "surveys", "analytics", "updates", "masters", "account"].includes(parts[0])) {
+    if (!window.location.hash || !["overview", "products", "catalog", "projects", "recipes", "surveys", "analytics", "updates", "masters", "templates", "account"].includes(parts[0])) {
       // a redirect: replaces the entry, keeping the app's history intact. The first section the
       // role includes (Overview, unless iAppsControl leaves it out).
-      const first = ["overview", "catalog", "products", "projects", "recipes", "surveys", "analytics", "updates", "masters"]
+      const first = ["overview", "catalog", "products", "projects", "recipes", "surveys", "analytics", "updates", "masters", "templates"]
         .find((k) => canOpen(ORG_MENU[k], permissions));
       replacePath(first || "overview");
     }
@@ -435,11 +436,12 @@ function PortalShell({ user, ReportView }) {
   else if (page === "analytics") body = <AnalyticsPage />;
   else if (page === "updates") body = <UpdatesPage onSeen={() => setUnread(0)} />;
   else if (page === "masters") body = <OtherMasters />;
+  else if (page === "templates") body = <QuestionTemplatesPage />;
   else if (page === "account") body = <AccountPage />;
   else body = <OverviewPage user={user} />;
   // Breadcrumb on the main pages (inner pages draw their own: Home › Products › Masala Peanuts › Recipe)
   if (!canSee(page)) body = <NoAccessNotice />;
-  const TOP_CRUMB = { products: "Products", projects: "Projects", recipes: "Recipes", surveys: "Surveys", analytics: "Analytics", updates: "Updates", masters: "Master" };
+  const TOP_CRUMB = { products: "Products", projects: "Projects", recipes: "Recipes", surveys: "Surveys", analytics: "Analytics", updates: "Updates", masters: "Master", templates: "Question Templates" };
   if (parts.length <= 1 && TOP_CRUMB[page]) body = <>{<Breadcrumb items={[{ label: TOP_CRUMB[page] }]} />}{body}</>;
 
   useEffect(() => {
@@ -455,8 +457,10 @@ function PortalShell({ user, ReportView }) {
     ["analytics", "Analytics", "Reports"],
     ["updates", "Updates"],
     ["masters", "Master"],
+    ["templates", "Question Templates"],
   ].filter(([key]) => canSee(key));
   const WORKSPACE = ["overview", "catalog", "products", "projects", "recipes"];
+  const SETTINGS = ["masters", "templates"];
   return (
     <div className={`app org-app${wide ? ` has-sidebar${sidebarCollapsed ? " sb-is-collapsed" : ""}` : ""}`}>
       <ConfirmHost />
@@ -472,10 +476,10 @@ function PortalShell({ user, ReportView }) {
           }}
           groups={[
             { label: "Workspace", items: nav.filter(([key]) => WORKSPACE.includes(key)).map(([key, label]) => ({ key, label, icon: key, active: page === key, onClick: () => go(key) })) },
-            { label: "Insights", items: nav.filter(([key]) => !WORKSPACE.includes(key) && key !== "masters").map(([key, label]) => ({
+            { label: "Insights", items: nav.filter(([key]) => !WORKSPACE.includes(key) && !SETTINGS.includes(key)).map(([key, label]) => ({
               key, label, icon: key, active: page === key, onClick: () => go(key), count: key === "updates" ? unread : 0,
             })) },
-            { label: "Settings", items: nav.filter(([key]) => key === "masters").map(([key, label]) => ({ key, label, icon: key, active: page === key, onClick: () => go(key) })) },
+            { label: "Settings", items: nav.filter(([key]) => SETTINGS.includes(key)).map(([key, label]) => ({ key, label, icon: key, active: page === key, onClick: () => go(key) })) },
           ]}
         />
       )}
@@ -668,7 +672,7 @@ function RatingCell({ product }) {
 
 /* The recipe behind a recipe code (RCP-####): the product's latest saved recipe, in a big popup. */
 const kgText = (i) => [i.quantity, i.unit].filter((x) => x != null && String(x).trim() !== "").join(" ") || "—";
-const rupees = (v) => (v == null ? "—" : `₹${Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 })}`);
+const rupees = (v) => formatMoney(v); // in the currency chosen in Master > Currency
 
 function RecipeCodeDialog({ product, onClose }) {
   const [state, setState] = useState({ loading: true, data: null, error: "" });
@@ -836,7 +840,18 @@ function ProductSetupBar({ product, refreshKey }) {
     }).catch(() => alive && setItem(null));
     return () => { alive = false; };
   }, [product.id, refreshKey, changes]);
-  if (!item) return null;
+  if (!item) {
+    // A product of an inactive category is left out of the setup: say why, instead of nothing.
+    if (product.category_active === false) {
+      return (
+        <div className="org-callout wf-bar wf-bar-inactive">
+          <span>The <strong>{product.category_name || "category"}</strong> category is inactive, so no project can be created for {product.name}.
+            Activate the category on the Categories page to continue the setup.</span>
+        </div>
+      );
+    }
+    return null;
+  }
   if (item.project) {
     // Unsaved recipe changes (e.g. a batch size that doesn't match the ingredients) hold the project too.
     return (
@@ -1836,7 +1851,7 @@ function AddProjectPage({ prefill = null, resumeId = null }) {
       )}
       {/* Step 3: the survey questions (or a template) */}
       {step === 3 && product && (
-        <ProjectQuestionsStep product={{ id: product.id, name: product.name }} onNotice={setNotice}
+        <ProjectQuestionsStep product={{ id: product.id, name: product.name, category_id: category?.id ?? null, category_name: category?.name || "" }} onNotice={setNotice}
           onChanged={() => setQuestionsKey((k) => k + 1)} />
       )}
       {error && <p className="form-error" role="alert">{error}</p>}
@@ -1876,6 +1891,16 @@ function ProjectQuestionsStep({ product, onChanged, onNotice, readOnly = false }
   useEffect(() => {
     getProductSummary(product.id).then((d) => setCount(d?.questions?.count ?? 0)).catch(() => {});
   }, [product.id, version]);
+  // Templates made for this product's category: suggested while the product has no questions yet
+  const [forCategory, setForCategory] = useState([]);
+  useEffect(() => {
+    if (readOnly || product.category_id == null) return undefined;
+    let alive = true;
+    listQuestionTemplates(product.category_id)
+      .then((d) => alive && setForCategory((d?.templates || []).filter((t) => t.relevance === "category")))
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [product.category_id, readOnly]);
   const done = (text) => {
     setDialog(null);
     setVersion((v) => v + 1);
@@ -1894,6 +1919,15 @@ function ProjectQuestionsStep({ product, onChanged, onNotice, readOnly = false }
           </span>
         )}
       </div>
+      {!readOnly && count === 0 && forCategory.length > 0 && (
+        <div className="qt-suggest" role="status">
+          <span>
+            <strong>{forCategory.length === 1 ? `“${forCategory[0].name}”` : `${forCategory.length} question templates`}</strong>
+            {` ${forCategory.length === 1 ? "is" : "are"} made for ${forCategory[0].category_name || "this category"}. Start from ${forCategory.length === 1 ? "it" : "one of them"} instead of writing every question.`}
+          </span>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setDialog("use")}>Use Category Template</button>
+        </div>
+      )}
       {dialog === "use" && <UseTemplateDialog product={product} currentCount={count} onClose={() => setDialog(null)} onApplied={done} />}
       {dialog === "save" && <SaveTemplateDialog product={product} onClose={() => setDialog(null)} onSaved={done} />}
       <p className="muted small project-questions-note">
@@ -2094,7 +2128,7 @@ function EditProjectPage({ projectId, focus = null }) {
       <Notice notice={notice} onClose={() => setNotice(null)} />
       {/* #/projects/12/edit/questions (the setup step "Survey questions") scrolls here */}
       <div ref={questionsRef} className="scroll-target">
-        <ProjectQuestionsStep product={{ id: project.product.id, name: project.product.name }} onNotice={setNotice}
+        <ProjectQuestionsStep product={{ id: project.product.id, name: project.product.name, category_id: project.category?.id ?? null, category_name: project.category?.name || "" }} onNotice={setNotice}
           onChanged={() => loadSummary(project)} readOnly={project.closed || project.status === "ongoing"} />
       </div>
       {project.status === "ongoing" && !project.closed && (
@@ -2489,7 +2523,10 @@ function ReportTab({ product, rounds, round, ReportView }) {
       </Empty>
     );
   }
-  const st = report.stats || {};
+  // The KPI cards and the report bar follow the "View Report For" choice: `shown` is the
+  // overall report, or one breakdown group's report (filter = { label, value, of }).
+  const top = (shown, filter) => {
+  const st = shown.stats || {};
   const mix = st.sentiment_distribution || {};
   const total = (mix.positive || 0) + (mix.mixed || 0) + (mix.negative || 0) + (mix.neutral || 0);
   const width = (n) => `${total ? (100 * n) / total : 0}%`;
@@ -2498,15 +2535,15 @@ function ReportTab({ product, rounds, round, ReportView }) {
       <div className="home-stats org-report-stats">
         <div className="h-stat kpi-card tone-brand">
           <KpiIcon name="responses" />
-          <span className="h-stat-label">Consumers (Survey {r.number})</span>
-          <span className="h-stat-value">{report.response_count}</span>
-          <span className="h-stat-note">{r.status === "live" ? `of ${r.target} · collecting` : "completed"}</span>
+          <span className="h-stat-label">{filter ? `Consumers (${filter.value})` : `Consumers (Survey ${r.number})`}</span>
+          <span className="h-stat-value">{shown.response_count}</span>
+          <span className="h-stat-note">{filter ? `Of ${filter.of} In Survey ${r.number}` : r.status === "live" ? `of ${r.target} · collecting` : "completed"}</span>
         </div>
         <div className="h-stat kpi-card tone-act">
           <KpiIcon name="rating" />
           <span className="h-stat-label">Average rating</span>
-          <span className="h-stat-value h-stat-rating">{one(report.overall_rating)} <Stars value={report.overall_rating} /></span>
-          <span className="h-stat-note">out of 5</span>
+          <span className="h-stat-value h-stat-rating">{one(shown.overall_rating)} <Stars value={shown.overall_rating} /></span>
+          <span className="h-stat-note">{filter ? `Out Of 5 · ${filter.label}: ${filter.value}` : "out of 5"}</span>
         </div>
         <div className="h-stat h-stat-wide kpi-card tone-teal">
           <KpiIcon name="sentiment" />
@@ -2526,17 +2563,20 @@ function ReportTab({ product, rounds, round, ReportView }) {
       <div className="report-bar">
         <div>
           <strong>
-            Survey {r.number} report
+            Survey {r.number} report{filter ? ` · ${filter.label}: ${filter.value}` : ""}
             {(updating || r.status === "live") && <span className="status-chip is-act report-updating-chip">Updating with the latest responses…</span>}
           </strong>
           <span>
-            Recipe v{r.recipe_version ?? "—"} · {r.done} of {r.target} consumers{r.status === "live" ? " so far" : ""} · updated {ago(report.generated_at)}.
+            Recipe v{r.recipe_version ?? "—"} · {filter ? `${shown.response_count} of ${filter.of} consumers in this group` : `${r.done} of ${r.target} consumers${r.status === "live" ? " so far" : ""}`} · updated {ago(report.generated_at)}.
             {r.status === "live" ? " It updates by itself as new responses are analyzed." : ""}
           </span>
         </div>
       </div>
-      <ReportView report={report} product={{ ...product, name: `${product.name} · Survey ${r.number}` }} survey={r} rounds={rounds} forClient />
     </>
+  );
+  };
+  return (
+    <ReportView report={report} product={{ ...product, name: `${product.name} · Survey ${r.number}` }} survey={r} rounds={rounds} forClient top={top} />
   );
 }
 

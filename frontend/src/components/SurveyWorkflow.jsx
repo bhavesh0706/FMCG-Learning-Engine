@@ -7,10 +7,11 @@ import { myActionPlans } from "../services/orgApi";
 import { AssignedToYou } from "./RoleTodo";
 import { dayLabel } from "../services/surveyDates";
 import { getMasters } from "../services/nextApi";
-import { fillArray, lovChildren, lovMatch, lovValues, onLovLoaded } from "../services/lov";
+import { fillArray, lovChildren, lovMatch, lovValues, masterOptions, onLovLoaded } from "../services/lov";
 import { API_BASE_URL } from "../config";
 import { captureFix, describeFix, fixFields, isPlaceholder, keepFix, keptFix, placeholderFor } from "../services/gps";
 import Select from "./Select";
+import { QuestionMic, QuestionMicMessage, useVoiceAnswers, VoiceAnswersBar } from "./VoiceAnswers";
 
 /*
   Field survey, steps 1-3: Product -> Respondent -> Questions.
@@ -76,20 +77,50 @@ const EMPTY_RESPONDENT = {
 };
 
 /* Multiple choice: tick any number of options; the answer is "A | B". */
-function MultiChoice({ label, options, value, onChange }) {
-  const picked = String(value || "").split("|").map((v) => v.trim()).filter(Boolean);
+// "Other (please specify)": the answer is saved as "Other: <the respondent's words>".
+const isOther = (v) => /^other(:|$)/i.test(String(v || "").trim());
+const otherWords = (v) => String(v || "").trim().replace(/^other:?/i, "").trim();
+// "|" separates multiple-choice answers, so it can't be part of the written words.
+const otherValue = (words) => `Other: ${String(words || "").replace(/\|/g, " ")}`;
+// An answer counts once it has something, and an "Other" in it has its words written.
+const answerFilled = (v) => {
+  const s = String(v ?? "").trim();
+  return Boolean(s) && s.split("|").every((p) => !isOther(p) || otherWords(p));
+};
+
+function OtherInput({ label, value, onChange }) {
+  return (
+    <input className="input other-answer" autoFocus aria-label={`${label}: other answer`} maxLength={200}
+      placeholder="Please specify" value={otherWords(value)} onChange={(e) => onChange(otherValue(e.target.value))} />
+  );
+}
+
+function MultiChoice({ label, options, value, onChange, allowOther = false }) {
+  const parts = String(value || "").split("|").map((v) => v.trim()).filter(Boolean);
+  const picked = parts.filter((p) => !allowOther || !isOther(p));
+  const other = allowOther ? parts.find(isOther) : undefined;
+  const join = (list, o) => [...options.filter((x) => list.includes(x)), ...(o !== undefined ? [o] : [])].join(" | ");
   const toggle = (o) => {
     const next = picked.includes(o) ? picked.filter((p) => p !== o) : [...picked, o];
-    onChange(options.filter((x) => next.includes(x)).join(" | "));
+    onChange(join(next, other));
   };
   return (
-    <div className="choice-group is-compact" role="group" aria-label={label}>
-      {options.map((o) => (
-        <button key={o} type="button" className={`choice${picked.includes(o) ? " is-on" : ""}`} aria-pressed={picked.includes(o)} onClick={() => toggle(o)}>
-          {picked.includes(o) ? "✓ " : ""}{o}
-        </button>
-      ))}
-    </div>
+    <>
+      <div className="choice-group is-compact" role="group" aria-label={label}>
+        {options.map((o) => (
+          <button key={o} type="button" className={`choice${picked.includes(o) ? " is-on" : ""}`} aria-pressed={picked.includes(o)} onClick={() => toggle(o)}>
+            {picked.includes(o) ? "✓ " : ""}{o}
+          </button>
+        ))}
+        {allowOther && (
+          <button type="button" className={`choice${other !== undefined ? " is-on" : ""}`} aria-pressed={other !== undefined}
+            onClick={() => onChange(join(picked, other !== undefined ? undefined : "Other:"))}>
+            {other !== undefined ? "✓ " : ""}Other
+          </button>
+        )}
+      </div>
+      {other !== undefined && <OtherInput label={label} value={other} onChange={(v) => onChange(join(picked, v))} />}
+    </>
   );
 }
 
@@ -372,8 +403,10 @@ function CustomerPlace({ respondent, setRespondent, onLocated }) {
   );
 }
 
-function ChoiceGroup({ label, options, value, onChange, compact }) {
+function ChoiceGroup({ label, options, value, onChange, compact, allowOther = false }) {
+  const other = allowOther && isOther(value);
   return (
+    <>
     <div className={`choice-group${compact ? " is-compact" : ""}`} role="radiogroup" aria-label={label}>
       {options.map((opt) => {
         const v = typeof opt === "object" ? opt.value : opt;
@@ -392,7 +425,15 @@ function ChoiceGroup({ label, options, value, onChange, compact }) {
           </button>
         );
       })}
+      {allowOther && (
+        <button type="button" role="radio" aria-checked={other} className={`choice${other ? " is-on" : ""}`}
+          onClick={() => { if (!other) onChange("Other:"); }}>
+          Other
+        </button>
+      )}
     </div>
+    {other && <OtherInput label={label} value={value} onChange={onChange} />}
+    </>
   );
 }
 
@@ -468,6 +509,19 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
   const [, setGpsMessage] = useState("");
 
   const [answers, setAnswers] = useState({});
+  // Answers filled from a voice recording (shown with a "From Voice" tag until changed by hand).
+  const [fromVoice, setFromVoice] = useState(() => new Set());
+  const voice = useVoiceAnswers({
+    productId,
+    // All questions: only fill the ones not answered yet. One question's own mic: replace its answer.
+    onAnswers: (found, { questionId }) => {
+      const use = found.filter((a) => questionId ? a.question_id === questionId : !answerFilled(answers[a.question_id]));
+      if (!use.length) return 0;
+      setAnswers((prev) => ({ ...prev, ...Object.fromEntries(use.map((a) => [a.question_id, a.value])) }));
+      setFromVoice((prev) => new Set([...prev, ...use.map((a) => a.question_id)]));
+      return use.length;
+    },
+  });
   const [error, setError] = useState("");
   const alertRef = useRef(null);
 
@@ -502,7 +556,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
     () => products.filter((p) => String(p.category_id) === String(categoryId)),
     [products, categoryId]
   );
-  const answeredCount = questions.filter((q) => String(answers[q.id] ?? "").trim()).length;
+  const answeredCount = questions.filter((q) => answerFilled(answers[q.id])).length;
 
   // Tell the app whether this form has entries, so starting another survey can ask first.
   const hasEntries =
@@ -659,7 +713,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
   };
 
   const validateQuestions = () => {
-    const missing = questions.find((q) => q.required && !String(answers[q.id] ?? "").trim());
+    const missing = questions.find((q) => q.required && !answerFilled(answers[q.id]));
     return missing ? `Answer question ${questions.indexOf(missing) + 1}: "${missing.text}"` : "";
   };
 
@@ -978,7 +1032,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                       <Select id={id} className="input" value={respondent.gender}
                         onChange={(e) => setRespondent({ ...respondent, gender: e.target.value })}>
                         <option value="">Choose</option>
-                        {GENDERS.map((g) => <option key={g} value={g}>{g}</option>)}
+                        {masterOptions("GENDER").map((g) => <option key={g.code} value={g.label}>{g.label}</option>)}
                       </Select>
                     )}
                   </Field>
@@ -1125,20 +1179,27 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
               <p className="muted">Loading questions…</p>
             ) : (
               <fieldset className="form-section" disabled={locked}>
+                {!locked && <VoiceAnswersBar voice={voice} disabled={!questions.length} />}
                 <ol className="question-list">
                   {questions.map((q, i) => {
                     const value = answers[q.id] ?? "";
-                    const set = (v) => setAnswers((a) => ({ ...a, [q.id]: v }));
+                    const set = (v) => {
+                      setAnswers((a) => ({ ...a, [q.id]: v }));
+                      if (fromVoice.has(q.id)) setFromVoice((prev) => { const next = new Set(prev); next.delete(q.id); return next; });
+                    };
                     const labelId = `q-${q.id}-label`;
                     return (
-                      <li key={q.id} className={`question-card${String(value).trim() ? " is-answered" : ""}`}>
+                      <li key={q.id} className={`question-card${answerFilled(value) ? " is-answered" : ""}`}>
                         <p className="question-text" id={labelId}>
                           <span className="question-num">{i + 1}</span>
                           <span>
                             {q.text}
                             {q.required && <span className="req" aria-hidden="true"> *</span>}
+                            {fromVoice.has(q.id) && answerFilled(value) && <span className="voice-tag">From Voice</span>}
                           </span>
+                          {!locked && <QuestionMic voice={voice} question={q} />}
                         </p>
+                        <QuestionMicMessage voice={voice} question={q} />
                         {q.question_type === "rating" && (
                           <div className="rating-scale">
                             <ChoiceGroup label={q.text} options={["1", "2", "3", "4", "5"]} value={value} onChange={set} compact />
@@ -1153,14 +1214,20 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                         )}
                         {(q.question_type === "single_choice" || q.question_type === "preference") && (
                           <ChoiceGroup label={q.text} options={Array.isArray(q.options) ? q.options : ["Sample A", "Sample B"]}
-                            value={value} onChange={set} compact={q.question_type === "preference"} />
+                            value={value} onChange={set} compact={q.question_type === "preference"}
+                            allowOther={q.question_type === "single_choice" && Boolean(q.allow_other)} />
                         )}
                         {q.question_type === "multiple_choice" && (
-                          <MultiChoice label={q.text} options={Array.isArray(q.options) ? q.options : []} value={value} onChange={set} />
+                          <MultiChoice label={q.text} options={Array.isArray(q.options) ? q.options : []} value={value} onChange={set}
+                            allowOther={Boolean(q.allow_other)} />
                         )}
                         {q.question_type === "text" && (
-                          <textarea aria-labelledby={labelId} className="input" rows={3}
-                            placeholder="Write down what the customer says" value={value} onChange={(e) => set(e.target.value)} />
+                          <>
+                            {q.type_label && <span className="answer-type-label">Answer: {q.type_label}</span>}
+                            <textarea aria-labelledby={labelId} className="input" rows={q.type_label ? 2 : 3}
+                              placeholder={q.type_label ? `Write the ${q.type_label.toLowerCase()}` : "Write down what the customer says"}
+                              value={value} onChange={(e) => set(e.target.value)} />
+                          </>
                         )}
                       </li>
                     );

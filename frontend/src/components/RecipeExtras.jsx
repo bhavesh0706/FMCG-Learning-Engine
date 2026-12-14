@@ -6,6 +6,7 @@ import { confirmDialog } from "./ConfirmDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { downloadAttachment, viewAttachment, errorText, listStandards, removeAttachment, removeStandard, uploadAttachment } from "../services/nextApi";
 import StandardRuleForm, { kindLabel, ruleCondition } from "./StandardRuleForm";
+import { money as formatMoney } from "../services/currency";
 
 /*
   Recipe tab extras (requirements points 1-3), from the server's recipe response:
@@ -13,7 +14,7 @@ import StandardRuleForm, { kindLabel, ruleCondition } from "./StandardRuleForm";
   process, and steps of an earlier version (read-only: new recipes have no steps).
 */
 
-const money = (v) => (v == null ? "—" : `₹${Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 })}`);
+const money = (v) => formatMoney(v); // in the currency chosen in Master > Currency
 const sizeOf = (b) => (b > 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round((b || 0) / 1024))} KB`);
 
 export function CostingCard({ costing }) {

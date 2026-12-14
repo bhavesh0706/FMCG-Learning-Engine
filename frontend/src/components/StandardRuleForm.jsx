@@ -3,8 +3,9 @@ import { addStandard, changeStandard, errorText } from "../services/nextApi";
 import { getCategories } from "../services/feedbackApi";
 import Select from "./Select";
 import ComboInput from "./ComboInput";
-import { fillMap, lovValues, onLovLoaded } from "../services/lov";
+import { fillMap, lovReady, lovValues, masterOptions, onLovLoaded } from "../services/lov";
 import { unitCode, unitGroups } from "../services/units";
+import { money as formatMoney, currencySymbol } from "../services/currency";
 
 /*
   One recipe standard rule: add or edit (services/recipe_tools.py checks it).
@@ -37,18 +38,18 @@ onLovLoaded(() => {
 /** The label of a rule's type: its Master type if chosen there, else the built-in one. */
 export const kindLabel = (r) => KINDS[r.type_code] || KINDS[r.kind] || KIND_DEFAULTS[r.kind] || r.type_code || r.kind;
 const NEEDS_INGREDIENT = ["required_ingredient", "ingredient_share", "ingredient_cost_per_kg", "custom"];
-// Rules whose limits have a unit of measure (quantity, or ₹ per unit).
+// Rules whose limits have a unit of measure (quantity, or a price per unit).
 const HAS_UOM = ["custom", "ingredient_cost_per_kg", "max_cost_per_kg"];
 const asText = (v) => (v == null ? "" : String(v));
 
 export function ruleCondition(rule) {
   const r = { ...rule, kind: baseKind(rule.kind) };
-  const money = (v) => `₹${Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+  const money = (v) => formatMoney(v);
   const u = r.unit || "kg";
   if (r.kind === "required_ingredient") return `contains ${r.ingredient}`;
   if (r.kind === "ingredient_share") {
     const lo = r.min_value, hi = r.max_value;
-    return `${r.ingredient}: ${lo != null && hi != null ? `${lo}% – ${hi}%` : lo != null ? `at least ${lo}%` : `at most ${hi}%`}`;
+    return `${r.ingredient}: ${lo != null && hi != null ? (Number(lo) === Number(hi) ? `${lo}% of the batch` : `${lo}% – ${hi}%`) : lo != null ? `at least ${lo}%` : `at most ${hi}%`}`;
   }
   if (r.kind === "ingredient_cost_per_kg") return `${r.ingredient} at most ${money(r.max_value)}/${u}`;
   if (r.kind === "max_cost_per_kg") return `recipe at most ${money(r.max_value)}/${u}`;
@@ -70,7 +71,11 @@ function suggestName(kind, ingredient) {
 }
 
 /** The rule type a new rule starts with: the one asked for, else "Ingredient Usage % between". */
-const defaultKind = (initialKind) => initialKind || (KINDS.ingredient_share ? "ingredient_share" : Object.keys(KINDS)[0]);
+const defaultKind = (initialKind) => {
+  if (initialKind) return initialKind;
+  const codes = (lovValues("RECIPE_STANDARD_TYPE") || []).map((v) => v.code).filter((c) => baseKind(c) !== "custom");
+  return codes.includes("ingredient_share") || !codes.length ? "ingredient_share" : codes[0];
+};
 
 /**
  * The form's values. A saved rule (editing) loads exactly its own values; a new rule (rule = null)
@@ -80,18 +85,22 @@ export function initialRuleForm(rule = null, initialKind = null) {
   if (!rule) {
     return { name: "", kind: defaultKind(initialKind), ingredient: "", min_value: "", max_value: "", unit: "kg", scope: "" };
   }
+  // Usage %: one box. A rule saved earlier as a range (63% – 68%) opens at its middle (65.5%).
+  const share = baseKind(rule.kind) === "ingredient_share";
+  const lo = rule.min_value, hi = rule.max_value;
+  const sharePct = lo != null && hi != null ? +((Number(lo) + Number(hi)) / 2).toFixed(4) : lo ?? hi;
   return {
     name: rule.name || "",
     kind: (rule.type_code && KINDS[rule.type_code] ? rule.type_code : rule.kind) || defaultKind(initialKind),
     ingredient: rule.ingredient || "",
-    min_value: asText(rule.min_value), max_value: asText(rule.max_value), unit: unitCode(rule.unit) || "kg",
+    min_value: share ? asText(sharePct) : asText(rule.min_value), max_value: share ? asText(sharePct) : asText(rule.max_value), unit: unitCode(rule.unit) || "kg",
     scope: rule.applies_to_all ? "all" : rule.category_id ? String(rule.category_id) : "",
   };
 }
 
 /**
  * The form after choosing another rule type: values that mean something else in the new type are
- * cleared and its defaults set. Min / max (a % in one type, ₹ or a quantity in another) and the UOM
+ * cleared and its defaults set. Min / max (a % in one type, a price or a quantity in another) and the UOM
  * always start again; the ingredient stays only when the new type also needs one; a name the form
  * suggested follows the new type (a name the person typed is kept). The scope is not type-specific.
  */
@@ -153,12 +162,17 @@ export default function StandardRuleForm({ productId = null, rule = null, onSave
     if (busy) return;
     setError("");
     if (!productId && !f.scope) return setError("Choose what the rule applies to.");
+    if (bk === "ingredient_share") {
+      const pct = num(f.max_value);
+      if (pct == null || !(pct > 0) || pct > 100) return setError("Enter the ingredient's Usage % of the batch (more than 0, at most 100).");
+    }
     if (NEEDS_INGREDIENT.includes(bk) && taken.has(norm(f.ingredient))) {
       return setError(`“${f.ingredient.trim()}” already has a “${KINDS[f.kind] || f.kind}” rule: edit that rule instead.`);
     }
     const body = {
       name: f.name.trim(), kind: f.kind, ingredient: NEEDS_INGREDIENT.includes(bk) ? f.ingredient.trim() || null : null,
-      min_value: ["ingredient_share", "custom"].includes(bk) ? num(f.min_value) : null,
+      // Usage %: one exact share of the batch (R&D), saved as min = max.
+      min_value: bk === "ingredient_share" ? num(f.max_value) : bk === "custom" ? num(f.min_value) : null,
       max_value: ["ingredient_share", "ingredient_cost_per_kg", "max_cost_per_kg", "custom"].includes(bk) ? num(f.max_value) : null,
       unit: HAS_UOM.includes(bk) ? f.unit : null,
       product_id: productId || null,
@@ -202,9 +216,14 @@ export default function StandardRuleForm({ productId = null, rule = null, onSave
           return ingredientsTaken(rules, kind, rule?.id ?? null).has(norm(next.ingredient)) ? { ...next, ingredient: "", name: next.name === suggestName(kind, next.ingredient) ? "" : next.name } : next;
         });
       }}>
-        {Object.entries(KINDS).filter(([k]) => baseKind(k) !== "custom" || k === f.kind).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        {/* Only the types in Master > Recipe standard type (nothing written in the code). */}
+        {masterOptions("RECIPE_STANDARD_TYPE")
+          .filter((v) => baseKind(v.code) !== "custom" || v.code === f.kind)
+          .map((v) => <option key={v.code} value={v.code}>{v.label}</option>)}
         {/* A rule being edited keeps its type even if that type was deleted from Master. */}
-        {!KINDS[f.kind] && <option value={f.kind}>{KIND_DEFAULTS[f.kind] || f.kind}</option>}
+        {!masterOptions("RECIPE_STANDARD_TYPE").some((v) => v.code === f.kind) && (rule || !lovReady()) && (
+          <option value={f.kind}>{KINDS[f.kind] || KIND_DEFAULTS[f.kind] || f.kind}</option>
+        )}
       </Select>
       {/* Rule type, then the ingredient (the approved ingredients are suggested; typing works too), then its name. */}
       {NEEDS_INGREDIENT.includes(bk) && (
@@ -220,12 +239,8 @@ export default function StandardRuleForm({ productId = null, rule = null, onSave
             }} />
         </>
       )}
-      <input className="input" placeholder={bk === "custom" ? "Rule name, e.g. Paneer quantity" : "Rule name, e.g. Cardamom at most ₹2,500/kg"} value={f.name} aria-label="Rule name"
+      <input className="input" placeholder={bk === "custom" ? "Rule name, e.g. Paneer quantity" : `Rule name, e.g. Cardamom at most ${currencySymbol()}2,500/kg`} value={f.name} aria-label="Rule name"
         onChange={(e) => setF({ ...f, name: e.target.value })} />
-      {bk === "ingredient_share" && (
-        <input className="input" inputMode="decimal" placeholder="Min %" value={f.min_value} aria-label="Min %"
-          onChange={(e) => setF({ ...f, min_value: numOnly(e.target.value) })} />
-      )}
       {bk === "custom" && (
         <>
           <input className="input" inputMode="decimal" placeholder={`Min ${f.unit}`} value={f.min_value} aria-label={`Min quantity in ${f.unit}`}
@@ -236,8 +251,8 @@ export default function StandardRuleForm({ productId = null, rule = null, onSave
         </>
       )}
       {(bk === "ingredient_share" || isCost) && (
-        <input className="input" inputMode="decimal" placeholder={isCost ? `Max ₹ per ${f.unit}` : "Max %"} value={f.max_value}
-          aria-label={isCost ? `Max ₹ per ${f.unit}` : "Max %"} onChange={(e) => setF({ ...f, max_value: numOnly(e.target.value) })} />
+        <input className="input" inputMode="decimal" placeholder={isCost ? `Max ${currencySymbol()} per ${f.unit}` : "Usage % of the batch, e.g. 65"} value={f.max_value}
+          aria-label={isCost ? `Max ${currencySymbol()} per ${f.unit}` : "Usage %"} onChange={(e) => setF({ ...f, max_value: numOnly(e.target.value) })} />
       )}
       {isCost && uomSelect}
       {!productId && (

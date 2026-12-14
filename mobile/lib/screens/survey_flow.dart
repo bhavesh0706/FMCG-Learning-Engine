@@ -1,7 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 import '../widgets/design.dart';
 
+import 'package:dio/dio.dart' show DioException, DioExceptionType;
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 
 import '../main.dart';
 import '../services/org_api.dart' show Json, intOf;
@@ -149,6 +153,19 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
   // One text box per free-text question, and a key per question card so a
   // missed question can be scrolled into view.
   final Map<int, TextEditingController> _textControllers = {};
+  final Map<int, TextEditingController> _otherControllers = {}; // "Other (please specify)" boxes
+
+  // Answer By Voice: record the consumer answering (all questions, or one question's own mic);
+  // the server turns it into answers that fill the form. Typing and tapping keep working.
+  final AudioRecorder _voiceRec = AudioRecorder();
+  String _voicePhase = 'idle'; // idle | recording | working
+  int? _voiceQ; // the question whose mic is used; null = all questions
+  int _voiceSecs = 0;
+  Timer? _voiceTimer;
+  String? _voicePath;
+  String _voiceMsg = '';
+  String _voiceTone = '';
+  final Set<int> _fromVoice = {};
   final Map<int, GlobalKey> _questionKeys = {};
   int? _missingQuestionId; // highlighted in red after Continue
   RecordedMedia? _media;
@@ -180,7 +197,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
   int get _recordingStep => 4;
   int get _reviewStep => 5;
   bool get _isQuestion => _step == _questionsStep;
-  int get _answeredCount => _questions.where((q) => (_answers[q.id] ?? '').trim().isNotEmpty).length;
+  int get _answeredCount => _questions.where((q) => _answerFilled(_answers[q.id])).length;
 
   bool get _hasEntries =>
       _name.text.trim().isNotEmpty || _answers.values.any((v) => v.trim().isNotEmpty) || _media != null;
@@ -335,9 +352,12 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
       _discard(_media); // the survey was abandoned: its (encrypted) recording goes too
       _discard(_unsealed);
     }
-    for (final c in [_name, _mobile, _age, _city, _state, _cityName, _address, _country, _executive, _surveyLocation, ..._textControllers.values]) {
+    for (final c in [_name, _mobile, _age, _city, _state, _cityName, _address, _country, _executive, _surveyLocation, ..._textControllers.values, ..._otherControllers.values]) {
       c.dispose();
     }
+    _voiceTimer?.cancel();
+    _voiceRec.dispose();
+    if (_voicePath != null) File(_voicePath!).delete().ignore();
     super.dispose();
   }
 
@@ -392,11 +412,13 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
       setState(() {
         _questions = qs;
         _answers.removeWhere((k, _) => !qs.any((q) => q.id == k));
-        _textControllers.removeWhere((k, c) {
-          final gone = !qs.any((q) => q.id == k);
-          if (gone) c.dispose();
-          return gone;
-        });
+        for (final controllers in [_textControllers, _otherControllers]) {
+          controllers.removeWhere((k, c) {
+            final gone = !qs.any((q) => q.id == k);
+            if (gone) c.dispose();
+            return gone;
+          });
+        }
         if (jump) _step = 2;
       });
     } catch (e) {
@@ -487,7 +509,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
         return;
       }
     } else if (_isQuestion) {
-      final missing = _questions.where((q) => q.required && (_answers[q.id] ?? '').trim().isEmpty).firstOrNull;
+      final missing = _questions.where((q) => q.required && !_answerFilled(_answers[q.id])).firstOrNull;
       if (missing != null) {
         final number = _questions.indexOf(missing) + 1;
         setState(() {
@@ -524,7 +546,254 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
     _go(_step + 1);
   }
 
+  // "Other (please specify)": saved as "Other: <the respondent's words>" ("|" separates
+  // multiple-choice answers, so it can't be in the words).
+  static bool _isOther(String v) => RegExp(r'^other(:|$)', caseSensitive: false).hasMatch(v.trim());
+  static String _otherWords(String v) => v.trim().replaceFirst(RegExp(r'^other:?', caseSensitive: false), '').trim();
+  static bool _answerFilled(String? v) {
+    final s = (v ?? '').trim();
+    return s.isNotEmpty && s.split('|').every((p) => !_isOther(p) || _otherWords(p).isNotEmpty);
+  }
+
+  Widget _otherField(SurveyQuestionItem q, String value, ValueChanged<String> onChanged) {
+    final controller = _otherControllers.putIfAbsent(q.id, () => TextEditingController(text: _otherWords(value)));
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: TextField(
+        controller: controller,
+        autofocus: controller.text.isEmpty,
+        maxLength: 200,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: const InputDecoration(hintText: 'Please specify', counterText: ''),
+        onChanged: (v) => onChanged('Other: ${v.replaceAll('|', ' ')}'),
+      ),
+    );
+  }
+
+  Future<void> _voiceStart(int? questionId) async {
+    if (_voicePhase != 'idle' || _product == null) return;
+    if (!ConnectivityService.online.value || !Session.hasServerSession) {
+      setState(() {
+        _voiceQ = questionId;
+        _voiceMsg = 'Answer By Voice needs the internet and an online sign-in. Type or tap the answers.';
+        _voiceTone = 'error';
+      });
+      return;
+    }
+    try {
+      if (!await _voiceRec.hasPermission()) {
+        setState(() {
+          _voiceQ = questionId;
+          _voiceMsg = 'Allow the microphone in the phone settings to answer by voice.';
+          _voiceTone = 'error';
+        });
+        return;
+      }
+      final dir = await getTemporaryDirectory();
+      final path = '${dir.path}/voice-answer-${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await _voiceRec.start(const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 64000, sampleRate: 16000, numChannels: 1), path: path);
+      _voicePath = path;
+    } catch (_) {
+      setState(() {
+        _voiceQ = questionId;
+        _voiceMsg = "The microphone couldn't start. Type or tap the answers.";
+        _voiceTone = 'error';
+      });
+      return;
+    }
+    final began = DateTime.now();
+    _voiceTimer?.cancel();
+    _voiceTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      final secs = DateTime.now().difference(began).inSeconds;
+      if (secs >= 600) _voiceStop();
+      if (mounted && _voicePhase == 'recording') setState(() => _voiceSecs = secs);
+    });
+    _hideKeyboard();
+    setState(() {
+      _voicePhase = 'recording';
+      _voiceQ = questionId;
+      _voiceSecs = 0;
+      _voiceMsg = '';
+    });
+  }
+
+  Future<void> _voiceCancel() async {
+    _voiceTimer?.cancel();
+    try {
+      await _voiceRec.stop();
+    } catch (_) {}
+    if (_voicePath != null) File(_voicePath!).delete().ignore();
+    _voicePath = null;
+    if (mounted) setState(() => _voicePhase = 'idle');
+  }
+
+  Future<void> _voiceStop() async {
+    if (_voicePhase != 'recording') return;
+    _voiceTimer?.cancel();
+    final qid = _voiceQ;
+    String? path;
+    try {
+      path = await _voiceRec.stop();
+    } catch (_) {}
+    path ??= _voicePath;
+    _voicePath = null;
+    if (!mounted) return;
+    setState(() => _voicePhase = 'working');
+    String msg;
+    String tone;
+    try {
+      final out = await _api.voiceAnswers(productId: _product!.id, path: path!, questionId: qid);
+      final found = (out['answers'] is List ? out['answers'] as List : const [])
+          .whereType<Map>()
+          .map((a) => MapEntry(intOf(a['question_id']), '${a['value'] ?? ''}'))
+          .where((e) => e.value.trim().isNotEmpty && _questions.any((q) => q.id == e.key))
+          // All questions: only fill unanswered ones. One question's mic: replace its answer.
+          .where((e) => qid != null ? e.key == qid : !_answerFilled(_answers[e.key]))
+          .toList();
+      for (final e in found) {
+        _answers[e.key] = e.value;
+        _fromVoice.add(e.key);
+        _textControllers[e.key]?.text = e.value;
+        if (_isOther(e.value)) _otherControllers[e.key]?.text = _otherWords(e.value);
+      }
+      final lang = '${out['language'] ?? ''}';
+      if (out['heard_nothing'] == true) {
+        msg = '${out['message'] ?? 'No words were heard. Record again.'}';
+        tone = 'warn';
+      } else if (found.isNotEmpty) {
+        msg = '${found.length} ${found.length == 1 ? 'answer' : 'answers'} filled from the recording'
+            '${lang.isNotEmpty ? ' (heard in $lang)' : ''}. Check them before continuing.';
+        tone = 'ok';
+      } else {
+        msg = qid != null ? 'No answer to this question was heard. Record again, or type it.' : 'No answers were heard. Record again, or type the answers.';
+        tone = 'warn';
+      }
+    } on DioException catch (e) {
+      final detail = e.response?.data is Map ? (e.response!.data as Map)['detail'] : null;
+      msg = detail is String
+          ? detail
+          : (e.type == DioExceptionType.connectionError || e.type == DioExceptionType.connectionTimeout)
+              ? 'No connection to the server. Type or tap the answers.'
+              : "The recording couldn't be turned into answers. Type the answers, or record again.";
+      tone = 'error';
+    } catch (_) {
+      msg = "The recording couldn't be turned into answers. Type the answers, or record again.";
+      tone = 'error';
+    } finally {
+      if (path != null) File(path).delete().ignore();
+    }
+    if (!mounted) return;
+    setState(() {
+      _voicePhase = 'idle';
+      _voiceQ = qid;
+      _voiceMsg = msg;
+      _voiceTone = tone;
+      if (_missingQuestionId != null && _answerFilled(_answers[_missingQuestionId])) _missingQuestionId = null;
+    });
+  }
+
+  Color _voiceColor(String tone) =>
+      tone == 'ok' ? const Color(0xFF1F7A4D) : tone == 'warn' ? const Color(0xFF8A5A1F) : AppColors.neg;
+
+  String _clock(int s) => '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+
+  Widget _voiceBar() {
+    final mine = _voiceQ == null;
+    final recording = _voicePhase == 'recording' && mine;
+    final working = _voicePhase == 'working' && mine;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: recording ? const Color(0xFFFDEEEE) : const Color(0xFFEEF5FD),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: recording ? const Color(0xFFF1B3AD) : const Color(0xFFC9DCF2)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(color: recording ? AppColors.neg : AppColors.brand, borderRadius: BorderRadius.circular(10)),
+            child: const Icon(Icons.mic_rounded, color: Colors.white, size: 22),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Answer By Voice', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.ink)),
+              const SizedBox(height: 2),
+              Text(
+                recording
+                    ? 'Recording ${_clock(_voiceSecs)}: ask the questions and let the consumer answer, then tap Stop.'
+                    : working
+                        ? 'Listening to the recording and filling in the answers…'
+                        : 'Record the consumer answering, and the answers fill in for you. You can still type or tap any answer.',
+                style: TextStyle(fontSize: 13, height: 1.35, color: AppColors.muted),
+              ),
+            ]),
+          ),
+        ]),
+        if (mine && _voicePhase == 'idle' && _voiceMsg.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(_voiceMsg, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _voiceColor(_voiceTone))),
+          ),
+        const SizedBox(height: 10),
+        if (recording)
+          Row(children: [
+            Expanded(child: OutlinedButton(onPressed: _voiceCancel, child: const Text('Cancel'))),
+            const SizedBox(width: 10),
+            Expanded(
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: AppColors.neg),
+                onPressed: _voiceStop,
+                icon: const Icon(Icons.stop_rounded),
+                label: const Text('Stop'),
+              ),
+            ),
+          ])
+        else if (working)
+          const LinearProgressIndicator(minHeight: 4)
+        else
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: _voicePhase == 'idle' && _questions.isNotEmpty ? () => _voiceStart(null) : null,
+              icon: const Icon(Icons.mic_rounded),
+              label: const Text('Record Answers'),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  Widget _questionMic(SurveyQuestionItem q) {
+    final mine = _voiceQ == q.id;
+    if (mine && _voicePhase == 'recording') {
+      return TextButton.icon(
+        onPressed: _voiceStop,
+        style: TextButton.styleFrom(foregroundColor: AppColors.neg, visualDensity: VisualDensity.compact),
+        icon: const Icon(Icons.stop_circle_rounded, size: 20),
+        label: Text('${_clock(_voiceSecs)} · Stop'),
+      );
+    }
+    if (mine && _voicePhase == 'working') {
+      return const Padding(
+        padding: EdgeInsets.all(10),
+        child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+      );
+    }
+    return IconButton(
+      tooltip: 'Answer this question by voice',
+      visualDensity: VisualDensity.compact,
+      color: AppColors.brand,
+      onPressed: _voicePhase == 'idle' ? () => _voiceStart(q.id) : null,
+      icon: const Icon(Icons.mic_none_rounded),
+    );
+  }
+
   void _answer(SurveyQuestionItem q, String value) {
+    _fromVoice.remove(q.id);
     setState(() {
       _answers[q.id] = value;
       if (_missingQuestionId == q.id) {
@@ -1695,6 +1964,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
         _banner(),
+        _voiceBar(),
         Padding(
           padding: const EdgeInsets.only(top: 4, bottom: 12),
           child: Row(
@@ -1736,7 +2006,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
   Widget _questionCard(int index, SurveyQuestionItem q, {bool last = false}) {
     final key = _questionKeys.putIfAbsent(q.id, () => GlobalKey());
     final value = _answers[q.id] ?? '';
-    final answered = value.trim().isNotEmpty;
+    final answered = _answerFilled(value);
     final missing = _missingQuestionId == q.id;
 
     Widget answer;
@@ -1752,25 +2022,41 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
         );
       case 'single_choice':
       case 'preference': // Sample A vs Sample B
+        final otherOn = q.type == 'single_choice' && q.allowOther && _isOther(value);
         answer = Column(
           children: [
             for (final o in (q.options.isEmpty ? const ['Sample A', 'Sample B'] : q.options))
               _RadioOption(label: o, selected: value == o, onTap: () => _answer(q, o)),
+            if (q.type == 'single_choice' && q.allowOther)
+              _RadioOption(label: 'Other', selected: otherOn, onTap: () { if (!otherOn) _answer(q, 'Other:'); }),
+            if (otherOn) _otherField(q, value, (v) => _answer(q, v)),
           ],
         );
-      case 'multiple_choice': // any number of options, saved as "A | B"
-        final picked = value.split('|').map((v) => v.trim()).where((v) => v.isNotEmpty).toSet();
-        answer = Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final o in q.options)
-            FilterChip(
-              label: Text(o),
-              selected: picked.contains(o),
-              onSelected: (on) {
-                final next = {...picked};
-                on ? next.add(o) : next.remove(o);
-                _answer(q, q.options.where(next.contains).join(' | '));
-              },
-            ),
+      case 'multiple_choice': // any number of options, saved as "A | B" ("Other: <words>" last)
+        final parts = value.split('|').map((v) => v.trim()).where((v) => v.isNotEmpty).toList();
+        final picked = parts.where((p) => !q.allowOther || !_isOther(p)).toSet();
+        final other = q.allowOther ? parts.where(_isOther).firstOrNull : null;
+        String join(Set<String> list, String? o) => [...q.options.where(list.contains), ?o].join(' | ');
+        answer = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final o in q.options)
+              FilterChip(
+                label: Text(o),
+                selected: picked.contains(o),
+                onSelected: (on) {
+                  final next = {...picked};
+                  on ? next.add(o) : next.remove(o);
+                  _answer(q, join(next, other));
+                },
+              ),
+            if (q.allowOther)
+              FilterChip(
+                label: const Text('Other'),
+                selected: other != null,
+                onSelected: (on) => _answer(q, join(picked, on ? 'Other:' : null)),
+              ),
+          ]),
+          if (other != null) _otherField(q, other, (v) => _answer(q, join(picked, v))),
         ]);
       default:
         final controller = _textControllers.putIfAbsent(q.id, () => TextEditingController(text: value));
@@ -1785,7 +2071,10 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
           textInputAction: lastText ? TextInputAction.done : TextInputAction.next,
           onSubmitted: lastText ? (_) => _hideKeyboard() : null,
           textCapitalization: TextCapitalization.sentences,
-          decoration: const InputDecoration(hintText: 'Write down what the customer says'),
+          decoration: InputDecoration(
+            labelText: q.typeLabel.isEmpty ? null : 'Answer: ${q.typeLabel}',
+            hintText: q.typeLabel.isEmpty ? 'Write down what the customer says' : 'Write the ${q.typeLabel.toLowerCase()}',
+          ),
           onChanged: (v) => _answer(q, v),
         );
     }
@@ -1800,22 +2089,37 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(text: '${index + 1}.  ', style: TextStyle(color: numberColor, fontWeight: FontWeight.w800)),
-                TextSpan(text: q.text),
-                if (q.required)
-                  TextSpan(text: ' *', style: TextStyle(color: AppColors.neg))
-                else
-                  TextSpan(
-                    text: '  (optional)',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w400, color: AppColors.muted),
-                  ),
-              ],
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: '${index + 1}.  ', style: TextStyle(color: numberColor, fontWeight: FontWeight.w800)),
+                    TextSpan(text: q.text),
+                    if (q.required)
+                      TextSpan(text: ' *', style: TextStyle(color: AppColors.neg))
+                    else
+                      TextSpan(
+                        text: '  (optional)',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w400, color: AppColors.muted),
+                      ),
+                    if (_fromVoice.contains(q.id) && answered)
+                      TextSpan(
+                        text: '  · From Voice',
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.brand),
+                      ),
+                  ],
+                ),
+                style: TextStyle(fontSize: 16, height: 1.4, fontWeight: FontWeight.w600, color: AppColors.ink),
+              ),
             ),
-            style: TextStyle(fontSize: 16, height: 1.4, fontWeight: FontWeight.w600, color: AppColors.ink),
-          ),
+            _questionMic(q),
+          ]),
+          if (_voiceQ == q.id && _voicePhase == 'idle' && _voiceMsg.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(_voiceMsg, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _voiceColor(_voiceTone))),
+            ),
           if (missing)
             Padding(
               padding: const EdgeInsets.only(top: 4),

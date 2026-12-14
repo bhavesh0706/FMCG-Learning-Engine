@@ -770,11 +770,76 @@ def report_is_stale(db: Session, product_id: int, report=None) -> bool:
     return sorted(report.response_ids or []) != ids
 
 
+def _standards_text(db: Session, product: Product) -> str:
+    """The recipe standards that apply to the product, one line each, for the AI's recipe advice."""
+    from app.database.models import RecipeStandard
+    from app.services.recipe_tools import applies
+
+    lines = []
+    for r in db.query(RecipeStandard).filter(RecipeStandard.is_active == 1):
+        if not applies(r, product.id, product.category_id):
+            continue
+        lo, hi, ing, u = r.min_value, r.max_value, r.ingredient or "", r.unit or "kg"
+        if r.kind == "ingredient_share":
+            text = f"{ing}: {lo:g}% of the batch" if lo is not None and hi is not None and lo == hi else \
+                f"{ing}: {'' if lo is None else f'at least {lo:g}% '}{'' if hi is None else f'at most {hi:g}%'} of the batch"
+        elif r.kind == "ingredient_cost_per_kg":
+            text = f"{ing}: cost at most {hi:g} per {u}" if hi is not None else ""
+        elif r.kind == "max_cost_per_kg":
+            text = f"whole recipe: cost at most {hi:g} per {u}" if hi is not None else ""
+        elif r.kind == "required_ingredient":
+            text = f"must contain {ing}"
+        elif r.kind == "custom" and ing:
+            text = f"{ing}: {'' if lo is None else f'at least {lo:g} {u} '}{'' if hi is None else f'at most {hi:g} {u}'}"
+        else:
+            text = r.name or ""
+        if text.strip():
+            lines.append(f"- {text.strip()}")
+    return "\n".join(lines[:30]) or "(none)"
+
+
+def breakdown_report(db: Session, product: Product, report: ConsolidatedReport, by: str, value: str) -> dict:
+    """The report recounted for one breakdown group (e.g. Gender = Female) of its surveys: every number
+    from those surveys only; the wording from the statistics (no AI wait)."""
+    from app.services.consolidation import BREAKDOWN_KEYS, fallback_narrative, recipe_fallback
+
+    key = BREAKDOWN_KEYS.get(by)
+    if key is None:
+        raise HTTPException(status_code=400, detail="Unknown breakdown.")
+    ids = set(report.response_ids or [])
+    pairs = [p for p in _analyzed_pairs(db, [product.id]) if p[0].id in ids]
+    _, items, _, _, _ = compose_items(db, product, pairs, translate=False)
+    chosen = [i for i in items if str(key(i)) == value]
+    if not chosen:
+        raise HTTPException(status_code=404, detail=f"No surveys in “{value}”.")
+    stats = build_stats(chosen)
+    narrative = {**fallback_narrative(product.name, stats), "open_answers": {},
+                 "recipe_recommendations": recipe_fallback(stats, product.recipe)}
+    return {
+        "id": report.id, "product_id": report.product_id, "version": report.version,
+        "response_count": len(chosen), "overall_rating": stats.get("overall_rating"),
+        "stats": stats, "narrative": narrative, "generated_at": _iso(report.generated_at),
+        "breakdown": {"by": by, "value": value, "of": len(items)},
+    }
+
+
+@router.get("/{product_id}/reports/{report_id}/breakdown", dependencies=[Depends(admin_guard)])
+def report_breakdown(product_id: int, report_id: int, by: str = Query(...), value: str = Query(...),
+                     db: Session = Depends(get_db)):
+    """An Admin's view of a consolidated report for one breakdown group."""
+    report = db.get(ConsolidatedReport, report_id)
+    product = db.get(Product, product_id)
+    if report is None or product is None or report.product_id != product_id:
+        raise HTTPException(status_code=404, detail="Report not found.")
+    return breakdown_report(db, product, report, by, value)
+
+
 def _compose(db: Session, product: Product, pairs) -> tuple:
     """(response_ids, stats, narrative) of a report built from these analyzed surveys."""
     response_ids, items, summaries, translations, started = compose_items(db, product, pairs)
     stats = build_stats(items)
-    narrative = write_narrative(product.name, stats, summaries, translations, recipe=product.recipe)
+    narrative = write_narrative(product.name, stats, summaries, translations, recipe=product.recipe,
+                                standards=_standards_text(db, product))
     return response_ids, stats, narrative, started
 
 

@@ -270,7 +270,7 @@ def build_stats(items: list[dict]) -> dict:
             key = a["key"]
             entry = aspects.setdefault(key, {
                 "key": key, "name": a["name"], "customers": set(), "positive": set(),
-                "negative": set(), "neutral": set(), "ratings": [], "evidence": [],
+                "negative": set(), "neutral": set(), "ratings": [], "evidence": [], "evidence_tones": [],
             })
             entry["customers"].add(idx)
             s = str(a.get("sentiment", "")).lower()
@@ -281,6 +281,7 @@ def build_stats(items: list[dict]) -> dict:
             ev = (a.get("evidence") or "").strip()
             if ev and len(entry["evidence"]) < 4 and ev not in entry["evidence"] and idx not in seen[key]:
                 entry["evidence"].append(ev)
+                entry["evidence_tones"].append(bucket)  # each quote's own feeling, not its topic's
                 seen[key].add(idx)
 
     aspect_list = []
@@ -294,6 +295,7 @@ def build_stats(items: list[dict]) -> dict:
             "neutral": len(e["neutral"] - e["positive"] - e["negative"]),
             "avg_rating": round(sum(e["ratings"]) / len(e["ratings"]), 2) if e["ratings"] else None,
             "evidence": e["evidence"],
+            "evidence_tones": e["evidence_tones"],
         })
     aspect_list.sort(key=lambda a: (-a["customers"], -a["negative"], a["name"]))
 
@@ -322,7 +324,12 @@ def build_stats(items: list[dict]) -> dict:
             out["average"] = round(sum(nums) / len(nums), 2) if nums else None
             out["distribution"] = {str(k): nums.count(k) for k in range(1, 6)}
         elif q["type"] in ("yes_no", "single_choice", "multiple_choice", "preference"):
-            out["distribution"] = dict(Counter(q["values"]).most_common())
+            # "Other: <words>" answers count as one "Other" bar; their words are listed apart.
+            others = [v.split(":", 1)[1].strip() for v in q["values"] if v.lower().startswith("other:")]
+            counted = ["Other" if v.lower().startswith("other:") else v for v in q["values"]]
+            out["distribution"] = dict(Counter(counted).most_common())
+            if others:
+                out["other_answers"] = [o for o in others if o][:50]
         else:
             out["text_answers"] = q["values"][:50]
         question_list.append(out)
@@ -344,21 +351,25 @@ def build_stats(items: list[dict]) -> dict:
         "aspects": aspect_list,
         "questions": question_list,
         "client_summary": build_client_summary(items),
-        "breakdowns": {
-            "gender": _breakdown(items, lambda i: (i.get("gender") or "Not given").title()),
-            "age_group": _breakdown(items, lambda i: _age_group(i.get("age"))),
-            # The chosen city; older customers only have the typed "Andheri, Mumbai" text.
-            "city": _breakdown(items, lambda i: i.get("city") or _city(i.get("location"))),
-            "state": _breakdown(items, lambda i: i.get("state") or "Not given"),
-            "usage_period": _breakdown(items, lambda i: USAGE_LABELS.get(i.get("usage_period"), "Not given")),
-            # Next update: consolidate by respondent type, Internal / External, country, occupation and class
-            "respondent_type": _breakdown(items, lambda i: i.get("respondent_type") or "Not given"),
-            "audience": _breakdown(items, lambda i: {"internal": "Internal", "external": "External"}.get(i.get("audience") or "", "Not given")),
-            "country": _breakdown(items, lambda i: (i.get("country") or "Not given").strip().title()),
-            "occupation": _breakdown(items, lambda i: i.get("occupation") or "Not given"),
-            "sec_class": _breakdown(items, lambda i: i.get("sec_class") or "Not given"),
-        },
+        "breakdowns": {dim: _breakdown(items, key) for dim, key in BREAKDOWN_KEYS.items()},
     }
+
+
+# The group each survey falls into, per breakdown (also used to show the report of one group).
+BREAKDOWN_KEYS = {
+    "gender": lambda i: (i.get("gender") or "Not given").title(),
+    "age_group": lambda i: _age_group(i.get("age")),
+    # The chosen city; older customers only have the typed "Andheri, Mumbai" text.
+    "city": lambda i: i.get("city") or _city(i.get("location")),
+    "state": lambda i: i.get("state") or "Not given",
+    "usage_period": lambda i: USAGE_LABELS.get(i.get("usage_period"), "Not given"),
+    # Next update: consolidate by respondent type, Internal / External, country, occupation and class
+    "respondent_type": lambda i: i.get("respondent_type") or "Not given",
+    "audience": lambda i: {"internal": "Internal", "external": "External"}.get(i.get("audience") or "", "Not given"),
+    "country": lambda i: (i.get("country") or "Not given").strip().title(),
+    "occupation": lambda i: i.get("occupation") or "Not given",
+    "sec_class": lambda i: i.get("sec_class") or "Not given",
+}
 
 
 # ------------------------------------------------------------
@@ -570,6 +581,9 @@ CUSTOMER SUMMARIES:
 PRODUCT RECIPE (how it is made today):
 {recipe}
 
+RECIPE STANDARDS AND COSTS (limits every change must respect):
+{standards}
+
 Return JSON:
 {{
   "conclusion": "3 sentences: verdict, what customers value, main problem and priority.",
@@ -585,6 +599,9 @@ Return JSON:
 Rules: "customers" comes from the statistics or from counting the answers; never more than {n}.
 recipe_recommendations: only when a recipe is given; link each recurring problem to the ingredient or step
 that causes it and suggest a concrete, moderate change (e.g. "reduce sugar from 450 g to about 340 g").
+Use only ingredients already in the recipe, stay within the recipe standards, and prefer cheaper changes.
+Keep the total batch weight equal to the batch size: when you increase one ingredient, reduce another
+(usually the main base ingredient) by the same amount, and say so in that recommendation's "change".
 Leave it empty if there is no recipe.
 At most 4 items per list. Phrases under 12 words. English only. No invented points."""
 
@@ -643,13 +660,16 @@ def _recipe_text(recipe) -> str:
     if not recipe or not (recipe.get("ingredients") or recipe.get("steps")):
         return "(no recipe provided)"
     lines = []
-    if recipe.get("batch_size"):
-        lines.append(f"Batch: {recipe['batch_size']}")
+    from app.services.recipe_tools import batch_target_kg
+    batch = batch_target_kg(recipe)
+    if batch or recipe.get("batch_size"):
+        lines.append(f"Batch: {f'{batch:g} kg' if batch else ''}{' (' + str(recipe['batch_size']) + ')' if recipe.get('batch_size') else ''}")
     if recipe.get("ingredients"):
         lines.append("Ingredients:")
         for i in recipe["ingredients"][:40]:
             qty = " ".join(str(x) for x in (i.get("quantity"), i.get("unit")) if x)
-            lines.append(f"- {i.get('name')}{f': {qty}' if qty else ''}{' (' + str(i.get('notes')) + ')' if i.get('notes') else ''}")
+            cost = f", cost {i.get('cost_per_kg')} per kg" if i.get("cost_per_kg") not in (None, "") else ""
+            lines.append(f"- {i.get('name')}{f': {qty}' if qty else ''}{cost}{' (' + str(i.get('notes')) + ')' if i.get('notes') else ''}")
     if recipe.get("steps"):
         lines.append("Steps:")
         for k, st in enumerate(recipe["steps"][:40], start=1):
@@ -702,7 +722,8 @@ def _recipe_items(items, n: int) -> list:
 
 
 def write_narrative(
-    product_name: str, stats: dict, summaries: list[str], translations: dict | None = None, recipe: dict | None = None
+    product_name: str, stats: dict, summaries: list[str], translations: dict | None = None, recipe: dict | None = None,
+    standards: str | None = None,
 ) -> dict:
     """
     translations: original answer text -> English (from survey_answers.value_en).
@@ -767,6 +788,7 @@ def write_narrative(
         open=open_text,
         summaries="\n".join(f"- {s[:160]}" for s in summaries[:30]) or "(none)",
         recipe=_recipe_text(recipe),
+        standards=standards or "(none)",
     )
 
     started = time.time()

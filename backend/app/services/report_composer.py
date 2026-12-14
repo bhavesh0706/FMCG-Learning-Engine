@@ -43,6 +43,8 @@ import json
 import re
 from typing import Optional
 
+from app.services.currency import current as current_currency, money_text
+
 MAX_SLIDES = 30
 COUNT_WORDS = r"(?:%|percent|per cent|of \d|out of|customers?|consumers?|respondents?|people|surveys?|responses?|stars?|/\s*5)"
 # "use counts instead of percentages", "no percentages" …
@@ -126,7 +128,7 @@ def _recipe_changes(db, b) -> Optional[dict]:
         cc = None
     if cc and None not in (cc["old"].get("cost_per_kg"), cc["new"].get("cost_per_kg"),
                            cc["old"].get("batch_cost"), cc["new"].get("batch_cost")):  # no prices: no cost impact
-        cost = {"currency": "Rs", "recipe_version": cc.get("recipe_version"),
+        cost = {"currency": current_currency()["code"], "recipe_version": cc.get("recipe_version"),
                 "ingredients": [{"ingredient": r["ingredient"], "kg_before": r["old_kg"], "kg_after": r["new_kg"],
                                  "batch_cost_before": r["old_batch_cost"], "batch_cost_after": r["new_batch_cost"],
                                  "batch_cost_change": r["batch_cost_change"]} for r in cc["rows"] if r["status"] != "same"],
@@ -169,7 +171,8 @@ def data_pack(db, plan: dict, blocks: list) -> tuple:
             "rating_distribution": s.get("rating_distribution") or {},
             "aspects": [{"name": a["name"], "customers": a.get("customers"), "positive": a.get("positive"),
                          "negative": a.get("negative"), "avg_rating": _r1(a.get("avg_rating")),
-                         "customer_words": [_cut(e, 160) for e in (a.get("evidence") or [])[:2]]} for a in aspects[:14]],
+                         "customer_words": [_cut(e, 160) for e in (a.get("evidence") or [])[:2]],
+                         "customer_tones": (a.get("evidence_tones") or [])[:2]} for a in aspects[:14]],
             "questions": [],
             "breakdowns": {},
             "consolidated_report": {
@@ -963,9 +966,12 @@ def _quote_sources(pack: dict) -> list:
     out = []
     for b in pack.get("blocks", []):
         for a in b.get("aspects", []):
-            tone = "pos" if (a.get("positive") or 0) >= (a.get("negative") or 0) else "neg"
-            for w in a.get("customer_words", []):
-                out.append((_norm(w), f"About {a['name'].lower()}", tone, b["id"]))
+            topic = "pos" if (a.get("positive") or 0) >= (a.get("negative") or 0) else "neg"
+            tones = a.get("customer_tones") or []
+            for i, w in enumerate(a.get("customer_words", [])):
+                # the quote's own feeling ("packaging should be more attractive" is not praise)
+                own = {"positive": "pos", "negative": "neg", "neutral": "neu"}.get(tones[i]) if i < len(tones) else None
+                out.append((_norm(w), f"About {a['name'].lower()}", own or topic, b["id"]))
         for x in b.get("survey_summaries", []):
             who = " · ".join(str(v) for v in (x.get("respondent_type"), x.get("city"),
                                               f"rated {x['rating']:.1f}" if isinstance(x.get("rating"), (int, float)) else None) if v)
@@ -1036,7 +1042,7 @@ def check_outline(raw: dict, pack: dict, refs: dict, request: str, max_slides: O
             return ""
         t = re.sub(r"\bcustomers\b", "consumers", t)
         t = re.sub(r"\bCustomers\b", "Consumers", t)
-        return re.sub(r"(?:\bRs\.?|₹)\s?(\d[\d,]*(?:\.\d+)?)", lambda m: _money(float(m.group(1).replace(",", ""))), t)
+        return re.sub(r"(?:\bRs\.?|₹|\bGHS|GH₵|GH¢|₵)\s?(\d[\d,]*(?:\.\d+)?)", lambda m: _money(float(m.group(1).replace(",", ""))), t)
 
     def point(p, own, context):
         """A point checked: its words against the data, its proof must resolve. None when nothing is left."""
@@ -1434,17 +1440,10 @@ def standard_outline(plan: dict, blocks: list, pack: dict, refs: dict) -> tuple:
 # ---------------------------------------------------------------- drawing
 
 def _money(v) -> str:
-    """Rs with Indian digit grouping, as the consolidated PDF shows costs."""
+    """A cost in the applicable currency's code (Master > Currency), e.g. GHS 1,234.50."""
     if v is None:
         return "–"
-    whole, cents = f"{abs(v):.2f}".split(".")
-    head, tail = whole[:-3], whole[-3:]
-    groups = []
-    while len(head) > 2:
-        groups.insert(0, head[-2:])
-        head = head[:-2]
-    text = ",".join(([head] if head else []) + groups + [tail])
-    return f"{'-' if v < 0 else ''}Rs {text}.{cents}"
+    return money_text(v)
 
 
 def _signed(v) -> str:
@@ -1547,6 +1546,9 @@ def render_outline(plan: dict, blocks: list, outline: dict, refs: dict) -> bytes
         others = [p for p in spec.get("points") or [] if p not in said.values()]
         for p in others:
             pr = proof(p.get("proof"))
+            # a praise card on a complaints slide (or a complaint on a likes slide) contradicts the slide
+            if pr and kind in ("likes", "concerns") and pr["tone"] == ("neg" if kind == "likes" else "pos"):
+                continue
             if pr and len(cards) < 6:
                 cards.append({"headline": p["headline"], "detail": p.get("detail"), "chip": pr["chip"], "tone": pr["tone"]})
         return cards
@@ -1764,7 +1766,7 @@ def render_outline(plan: dict, blocks: list, outline: dict, refs: dict) -> bytes
                 deck.table(s, 0.6, 2.1, 12.13, ["Point", "Detail", "Proof"], rows, col_w=[3.6, 5.6, 2.93])
         elif layout == "quotes":
             deck.quotes(s, [{"text": q["text"], "who": q.get("who") or "", "tone": q.get("tone"),
-                             "tone_label": {"pos": "Positive", "neg": "Concern", "mix": "Mixed"}.get(q.get("tone"), "Consumer")}
+                             "tone_label": {"pos": "Positive", "neg": "Concern", "mix": "Mixed", "neu": "Suggestion"}.get(q.get("tone"), "Consumer")}
                             for q in spec.get("quotes") or []], accent)
             notes += [f"“{q['text']}” — {q.get('who') or ''}" for q in spec.get("quotes") or []]
         elif layout == "statement":

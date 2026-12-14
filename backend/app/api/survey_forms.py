@@ -29,6 +29,7 @@ def _form(db: Session, p: Product, cats: dict) -> dict:
         "reviewed_by": p.questions_reviewed_by,
         "reviewed_at": p.questions_reviewed_at.isoformat() + "Z" if p.questions_reviewed_at else None,
         "questions": [{"id": q.id, "position": q.position, "text": q.text, "question_type": q.question_type,
+                       "type_code": q.type_code, "type_label": q.type_label, "allow_other": bool(q.allow_other),
                        "options": q.options, "required": bool(q.required)} for q in qs],
     }
 

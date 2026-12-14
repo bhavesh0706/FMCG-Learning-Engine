@@ -96,9 +96,12 @@ def test_the_report_shows_what_its_recommendations_would_cost(client, db):
     db.commit()
     cc = report_cost_comparison(db, rep)
     sugar = next(r for r in cc["rows"] if r["ingredient"] == "Sugar")
-    assert sugar["batch_cost_change"] == 40 and cc["change"]["batch_cost"] == 40
-    assert [a["ingredient"] for a in cc["applied"]] == ["Sugar"], "only recommendations with a quantity are applied"
-    assert with_cost_comparison(rep, rep.narrative)["cost_comparison"]["change"]["batch_cost"] == 40
+    assert sugar["batch_cost_change"] == 40
+    assert cc["applied"][0]["ingredient"] == "Sugar", "only recommendations with a quantity are applied"
+    # +2 kg sugar is taken from the other ingredients, so the batch keeps its weight
+    assert cc["applied"][1:] and all(a.get("balance") for a in cc["applied"][1:])
+    assert cc["batch"]["new_total_kg"] == cc["batch"]["old_total_kg"] and cc["unbalanced_kg"] == 0
+    assert with_cost_comparison(rep, rep.narrative)["cost_comparison"]["change"]["batch_cost"] == cc["change"]["batch_cost"]
     plain = ConsolidatedReport(product_id=pid, response_ids=[], response_count=5, narrative={"recipe_recommendations": [
         {"change": "Make it crunchier", "ingredient": "", "customers": 1}]})
     db.add(plain)
@@ -118,7 +121,7 @@ def test_the_report_cost_box_from_stored_recommendations(client, db):
     cc = with_cost_comparison(rep, rep.narrative)["cost_comparison"]
     sugar = next(r for r in cc["rows"] if r["ingredient"] == "Sugar")
     assert (sugar["old_kg"], sugar["new_kg"], sugar["batch_cost_change"]) == (1, 3, 40)
-    assert cc["change"]["batch_cost"] == 40 and cc["new"]["margin_pct"] is not None
+    assert cc["batch"]["new_total_kg"] == cc["batch"]["old_total_kg"] and cc["new"]["margin_pct"] is not None
     empty = ConsolidatedReport(product_id=pid, response_ids=[], response_count=5, narrative={"recipe_recommendations": []})
     db.add(empty)
     db.commit()

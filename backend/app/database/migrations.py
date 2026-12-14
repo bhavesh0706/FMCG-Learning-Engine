@@ -237,6 +237,8 @@ def run_migrations():
     _add_column("m_othermastername", "can_edit", "INT NOT NULL DEFAULT 1")
     _add_column("recipe_standards", "unit", "VARCHAR(16) NULL")  # UOM of a rule's limits (NULL = kg)
     _add_column("survey_questions", "type_code", "VARCHAR(80) NULL")  # a Question type added in Master
+    _add_column("survey_questions", "type_label", "VARCHAR(80) NULL")  # answer type "Other": its written name
+    _add_column("survey_questions", "allow_other", "INT NOT NULL DEFAULT 0")  # choice: also offer "Other (please specify)"
     _add_column("recipe_standards", "type_code", "VARCHAR(80) NULL")  # a Recipe standard type added in Master
     _add_column("products", "approved_ingredients", "JSON NULL")  # the ingredients a recipe may use
     # Every Master table follows its own switches: open Add Value on the tables that were closed by

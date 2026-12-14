@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 
 import '../widgets/design.dart';
+import '../services/lov.dart' show AppCurrency, Lov;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -105,7 +106,7 @@ class NextApi {
   }
 }
 
-String _money(dynamic v) => v == null ? '—' : '₹${(v as num).toStringAsFixed(2)}';
+String _money(dynamic v) => AppCurrency.money(v);
 String _when(dynamic iso) {
   final d = DateTime.tryParse(str(iso));
   return d == null ? '' : formatDate(d.toLocal());
@@ -717,11 +718,11 @@ String ruleCondition(Json r) {
       return 'contains $ing';
     case 'ingredient_share':
       final lo = r['min_value'], hi = r['max_value'];
-      return '$ing: ${lo != null && hi != null ? '${_num(lo)}% – ${_num(hi)}%' : lo != null ? 'at least ${_num(lo)}%' : 'at most ${_num(hi)}%'}';
+      return '$ing: ${lo != null && hi != null ? (_num(lo) == _num(hi) ? '${_num(lo)}% of the batch' : '${_num(lo)}% – ${_num(hi)}%') : lo != null ? 'at least ${_num(lo)}%' : 'at most ${_num(hi)}%'}';
     case 'ingredient_cost_per_kg':
-      return '$ing at most ₹${_num(r['max_value'])}/kg';
+      return '$ing at most ${AppCurrency.symbol}${_num(r['max_value'])}/kg';
     case 'max_cost_per_kg':
-      return 'recipe at most ₹${_num(r['max_value'])}/kg';
+      return 'recipe at most ${AppCurrency.symbol}${_num(r['max_value'])}/kg';
     default:
       return 'every ingredient costed';
   }
@@ -744,8 +745,11 @@ Future<bool> showRuleDialog(BuildContext context, {int? productId, Json? rule, L
   final name = TextEditingController(text: str(rule?['name']));
   final ingredient = TextEditingController(text: str(rule?['ingredient']));
   final min = TextEditingController(text: _num(rule?['min_value']));
-  final max = TextEditingController(text: _num(rule?['max_value']));
   var kind = str(rule?['kind'], 'ingredient_share');
+  // Usage %: one box (an exact share of the batch). A rule saved as a range opens at its middle.
+  final lo0 = rule?['min_value'], hi0 = rule?['max_value'];
+  final max = TextEditingController(
+      text: kind == 'ingredient_share' && lo0 is num && hi0 is num ? _num((lo0 + hi0) / 2) : kind == 'ingredient_share' ? _num(lo0 ?? hi0) : _num(hi0));
   // '' = not chosen yet, 'all' = every product, otherwise a category id
   var scope = rule == null ? '' : (rule['applies_to_all'] == true ? 'all' : rule['category_id'] != null ? '${rule['category_id']}' : '');
   var categories = <Json>[];
@@ -754,7 +758,23 @@ Future<bool> showRuleDialog(BuildContext context, {int? productId, Json? rule, L
       categories = await OrgApi.categories(includeInactive: false);
     } catch (_) {}
   }
+  // Rule types: only the ones in Master > Recipe standard type (nothing written in the code; the
+  // phone handles the built-in kinds). A saved rule keeps its type even if Master no longer has it.
+  final kinds = <String, String>{};
+  try {
+    final lov = Lov.parse(await OrgApi.request('GET', '/lov'));
+    for (final v in lov.values('RECIPE_STANDARD_TYPE')) {
+      if (_ruleKinds.containsKey(v.code)) kinds[v.code] = v.label;
+    }
+  } catch (_) {}
+  if (rule != null && !kinds.containsKey(kind)) kinds[kind] = _ruleKinds[kind] ?? kind;
   if (!context.mounted) return false;
+  if (kinds.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("The rule types couldn't be loaded from Master. Check the connection and try again.")));
+    return false;
+  }
+  if (!kinds.containsKey(kind)) kind = kinds.containsKey('ingredient_share') ? 'ingredient_share' : kinds.keys.first;
   String? error;
   var saving = false; // one save at a time: a second tap or Enter while saving does nothing
   final saved = await showDialog<bool>(
@@ -772,6 +792,13 @@ Future<bool> showRuleDialog(BuildContext context, {int? productId, Json? rule, L
             set(() => error = 'Choose what the rule applies to.');
             return;
           }
+          if (kind == 'ingredient_share') {
+            final pct = double.tryParse(max.text.trim().replaceAll(',', ''));
+            if (pct == null || pct <= 0 || pct > 100) {
+              set(() => error = "Enter the ingredient's Usage % of the batch (more than 0, at most 100).");
+              return;
+            }
+          }
           final typed = ingredient.text.trim();
           if (_needsIngredient.contains(kind) &&
               ingredientsTaken(rules, kind, editingId: rule == null ? null : intOf(rule['id'])).contains(typed.toLowerCase().replaceAll(RegExp(r'\s+'), ' '))) {
@@ -782,7 +809,7 @@ Future<bool> showRuleDialog(BuildContext context, {int? productId, Json? rule, L
             'name': name.text.trim(),
             'kind': kind,
             'ingredient': _needsIngredient.contains(kind) && ingredient.text.trim().isNotEmpty ? ingredient.text.trim() : null,
-            'min_value': kind == 'ingredient_share' ? double.tryParse(min.text.trim()) : null,
+            'min_value': kind == 'ingredient_share' ? double.tryParse(max.text.trim().replaceAll(',', '')) : null,
             'max_value': kind == 'ingredient_share' || isCost ? double.tryParse(max.text.trim().replaceAll(',', '')) : null,
             'product_id': productId,
             'category_id': productId == null && scope.isNotEmpty && scope != 'all' ? int.tryParse(scope) : null,
@@ -813,9 +840,9 @@ Future<bool> showRuleDialog(BuildContext context, {int? productId, Json? rule, L
                 initialValue: kind,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Rule type'),
-                items: [for (final e in _ruleKinds.entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
+                items: [for (final e in kinds.entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
                 // Another rule type: values that mean something else in it are cleared (web:
-                // StandardRuleForm.jsx switchRuleKind). Min / max (a % in one type, ₹ in another) start
+                // StandardRuleForm.jsx switchRuleKind). Min / max (a % in one type, a price in another) start
                 // again; the ingredient stays only when the new type also needs one.
                 onChanged: (v) => set(() {
                   if (v == null || v == kind) return;
@@ -846,12 +873,9 @@ Future<bool> showRuleDialog(BuildContext context, {int? productId, Json? rule, L
                         );
                 }),
               ],
-              if (kind == 'ingredient_share')
-                TextField(controller: min, keyboardType: const TextInputType.numberWithOptions(decimal: true), textInputAction: TextInputAction.done,
-                    onSubmitted: (_) => save(), decoration: const InputDecoration(labelText: 'Min %')),
               if (kind == 'ingredient_share' || isCost)
                 TextField(controller: max, keyboardType: const TextInputType.numberWithOptions(decimal: true), textInputAction: TextInputAction.done,
-                    onSubmitted: (_) => save(), decoration: InputDecoration(labelText: isCost ? 'Max ₹ per kg' : 'Max %')),
+                    onSubmitted: (_) => save(), decoration: InputDecoration(labelText: isCost ? 'Max ${AppCurrency.symbol} per kg' : 'Usage % of the batch', hintText: isCost ? null : 'e.g. 65')),
               if (productId == null)
                 SearchDropdownField<String>(
                   initialValue: scope.isEmpty ? null : scope,

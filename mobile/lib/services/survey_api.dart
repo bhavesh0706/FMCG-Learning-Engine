@@ -107,6 +107,8 @@ class SurveyQuestionItem {
     required this.type,
     required this.options,
     required this.required,
+    this.typeLabel = '',
+    this.allowOther = false,
   });
 
   final int id;
@@ -115,6 +117,10 @@ class SurveyQuestionItem {
   final String type; // rating | yes_no | single_choice | text
   final List<String> options;
   final bool required;
+  /// Answer type "Other": the answer type written for this question (answered as text).
+  final String typeLabel;
+  /// Choice / Multiple choice: also offer "Other", answered as `Other: <the respondent's words>`.
+  final bool allowOther;
 
   factory SurveyQuestionItem.fromJson(Map<String, dynamic> j) => SurveyQuestionItem(
         id: _int(j['id']),
@@ -123,6 +129,8 @@ class SurveyQuestionItem {
         type: '${j['question_type'] ?? 'text'}',
         options: (j['options'] is List) ? (j['options'] as List).map((e) => '$e').toList() : const [],
         required: j['required'] != false,
+        typeLabel: '${j['type_label'] ?? ''}',
+        allowOther: j['allow_other'] == true,
       );
 }
 
@@ -377,6 +385,21 @@ class SurveyApi {
 
   Future<void> submit(int responseId) async {
     await _dio.post('/surveys/responses/$responseId/submit');
+  }
+
+  /// Answer By Voice: a recording of the consumer answering -> answers to fill the form
+  /// ({answers: [{question_id, value}], language, heard_nothing, message}). Nothing is saved.
+  /// questionId: only that question.
+  Future<Map<String, dynamic>> voiceAnswers({required int productId, required String path, int? questionId}) async {
+    final form = FormData.fromMap({
+      'product_id': '$productId',
+      if (questionId != null) 'question_id': '$questionId',
+      'file': await MultipartFile.fromFile(path, filename: 'voice-answer.m4a'),
+    });
+    final r = await _dio.post('/surveys/voice-answers', data: form,
+        options: Options(sendTimeout: const Duration(minutes: 5), receiveTimeout: const Duration(minutes: 15)));
+    final data = r.data;
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
   }
 
   /// Queues the recording for analysis; returns at once with the job.

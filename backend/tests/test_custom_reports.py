@@ -518,7 +518,7 @@ def test_recipe_quantities_and_costs_come_from_the_data(masala):
                                               {"layout": "before_after", "kicker": "Recipe Changes", "data": "B1.recipe_changes",
                                                "headline": f"Cost per kg moves from Rs {cc['old']['cost_per_kg']} to Rs {cc['new']['cost_per_kg']}"}])
     assert [s["layout"] for s in outline["slides"]] == ["before_after"], "the wrong quantity is left out"
-    assert _money(cc["old"]["cost_per_kg"]) in outline["slides"][0]["headline"] and _money(1361805 / 100) == "Rs 13,618.05"
+    assert _money(cc["old"]["cost_per_kg"]) in outline["slides"][0]["headline"] and _money(1361805 / 100) == "GHS 13,618.05"
     deck, texts = _render(blocks, refs, outline)
     assert "1.5 kg  →  2 kg" in texts[0] and "4 kg  →  3 kg" in texts[0]
     assert f"{_money(cc['old']['cost_per_kg'])} → {_money(cc['new']['cost_per_kg'])}" in texts[0]

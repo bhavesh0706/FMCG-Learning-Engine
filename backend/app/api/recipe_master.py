@@ -27,7 +27,7 @@ from app.api.ownership import account, check_product_access
 from app.database.database import get_db
 from app.database.models import Category, Product, RecipeAttachment, RecipeStandard, RecipeVersion
 from app.services import audit
-from app.services.recipe_tools import costing, validate
+from app.services.recipe_tools import costing, recipe_presets, validate
 
 router = APIRouter(tags=["Recipe Master"])
 
@@ -97,6 +97,8 @@ def recipe_extras(db: Session, product: Product) -> dict:
         "costing": costing(recipe),
         "standards": validate(recipe, rules, product.category_id, product.id) if recipe else {"passed": None, "failed_count": 0, "checked": 0, "results": []},
         "attachments": [_attachment_out(a) for a in files],
+        # Usage % and Cost per KG the standards set per ingredient (fills a recipe row in)
+        "presets": recipe_presets(rules, product.category_id, product.id),
         "legacy_steps": legacy,  # steps of an earlier version, shown read-only
         "latest_version": _latest_version(db, product.id),  # (not "version": a save returns its own)
         "approved_ingredients": product.approved_ingredients or [],  # the recipe's ingredient choices

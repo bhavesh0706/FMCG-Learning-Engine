@@ -24,8 +24,8 @@ export function standardsFailures(err) {
 export const getOverview = () => data(api.get("/org/overview"));
 export const getOrgProducts = () => data(api.get("/org/products"));
 export const getOrgProduct = (id) => data(api.get(`/org/products/${id}`));
-export const getRoundReport = (id, round = null) =>
-  data(api.get(`/org/products/${id}/report`, { params: round != null ? { round } : {} }));
+export const getRoundReport = (id, round = null, by = null, value = null) =>
+  data(api.get(`/org/products/${id}/report`, { params: { ...(round != null ? { round } : {}), ...(by && value != null ? { by, value } : {}) } }));
 export const compareRounds = (id, a = null, b = null, surveys = null) =>
   data(api.get(`/org/products/${id}/compare`, { params: { ...(a ? { a } : {}), ...(b ? { b } : {}), ...(surveys ? { surveys: surveys.join(",") } : {}) } }));
 // What one survey used: its recipe version, standards checked against it, the questions it asked.

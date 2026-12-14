@@ -1440,9 +1440,17 @@ class _QuestionsCardState extends State<QuestionsCard> {
   /// (the template / other product never change; {product} reads this product's name).
   Future<void> _useTemplate() async {
     List<Json> templates = [], products = [];
+    int? categoryId;
+    String categoryName = '';
     try {
-      templates = asJsonList(asJson(await _api('GET', '/question-templates'))['templates']);
-      products = asJsonList(asJson(await _api('GET', '/question-templates/products?exclude_product_id=${widget.productId}'))['products']);
+      // The product's category: its templates (and its products' question sets) come first
+      final product = asJson(await _api('GET', '/products/${widget.productId}'));
+      categoryId = product['category_id'] is num ? intOf(product['category_id']) : null;
+      categoryName = str(product['category_name']);
+      final cat = categoryId != null ? 'category_id=$categoryId' : '';
+      templates = asJsonList(asJson(await _api('GET', '/question-templates${cat.isEmpty ? '' : '?$cat'}'))['templates']);
+      products = asJsonList(asJson(await _api('GET',
+          '/question-templates/products?exclude_product_id=${widget.productId}${cat.isEmpty ? '' : '&$cat'}'))['products']);
     } catch (e) {
       if (mounted) showMessage(context, 'The templates could not be loaded. Check the connection.');
       return;
@@ -1451,6 +1459,38 @@ class _QuestionsCardState extends State<QuestionsCard> {
     String first(Json item) {
       final qs = asJsonList(item['questions']);
       return qs.isEmpty ? '' : str(qs.first['text']).replaceAll('{product}', widget.productName);
+    }
+    // This category / general (templates only) / other categories, as on the web
+    String groupOf(Json item, bool template) {
+      final cid = item['category_id'] is num ? intOf(item['category_id']) : null;
+      if (template && str(item['relevance']).isNotEmpty) return str(item['relevance']);
+      if (cid != null && cid == categoryId) return 'category';
+      return template && cid == null ? 'general' : 'other';
+    }
+    final mineName = categoryName.isNotEmpty ? categoryName
+        : str(templates.firstWhere((t) => groupOf(t, true) == 'category', orElse: () => const {})['category_name']);
+    String heading(String g) => g == 'category' ? 'For ${mineName.isEmpty ? 'this category' : mineName}'
+        : g == 'general' ? 'General · Any Category' : 'Other Categories';
+    List<Widget> grouped(List<Json> items, bool template, Map<String, dynamic> Function(Json) pick, BuildContext ctx) {
+      final out = <Widget>[];
+      String? last;
+      for (final t in items) {
+        final g = groupOf(t, template);
+        if (g != last) {
+          out.add(Padding(padding: const EdgeInsets.only(top: 8, bottom: 2),
+              child: Text(heading(g).toUpperCase(), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: .6,
+                  color: g == 'category' ? AppColors.brand : AppColors.muted))));
+          last = g;
+        }
+        out.add(ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(str(t['name']), style: TextStyle(fontWeight: g == 'category' ? FontWeight.w700 : FontWeight.w500)),
+          subtitle: Text('${intOf(t['question_count'])} questions · ${str(t['category_name']).isEmpty ? (template ? 'Any category' : 'No category') : str(t['category_name'])}'
+              '\n${first(t)}', maxLines: 3, overflow: TextOverflow.ellipsis),
+          onTap: () => Navigator.of(ctx).pop(pick(t)),
+        ));
+      }
+      return out;
     }
     final picked = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
@@ -1467,23 +1507,11 @@ class _QuestionsCardState extends State<QuestionsCard> {
           const SizedBox(height: 12),
           Text('Saved templates', style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.ink)),
           if (templates.isEmpty) Text('None yet: save a question set with Save as template.', style: TextStyle(color: AppColors.muted)),
-          for (final t in templates)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(str(t['name'])),
-              subtitle: Text('${intOf(t['question_count'])} questions · ${first(t)}', maxLines: 2, overflow: TextOverflow.ellipsis),
-              onTap: () => Navigator.of(ctx).pop({'template_id': intOf(t['id']), 'n': intOf(t['question_count']), 'name': str(t['name'])}),
-            ),
+          ...grouped(templates, true, (t) => {'template_id': intOf(t['id']), 'n': intOf(t['question_count']), 'name': str(t['name'])}, ctx),
           const SizedBox(height: 12),
           Text('Earlier products', style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.ink)),
           if (products.isEmpty) Text('No other product has survey questions yet.', style: TextStyle(color: AppColors.muted)),
-          for (final p in products)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(str(p['name'])),
-              subtitle: Text('${intOf(p['question_count'])} questions · ${first(p)}', maxLines: 2, overflow: TextOverflow.ellipsis),
-              onTap: () => Navigator.of(ctx).pop({'from_product_id': intOf(p['id']), 'n': intOf(p['question_count']), 'name': str(p['name'])}),
-            ),
+          ...grouped(products, false, (p) => {'from_product_id': intOf(p['id']), 'n': intOf(p['question_count']), 'name': str(p['name'])}, ctx),
         ]),
       ),
     );
@@ -1521,16 +1549,33 @@ class _QuestionsCardState extends State<QuestionsCard> {
   /// This product's current questions saved as a new template for future projects.
   Future<void> _saveTemplate() async {
     final name = TextEditingController();
+    int? categoryId;
+    String categoryName = '';
+    try {
+      final product = asJson(await _api('GET', '/products/${widget.productId}'));
+      categoryId = product['category_id'] is num ? intOf(product['category_id']) : null;
+      categoryName = str(product['category_name']);
+    } catch (_) {/* saved as a general template */}
+    if (!mounted) return;
+    var forCategory = categoryId != null; // offered first for this category's products
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Save as question template'),
-        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        content: StatefulBuilder(builder: (ctx, setInner) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('The product name in the questions becomes {product} and reads the new product\'s name when used.',
               style: TextStyle(color: AppColors.muted, fontSize: 13)),
           const SizedBox(height: 10),
           TextField(controller: name, autofocus: true, decoration: const InputDecoration(labelText: 'Template name', hintText: 'e.g. Snack taste test')),
-        ]),
+          if (categoryId != null)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: forCategory,
+              onChanged: (v) => setInner(() => forCategory = v),
+              title: Text('For ${categoryName.isEmpty ? 'this category' : categoryName}'),
+              subtitle: Text(forCategory ? 'Offered first for this category\'s products' : 'General: for any category'),
+            ),
+        ])),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Save template')),
@@ -1543,7 +1588,8 @@ class _QuestionsCardState extends State<QuestionsCard> {
       return;
     }
     try {
-      await _api('POST', '/question-templates', body: {'name': name.text.trim(), 'from_product_id': widget.productId});
+      await _api('POST', '/question-templates', body: {'name': name.text.trim(), 'from_product_id': widget.productId,
+        'category_id': forCategory ? categoryId : null});
       if (mounted) showMessage(context, 'Saved as the template “${name.text.trim()}”.');
     } catch (e) {
       if (mounted) showMessage(context, e is ApiException ? e.message : 'The template could not be saved.');

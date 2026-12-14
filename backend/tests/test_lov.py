@@ -17,7 +17,7 @@ def test_every_default_list_is_seeded(client, admin):
     for code, name, is_system, values in DEFAULTS:
         assert data[code]["name"] == name and data[code]["is_system"] == bool(is_system)
         if code != "INGREDIENT":  # filled from the products' ingredients, not from starting values
-            assert [v["code"] for v in data[code]["values"]] == [c for c, _, _ in values]
+            assert [v["code"] for v in data[code]["values"]] == [c for c, _, extra in values if not (extra or {}).get("start_inactive")]
     assert data["SENTIMENT"]["values"][0]["extra"] == {"tone": "positive"}
 
 
@@ -115,3 +115,25 @@ def test_the_lists_version_changes_with_every_admin_change(client, admin, db):
     assert after_add != before
     client.patch(f"/admin/lov/values/{v['id']}", headers=auth(admin), json={"is_active": False})
     assert client.get("/lov/version", headers=auth(org)).json()["version"] != after_add
+
+
+def test_currency_starts_as_ghs_and_follows_master(db):
+    """Prices use the active currency of Master > Currency: GHS to start with, INR when switched."""
+    from app.services import currency
+
+    currency.forget()
+    assert currency.current(db)["code"] == "GHS" and currency.money(1234.5) == "GH₵1,234.50"
+    assert currency.money_text(1234.5) == "GHS 1,234.50"
+    master = db.query(OtherMasterName).filter(OtherMasterName.master_code == "CURRENCY").one()
+    rows = {v.data_code: v for v in db.query(OtherMasterData).filter(OtherMasterData.master_id == master.id)}
+    assert rows["GHS"].is_active == 1 and rows["INR"].is_active == 0
+    try:
+        rows["GHS"].is_active, rows["INR"].is_active = 0, 1
+        db.commit()
+        currency.forget()
+        assert currency.current(db)["code"] == "INR"
+        assert currency.money(1234.5) == "₹1,234.50" and currency.money_text(123456.5) == "INR 1,23,456.50"
+    finally:
+        rows["GHS"].is_active, rows["INR"].is_active = 1, 0
+        db.commit()
+        currency.forget()

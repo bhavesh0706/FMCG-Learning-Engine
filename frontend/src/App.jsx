@@ -35,6 +35,7 @@ import {
   getUnlinkedFeedback,
   getRecentSurveys,
   restoreSurvey,
+  getReportBreakdown,
 } from "./services/productFeedbackApi";
 import RejectSurveyDialog from "./components/RejectSurveyDialog";
 import ApproveSurveyDialog from "./components/ApproveSurveyDialog";
@@ -61,7 +62,7 @@ import ReportDownloads from "./components/ReportDownloads";
 import AnalyticsPage from "./components/AnalyticsPage";
 import { listReportReviews } from "./services/nextApi";
 import { fillArray, fillMap, onLovLoaded, patchMap, useLov } from "./services/lov";
-import { getPlanSurveys } from "./services/orgApi";
+import { getPlanSurveys, getRoundReport } from "./services/orgApi";
 import KpiIcon from "./components/KpiIcon";
 import NavIcon from "./components/NavIcon";
 import { keepFix } from "./services/gps";
@@ -3993,7 +3994,7 @@ function SummaryTable({ head, rows }) {
   );
 }
 
-function ClientSummary({ stats, narrative, n, report, product, forClient = false, survey = null, rounds = [] }) {
+function ClientSummary({ stats, narrative, n, report, product, forClient = false, survey = null, rounds = [], filler = null }) {
   const cs = stats.client_summary || {};
   // Same sections as the downloaded PDF (services/consolidatedReportPdf.js).
   const sections = buildClientSections(stats, narrative, n);
@@ -4037,7 +4038,7 @@ function ClientSummary({ stats, narrative, n, report, product, forClient = false
       )}
       <div className="client-sections">
         {sections.map((sec, i) => (
-          <section key={sec.title} className="panel client-section">
+          <section key={sec.title} className={`panel client-section${sec.title === "Cost comparison" ? " is-cost" : ""}`}>
             <h4 className="client-section-title">
               <span className="client-letter">{String.fromCharCode(65 + i)}</span>
               {sec.title}
@@ -4073,7 +4074,7 @@ function ClientSummary({ stats, narrative, n, report, product, forClient = false
                       <span className="count-badge">{r.meta}</span>
                     </div>
                     <p className="recipe-rec-change">{r.change}</p>
-                    {r.reason && <p className="muted recipe-rec-reason">Because: {r.reason}</p>}
+                    {r.reason && <p className="muted recipe-rec-reason">Because {r.reason}</p>}
                   </li>
                 ))}
               </ol>
@@ -4081,23 +4082,140 @@ function ClientSummary({ stats, narrative, n, report, product, forClient = false
             {sec.note && <p className="client-note">{sec.note}</p>}
           </section>
         ))}
+        {/* An odd number of cards leaves half a row empty: the next card (Feedback themes) fills it. */}
+        {sections.length % 2 === 1 && filler}
       </div>
       <div className="client-divider"><span>Detailed insights</span></div>
     </section>
   );
 }
 
-function ConsolidatedReportView({ report, product, forClient = false, survey = null, rounds = [] }) {
-  const [breakdown, setBreakdown] = useState("gender");
+// Feedback themes: who mentioned each theme, praised or concerned, and its average rating.
+// compact: shown in a half-width column (beside a summary card), so the quote line is shorter.
+function FeedbackThemes({ aspects, n, compact = false }) {
+  return (
+    <section className={`panel report-card feedback-themes${compact ? " is-compact" : ""}`}>
+      <h3 className="report-h">Feedback themes</h3>
+      <div className="table-wrap">
+        <table className="data-table compact-table">
+          <thead>
+            <tr>
+              <th scope="col">Theme</th><th scope="col">Mentioned by</th><th scope="col">Praised</th>
+              <th scope="col">Concerns</th><th scope="col">Avg rating</th>
+            </tr>
+          </thead>
+          <tbody>
+            {aspects.slice(0, 12).map((a) => (
+              <tr key={a.key}>
+                <td>
+                  <strong>{a.name}</strong>
+                  {a.evidence?.[0] && <span className="theme-quote">“{a.evidence[0]}”</span>}
+                </td>
+                <td>
+                  {compact ? (
+                    // Half width: just the count, so the table fits without sideways scrolling
+                    <span className="cell-progress-text">{a.customers} of {n}</span>
+                  ) : (
+                    <div className="cell-progress">
+                      <div className="mini-progress" aria-hidden="true"><span style={{ width: `${(a.customers / Math.max(1, n)) * 100}%` }} /></div>
+                      <span className="cell-progress-text">{a.customers} of {n}</span>
+                    </div>
+                  )}
+                </td>
+                <td className="num-positive">{a.positive || "—"}</td>
+                <td className="num-negative">{a.negative || "—"}</td>
+                <td>{a.avg_rating != null ? a.avg_rating.toFixed(1) : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/* The consolidated report, overall by default, or recounted for one breakdown group the viewer
+   picks (e.g. Gender: Female): every card on the page then shows that group only. */
+// top(shown, filter): what sits above the report (the KPI cards), drawn from the report
+// on screen, so it follows the "View Report For" choice too. onShownChange tells the
+// page which group report is shown (null = overall), for KPI cards outside this view.
+function ConsolidatedReportView({ report, product, forClient = false, survey = null, rounds = [], top = null, onShownChange = null }) {
+  const [dim, setDim] = useState("");
+  const [value, setValue] = useState("");
+  const [state, setState] = useState({ loading: false, report: null, error: "" });
+  const groups = (report.stats?.breakdowns || {});
+  // Breakdowns with at least one group that was answered
+  const dims = Object.entries(BREAKDOWNS).filter(([k]) => (groups[k] || []).some((g) => g.group && g.group !== "Not given"));
+  useEffect(() => { setDim(""); setValue(""); setState({ loading: false, report: null, error: "" }); }, [report.id]);
+  useEffect(() => {
+    if (!dim || !value) { setState({ loading: false, report: null, error: "" }); return undefined; }
+    let alive = true;
+    setState({ loading: true, report: null, error: "" });
+    const load = forClient
+      ? getRoundReport(product.id, survey?.number ?? null, dim, value).then((d) => d?.report)
+      : getReportBreakdown(report.product_id, report.id, dim, value);
+    load.then((r) => alive && setState({ loading: false, report: r, error: "" }))
+      .catch((e) => alive && setState({ loading: false, report: null, error: e?.response?.data?.detail || "This group's report couldn't be loaded." }));
+    return () => { alive = false; };
+  }, [dim, value, report.id, report.product_id, forClient, product.id, survey?.number]);
+  // A group report carries its breakdown's name, so the downloaded PDF can say "Only Occupation: Salaried".
+  const shown = state.report ? { ...state.report, breakdown: { ...state.report.breakdown, label: titleCase(BREAKDOWNS[dim] || dim) } } : report;
+  const total = report.stats?.response_count || report.response_count || 0;
+  const filter = state.report ? { label: titleCase(BREAKDOWNS[dim] || dim), value, of: state.report.breakdown?.of ?? total } : null;
+  useEffect(() => { onShownChange?.(state.report ? { report: state.report, filter: { label: titleCase(BREAKDOWNS[dim] || dim), value } } : null); },
+    [state.report]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onShownChange?.(null), []); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <>
+      {dims.length > 0 && (
+        <section className="panel report-filter" aria-label="Report breakdown">
+          <div className="report-filter-head">
+            <strong>View Report For</strong>
+            <span className="muted">Overall by default; choose a breakdown to see the whole report for one group.</span>
+          </div>
+          <div className="report-filter-row">
+            <Select className="input" aria-label="Breakdown" value={dim} onChange={(e) => { setDim(e.target.value); setValue(""); }}>
+              <option value="">Overall Report · All {total} Consumers</option>
+              {dims.map(([k, label]) => <option key={k} value={k}>{titleCase(label)}</option>)}
+            </Select>
+            <Select className="input" aria-label="Group" value={value} disabled={!dim} onChange={(e) => setValue(e.target.value)}>
+              <option value="">{dim ? `Choose ${titleCase(BREAKDOWNS[dim] || "")}` : "Choose A Breakdown First"}</option>
+              {(groups[dim] || []).map((g) => <option key={g.group} value={g.group}>{g.group} ({g.responses})</option>)}
+            </Select>
+            {dim && <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setDim(""); setValue(""); }}>Show Overall Report</button>}
+          </div>
+          {state.loading && <p className="muted report-filter-note">Recounting the report for {value}…</p>}
+          {state.error && <p className="form-error report-filter-note" role="alert">{state.error}</p>}
+          {state.report && (
+            <p className="report-filter-note is-on">
+              Showing <strong>{titleCase(BREAKDOWNS[dim] || dim)}: {value}</strong> only ({state.report.response_count} of {state.report.breakdown?.of ?? total} consumers).
+              Every number on this page is recounted for this group; the summary text is written from those numbers.
+            </p>
+          )}
+        </section>
+      )}
+      {top && top(shown, filter)}
+      <ReportBody key={`${shown.id}-${dim}-${value}`} initialBreakdown={dim} report={shown} product={product} forClient={forClient} survey={survey} rounds={rounds} />
+    </>
+  );
+}
+
+function ReportBody({ report, product, forClient = false, survey = null, rounds = [], initialBreakdown = "" }) {
+  // The Breakdown card opens on the breakdown chosen in "View Report For" (Gender otherwise).
+  const [breakdown, setBreakdown] = useState(initialBreakdown || "gender");
   const st = report.stats || {};
   // Saved narratives come in a few shapes (see normalizeNarrative); display them all safely.
   const nv = normalizeNarrative(report.narrative);
   const n = st.response_count || report.response_count || 0;
   const ratingDist = st.rating_distribution || {};
+  // Feedback themes fill the empty half row after the summary cards when their number is odd.
+  const themesUp = buildClientSections(st, nv, n).length % 2 === 1;
+  const themes = (st.aspects || []).length > 0 ? <FeedbackThemes aspects={st.aspects} n={n} compact={themesUp} /> : null;
 
   return (
     <div className="report">
-      <ClientSummary stats={st} narrative={nv} n={n} report={report} product={product} forClient={forClient} survey={survey} rounds={rounds} />
+      <ClientSummary stats={st} narrative={nv} n={n} report={report} product={product} forClient={forClient} survey={survey} rounds={rounds}
+        filler={themes} />
 
       {/* Rating and sentiment are in the page header; positives, issues, conclusion,
           actions, suggestions and recipe changes are in the client summary above. */}
@@ -4117,40 +4235,7 @@ function ConsolidatedReportView({ report, product, forClient = false, survey = n
         </section>
       </div>
 
-      {(st.aspects || []).length > 0 && (
-        <section className="panel report-card">
-          <h3 className="report-h">Feedback themes</h3>
-          <div className="table-wrap">
-            <table className="data-table compact-table">
-              <thead>
-                <tr>
-                  <th scope="col">Theme</th><th scope="col">Mentioned by</th><th scope="col">Praised</th>
-                  <th scope="col">Concerns</th><th scope="col">Avg rating</th>
-                </tr>
-              </thead>
-              <tbody>
-                {st.aspects.slice(0, 12).map((a) => (
-                  <tr key={a.key}>
-                    <td>
-                      <strong>{a.name}</strong>
-                      {a.evidence?.[0] && <span className="theme-quote">“{a.evidence[0]}”</span>}
-                    </td>
-                    <td>
-                      <div className="cell-progress">
-                        <div className="mini-progress" aria-hidden="true"><span style={{ width: `${(a.customers / Math.max(1, n)) * 100}%` }} /></div>
-                        <span className="cell-progress-text">{a.customers} of {n}</span>
-                      </div>
-                    </td>
-                    <td className="num-positive">{a.positive || "—"}</td>
-                    <td className="num-negative">{a.negative || "—"}</td>
-                    <td>{a.avg_rating != null ? a.avg_rating.toFixed(1) : "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
+      {!themesUp && themes}
 
       {(st.questions || []).length > 0 && (
         <section className="panel report-card">
@@ -4172,6 +4257,12 @@ function ConsolidatedReportView({ report, product, forClient = false, survey = n
                 )}
                 {["yes_no", "single_choice", "multiple_choice", "preference"].includes(qr.type) && (
                   <DistributionBars distribution={qr.distribution} total={qr.answered} />
+                )}
+                {qr.other_answers?.length > 0 && (
+                  <>
+                    <p className="field-hint">What customers wrote under “Other”:</p>
+                    <ul className="text-answers">{qr.other_answers.map((t, k) => <li key={k}>“{t}”</li>)}</ul>
+                  </>
                 )}
                 {qr.type === "text" && (() => {
                   // Answers come in many languages: everything shown here is English.
@@ -4440,6 +4531,8 @@ function ProductFeedbackPage({ productId, initialRound = null, onBack, onOpenFee
   const [plansData, setPlansData] = useState({ data: null, error: "" });
   // "Compare rounds": two rounds side by side (same view as the organization portal).
   const [comparing, setComparing] = useState(false);
+  // The breakdown group chosen in the report's "View Report For" box: { report, filter } or null.
+  const [group, setGroup] = useState(null);
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setState((s) => ({ ...s, loading: true, error: "" }));
@@ -4518,6 +4611,22 @@ function ProductFeedbackPage({ productId, initialRound = null, onBack, onOpenFee
   }
 
   const { product, summary, responses, report } = state.data;
+  // KPI cards: the whole product, or the breakdown group picked in the report's "View Report For".
+  const g = group && tab === "report" && !comparing ? group : null;
+  const gMix = g?.report?.stats?.sentiment_distribution || {};
+  const kpi = g
+    ? {
+        responses: g.report.response_count || 0,
+        note: `${g.filter.label}: ${g.filter.value}`,
+        rating: g.report.overall_rating ?? null,
+        sentiment: { positive: gMix.positive || 0, mixed: gMix.mixed || 0, negative: gMix.negative || 0, neutral: gMix.neutral || 0 },
+      }
+    : {
+        responses: summary.responses,
+        note: summary.pending ? `${summary.pending} awaiting a recording` : "analyzed surveys",
+        rating: summary.avg_rating,
+        sentiment: summary.sentiment,
+      };
   const rounds = state.data.rounds || [];
   if (round == null && rounds.length > 1) {
     // Several rounds: open the latest one ("All rounds" mixed versions; use Compare rounds instead).
@@ -4577,25 +4686,25 @@ function ProductFeedbackPage({ productId, initialRound = null, onBack, onOpenFee
           <div className="h-stat kpi-card tone-brand">
             <KpiIcon name="responses" />
             <span className="h-stat-label">Responses</span>
-            <span className="h-stat-value">{formatCount(summary.responses)}</span>
-            <span className="h-stat-note">{summary.pending ? `${summary.pending} awaiting a recording` : "analyzed surveys"}</span>
+            <span className="h-stat-value">{formatCount(kpi.responses)}</span>
+            <span className="h-stat-note">{kpi.note}</span>
           </div>
           <div className="h-stat kpi-card tone-act">
             <KpiIcon name="rating" />
             <span className="h-stat-label">Average rating</span>
             <span className="h-stat-value h-stat-rating">
-              {summary.avg_rating != null ? summary.avg_rating.toFixed(1) : "—"}
-              {summary.avg_rating != null && <RatingStars rating={summary.avg_rating} showValue={false} compact />}
+              {kpi.rating != null ? Number(kpi.rating).toFixed(1) : "—"}
+              {kpi.rating != null && <RatingStars rating={Number(kpi.rating)} showValue={false} compact />}
             </span>
           </div>
           <div className="h-stat h-stat-wide kpi-card tone-teal">
             <KpiIcon name="sentiment" />
             <span className="h-stat-label">Customer sentiment</span>
-            <ToneBar counts={summary.sentiment} />
+            <ToneBar counts={kpi.sentiment} />
             <div className="bar-legend">
-              <span><i className="dot dot-positive" />{summary.sentiment.positive} positive</span>
-              <span><i className="dot dot-mixed" />{summary.sentiment.mixed} mixed</span>
-              <span><i className="dot dot-negative" />{summary.sentiment.negative} negative</span>
+              <span><i className="dot dot-positive" />{kpi.sentiment.positive} positive</span>
+              <span><i className="dot dot-mixed" />{kpi.sentiment.mixed} mixed</span>
+              <span><i className="dot dot-negative" />{kpi.sentiment.negative} negative</span>
             </div>
           </div>
         </div>
@@ -4663,7 +4772,7 @@ function ProductFeedbackPage({ productId, initialRound = null, onBack, onOpenFee
             </div>
             {genError && <p className="alert alert-error report-error" role="alert">{genError}</p>}
             {report && !generating && (
-              <ConsolidatedReportView report={report} product={shown ? { ...product, name: `${product.name} · Survey ${shown.number}` } : product} survey={shown} rounds={rounds} />
+              <ConsolidatedReportView report={report} product={shown ? { ...product, name: `${product.name} · Survey ${shown.number}` } : product} survey={shown} rounds={rounds} onShownChange={setGroup} />
             )}
           </>
         )}

@@ -433,6 +433,10 @@ def change_value(value_id: int, body: ValuePatch, request: Request, db: Session 
         v.extra = {**(v.extra or {}), "to_base": body.factor}  # a new dict, so the JSON column is saved
     db.commit()
     unit_table.invalidate()
+    if m.master_code == "CURRENCY":
+        from app.services.currency import forget
+
+        forget()  # prices show the newly chosen currency at once
     audit.note(request, target_id=m.id, summary=f"Changed “{v.data_code}” in the master table “{m.master_name}”")
     parent = db.get(OtherMasterData, v.parent_id) if v.parent_id else None
     return _value_out(v, {parent.id: parent} if parent else {}, _names(db, [v.created_by, v.mod_by]))

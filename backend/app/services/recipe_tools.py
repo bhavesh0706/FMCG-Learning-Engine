@@ -67,6 +67,16 @@ def batch_weight_kg(batch_size) -> Optional[float]:
     return None
 
 
+def batch_target_kg(recipe: Optional[dict]) -> Optional[float]:
+    """The batch size in kg: batch_qty + batch_unit, else batch_kg, else the first weight in the text."""
+    recipe = recipe or {}
+    unit = str(recipe.get("batch_unit") or "").strip().lower()
+    qty = _number(recipe.get("batch_qty"))
+    if qty and unit in TO_KG:
+        return round(qty * TO_KG[unit], 6)
+    return recipe.get("batch_kg") or batch_weight_kg(recipe.get("batch_size"))
+
+
 def batch_amount(recipe: Optional[dict]) -> str:
     """The batch size in its own unit ("100 kg", "2 MT", "500 L"); recipes saved before units: kg."""
     recipe = recipe or {}
@@ -105,7 +115,7 @@ def _unit_of(ing: dict) -> str:
 def batch_check(recipe: Optional[dict]) -> dict:
     """Do the weighed ingredients fit the batch: at least the batch size, at most its tolerance over?"""
     recipe = recipe or {}
-    batch = recipe.get("batch_kg") or batch_weight_kg(recipe.get("batch_size"))
+    batch = batch_target_kg(recipe)
     grams = 0
     weighed = False
     for ing in recipe.get("ingredients") or []:
@@ -209,7 +219,9 @@ def applies(rule, product_id: Optional[int], category_id: Optional[int]) -> bool
 
 
 def _money(v) -> str:
-    return f"₹{v:,.2f}"
+    from app.services.currency import money
+
+    return money(v)
 
 
 def unit_factor(unit: Optional[str]) -> tuple:
@@ -221,6 +233,37 @@ def unit_factor(unit: Optional[str]) -> tuple:
 
 def _num(v: float) -> str:
     return f"{v:,.6f}".rstrip("0").rstrip(".") if v is not None else "—"
+
+
+def recipe_presets(rules, category_id: Optional[int], product_id: Optional[int]) -> list:
+    """What the recipe standards set for each ingredient, used to fill a recipe row in when that
+    ingredient is chosen: its Usage % of the batch and its Cost per KG. A product's own rule wins
+    over its category's, which wins over an all-products rule."""
+    rank = {"product": 0, "category": 1, "all": 2}
+    best: dict = {}
+    for rule in rules:
+        if rule.kind not in ("ingredient_share", "ingredient_cost_per_kg") or not applies(rule, product_id, category_id):
+            continue
+        name = (rule.ingredient or "").strip()
+        if not name:
+            continue
+        scope = "product" if getattr(rule, "product_id", None) else "category" if getattr(rule, "category_id", None) else "all"
+        if rule.kind == "ingredient_share":
+            lo, hi = rule.min_value, rule.max_value
+            value = lo if hi is None else hi if lo is None else round((lo + hi) / 2, 4)
+            field = "usage_pct"
+        else:
+            if rule.max_value is None:
+                continue
+            per_kg, _ = unit_factor(getattr(rule, "unit", None))
+            value = round(rule.max_value / per_kg, 4)  # the rule's price per its UOM, as a price per kg
+            field = "cost_per_kg"
+        if value is None:
+            continue
+        row = best.setdefault(name.lower(), {"ingredient": name, "usage_pct": None, "cost_per_kg": None, "_rank": {}})
+        if field not in row["_rank"] or rank[scope] < row["_rank"][field]:
+            row[field], row["_rank"][field] = value, rank[scope]
+    return [{k: v for k, v in r.items() if k != "_rank"} for r in best.values()]
 
 
 def check_rule(rule, cost: dict) -> dict:
@@ -243,7 +286,9 @@ def check_rule(rule, cost: dict) -> dict:
         expected = (f"{lo:g}% – {hi:g}%" if lo is not None and hi is not None else f"at least {lo:g}%" if lo is not None
                     else f"at most {hi:g}%" if hi is not None else "any")
         actual = f"{share:.1f}%" if share is not None else "Not in the recipe"
-        ok = share is not None and (lo is None or share >= lo) and (hi is None or share <= hi)
+        # Usage % is rounded to 2 decimals, so allow half a hundredth either side (an exact
+        # R&D share, e.g. 65%, is met by a quantity filled in from it).
+        ok = share is not None and (lo is None or share >= lo - 0.05) and (hi is None or share <= hi + 0.05)
         if share is None:
             reason = f"{ing} not found or has no Usage %"
         elif ok:

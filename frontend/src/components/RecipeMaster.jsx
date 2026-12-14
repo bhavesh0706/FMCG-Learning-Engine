@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import KpiIcon from "./KpiIcon";
 import Select from "./Select";
 import { errorText, getRecipeMaster } from "../services/nextApi";
+import { money as formatMoney } from "../services/currency";
 
 /* Super Admin: Recipe Master (requirements points 1 and 3): every recipe with its
    cost per kg and standards result, as one card per product. Standards are set per
    product, on the product's Recipe standards tab (Products > the product > Recipe standards). */
-const money = (v) => (v == null ? "—" : `₹${Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 })}`);
+const money = (v) => formatMoney(v); // in the currency chosen in Master > Currency
 
 const FILTERS = [
   ["all", "All recipes", () => true],

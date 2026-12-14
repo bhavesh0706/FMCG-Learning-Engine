@@ -409,6 +409,15 @@ def _respondent_out(respondent: Respondent) -> dict:
     }
 
 
+def _other_text(value):
+    """The respondent's own words of an "Other: <words>" answer (\"\" when empty), or None when the
+    value isn't an Other answer. "|" is removed: it separates multiple-choice answers."""
+    v = str(value or "").strip()
+    if v.lower() == "other" or v.lower().startswith("other:"):
+        return " ".join(v[6:].replace("|", " ").split())[:200]
+    return None
+
+
 def _question_out(question: SurveyQuestion) -> dict:
     return {
         "id": question.id,
@@ -416,6 +425,9 @@ def _question_out(question: SurveyQuestion) -> dict:
         "position": question.position,
         "text": question.text,
         "question_type": question.question_type,
+        "type_code": getattr(question, "type_code", None),
+        "type_label": getattr(question, "type_label", None),  # answer type "Other": what to write
+        "allow_other": bool(getattr(question, "allow_other", 0)),  # choice: "Other (please specify)" offered
         "options": question.options,
         "required": bool(question.required),
         "is_active": bool(question.is_active),
@@ -858,16 +870,22 @@ def save_answers(
 
         elif question.question_type == "multiple_choice":
 
-            # Any number of options, stored as "Option A | Option B".
+            # Any number of options, stored as "Option A | Option B" ("Other: <words>" when offered).
             allowed = {str(option).strip().lower(): str(option).strip() for option in (question.options or [])}
             if value is not None:
                 picked = [v.strip() for v in value.split("|") if v.strip()]
-                if not picked or any(v.lower() not in allowed for v in picked):
+                others = []
+                if getattr(question, "allow_other", 0):  # only then is "Other: <words>" an answer
+                    others = [_other_text(v) for v in picked if _other_text(v) is not None]
+                    picked = [v for v in picked if _other_text(v) is None]
+                if (not picked and not others) or any(v.lower() not in allowed for v in picked):
                     raise HTTPException(
                         status_code=400,
                         detail=f"Answers for question {question.position} must be among the available options.",
                     )
-                value = " | ".join(dict.fromkeys(allowed[v.lower()] for v in picked))
+                if any(not o for o in others):
+                    raise HTTPException(status_code=400, detail=f"Please write the \u201cOther\u201d answer of question {question.position}.")
+                value = " | ".join([*dict.fromkeys(allowed[v.lower()] for v in picked), *(f"Other: {o}" for o in others[:1])])
 
         elif question.question_type in ("single_choice", "preference"):
 
@@ -876,7 +894,12 @@ def save_answers(
                 for option in (question.options or [])
             }
 
-            if (
+            other = _other_text(value) if value is not None and question.question_type == "single_choice" else None
+            if other is not None and getattr(question, "allow_other", 0):
+                if not other:
+                    raise HTTPException(status_code=400, detail=f"Please write the \u201cOther\u201d answer of question {question.position}.")
+                value = f"Other: {other}"
+            elif (
                 value is not None
                 and value.lower() not in allowed
             ):

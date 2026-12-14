@@ -29,6 +29,22 @@ export function lovValues(masterCode) {
   return values && values.length ? values : null;
 }
 
+/**
+ * A dropdown's choices: exactly the active values of the Master list, nothing else (no values
+ * written in the code). [] until the lists have loaded (the load starts here); the App root's
+ * useLov() re-renders the page as soon as they arrive.
+ */
+export function masterOptions(masterCode) {
+  if (!lists) {
+    loadLov();
+    return [];
+  }
+  return lists[masterCode]?.values || [];
+}
+
+/** True once the Master lists have loaded. */
+export const lovReady = () => lists !== null;
+
 /** Register a function that copies the loaded lists into a screen's constants. */
 export function onLovLoaded(apply) {
   appliers.add(apply);

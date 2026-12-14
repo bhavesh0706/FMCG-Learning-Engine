@@ -252,3 +252,14 @@ export async function submitSurveyResponse(
 
   return res.data;
 }
+
+// POST /surveys/voice-answers: a recording of the consumer answering -> answers to fill the
+// survey form (nothing is saved). questionId: only that question.
+export async function voiceAnswers(productId, blob, filename, questionId = null) {
+  const form = new FormData();
+  form.append("product_id", String(productId));
+  if (questionId) form.append("question_id", String(questionId));
+  form.append("file", blob, filename);
+  const res = await api.post("/surveys/voice-answers", form, { timeout: 15 * 60 * 1000 });
+  return res.data;
+}

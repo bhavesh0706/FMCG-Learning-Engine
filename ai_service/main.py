@@ -203,6 +203,61 @@ def analyze_media_endpoint(file: UploadFile = File(...)):
 
 
 # ============================================================
+# SPEECH TO TEXT ONLY (answers spoken during a survey's questions)
+# ============================================================
+
+VOICE_MAX_SECONDS = 600  # a spoken answer, or one pass through all the questions
+
+
+@app.post("/v1/transcribe", dependencies=[Depends(check_token)])
+def transcribe_endpoint(file: UploadFile = File(...)):
+    """Whisper only (no summaries): the original words and their English translation."""
+    from services.ffmpeg_service import extract_audio, get_video_duration
+    from services.whisper_service import transcribe_multilingual
+
+    safe_name = Path(file.filename or "answer").name
+    stored = INCOMING_DIR / f"{uuid.uuid4().hex[:12]}_{safe_name}"
+    wav = AUDIO_DIR / f"{stored.stem}.wav"
+    try:
+        INCOMING_DIR.mkdir(parents=True, exist_ok=True)
+        AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+        with open(stored, "wb") as out:
+            shutil.copyfileobj(file.file, out, length=1024 * 1024)
+        try:
+            seconds = get_video_duration(str(stored))["seconds"]
+        except Exception:
+            return JSONResponse(status_code=400, content={"detail": "The recording couldn't be read. Record it again.", "code": "unreadable"})
+        if seconds < 1:
+            return JSONResponse(status_code=400, content={"detail": "The recording is too short. Record the answer again.", "code": "too_short"})
+        if seconds > VOICE_MAX_SECONDS:
+            return JSONResponse(status_code=400, content={"detail": "Voice answers can be at most 10 minutes long.", "code": "too_long"})
+        with _Slot():
+            extract_audio(str(stored), str(wav))
+            result = transcribe_multilingual(str(wav))
+
+        def text(parts):
+            return " ".join(str(p.get("text") or "").strip() for p in parts or []).strip()
+
+        return {
+            "seconds": seconds,
+            "language": result.get("language"),
+            "language_name": result.get("language_name"),
+            "original_text": text(result.get("original_transcript")),
+            "english_text": text(result.get("english_transcript")),
+        }
+    except Exception as error:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"detail": str(error) or error.__class__.__name__, "code": "transcription_failed"})
+    finally:
+        try:
+            file.file.close()
+        except Exception:
+            pass
+        stored.unlink(missing_ok=True)
+        wav.unlink(missing_ok=True)
+
+
+# ============================================================
 # TEXT FEEDBACK ANALYSIS (CSV / Excel upload)
 # ============================================================
 
