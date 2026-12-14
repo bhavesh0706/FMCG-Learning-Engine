@@ -8,12 +8,14 @@ import './responsive.css'
 import { installTableLabels } from './services/tableLabels'
 import { installTrimOnBlur } from './services/text'
 import { installEnterToSubmit } from './services/enterSubmit'
-import { installTabOrder } from './services/tabOrder'
+import { installCaretAtEnd, installTabOrder } from './services/tabOrder'
 
 // The app's own history (Back button), before the first page is shown.
 startNavHistory()
 // Tab reaches every button and link of the page (Safari skips them by default)
 installTabOrder()
+// Tab into a filled field: the caret goes after the last letter
+installCaretAtEnd()
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

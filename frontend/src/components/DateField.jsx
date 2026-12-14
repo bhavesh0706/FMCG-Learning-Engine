@@ -25,13 +25,31 @@ export default function DateField({ value, onChange, min, id, placeholder = "Cho
   const [open, setOpen] = useState(false);
   const [view, setView] = useState(() => fromIso(value) || fromIso(min) || new Date());
   const [pos, setPos] = useState(null);
+  // The day the keyboard is on (arrow keys move it; Enter / Space chooses it)
+  const [active, setActive] = useState(null);
   const triggerRef = useRef(null);
   const popRef = useRef(null);
+  const focusDay = useRef(false);
   const gridId = useId();
 
   useEffect(() => {
-    if (open) setView(fromIso(value) || fromIso(min) || new Date());
+    if (!open) return;
+    const start = fromIso(value) || (() => {
+      const t = fromIso(todayIso());
+      const m = fromIso(min);
+      return m && t < m ? m : t;
+    })();
+    setView(start);
+    setActive(start);
+    focusDay.current = true;
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keyboard focus follows the active day (when the calendar opens and after each arrow key)
+  useEffect(() => {
+    if (!open || !pos || !active || !focusDay.current) return;
+    focusDay.current = false;
+    popRef.current?.querySelector(`[data-iso="${toIso(active)}"]`)?.focus();
+  }, [open, pos, active, view]);
 
   // Place the calendar under the field (or above it when there's no room), on top of dialogs.
   useLayoutEffect(() => {
@@ -92,11 +110,35 @@ export default function DateField({ value, onChange, min, id, placeholder = "Cho
   };
   const monthName = view.toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
+  // ← → one day, ↑ ↓ one week, Page Up / Down one month, Home / End start / end of the week.
+  // Days before `min` are skipped (the move stops at the first day that can be chosen).
+  const onGridKey = (e) => {
+    if (!active) return;
+    const d = new Date(active);
+    switch (e.key) {
+      case "ArrowLeft": d.setDate(d.getDate() - 1); break;
+      case "ArrowRight": d.setDate(d.getDate() + 1); break;
+      case "ArrowUp": d.setDate(d.getDate() - 7); break;
+      case "ArrowDown": d.setDate(d.getDate() + 7); break;
+      case "PageUp": d.setMonth(d.getMonth() - 1); break;
+      case "PageDown": d.setMonth(d.getMonth() + 1); break;
+      case "Home": d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); break;
+      case "End": d.setDate(d.getDate() + (6 - ((d.getDay() + 6) % 7))); break;
+      default: return;
+    }
+    e.preventDefault();
+    const next = minDate && d < minDate ? minDate : d;
+    focusDay.current = true;
+    setActive(next);
+    if (next.getMonth() !== month || next.getFullYear() !== year) setView(new Date(next.getFullYear(), next.getMonth(), 1));
+  };
+
   return (
     <span className="date-field">
       <button ref={triggerRef} id={id} type="button" className={`input date-trigger${value ? "" : " is-empty"}`} disabled={disabled}
         aria-haspopup="dialog" aria-expanded={open} aria-label={ariaLabel ? `${ariaLabel}: ${value ? longDate(value) : "not set"}` : undefined}
-        onClick={() => setOpen((o) => !o)}>
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => { if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); setOpen(true); } }}>
         <svg className="date-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
           <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.7" />
           <path d="M3.5 9.5h17M8 3v4M16 3v4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
@@ -112,16 +154,18 @@ export default function DateField({ value, onChange, min, id, placeholder = "Cho
             <strong aria-live="polite">{monthName}</strong>
             <button type="button" className="date-nav" aria-label="Next month" onClick={() => setView(new Date(year, month + 1, 1))}>›</button>
           </div>
-          <div className="date-grid" role="grid" aria-labelledby={gridId}>
+          <div className="date-grid" role="grid" aria-labelledby={gridId} onKeyDown={onGridKey}>
             <span id={gridId} hidden>{monthName}</span>
             {WEEKDAYS.map((w) => <span key={w} className="date-wd" role="columnheader">{w}</span>)}
             {cells.map((d, i) => {
               if (!d) return <span key={`x${i}`} className="date-blank" />;
               const iso = toIso(d);
               const past = minDate && d < minDate;
-              const cls = ["date-day", iso === value && "is-selected", iso === today && "is-today", past && "is-off"].filter(Boolean).join(" ");
+              const isActive = active && iso === toIso(active);
+              const cls = ["date-day", iso === value && "is-selected", iso === today && "is-today", past && "is-off", isActive && "is-active"].filter(Boolean).join(" ");
               return (
-                <button key={iso} type="button" className={cls} disabled={past} aria-pressed={iso === value}
+                <button key={iso} type="button" className={cls} disabled={past} aria-pressed={iso === value} data-iso={iso}
+                  tabIndex={isActive ? 0 : -1} onFocus={() => { if (!isActive) setActive(d); }}
                   aria-label={`${longDate(iso)}${past ? " (not available)" : ""}`} onClick={() => choose(d)}>
                   {d.getDate()}
                 </button>

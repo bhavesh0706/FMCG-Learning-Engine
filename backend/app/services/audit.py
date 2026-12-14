@@ -69,6 +69,8 @@ RULES: list[tuple[set, str, str, Optional[str], str]] = [
     ({"POST"}, r"^/question-templates$", "template.create", "template", "Added a question template"),
     ({"PUT"}, r"^/question-templates/(\d+)$", "template.update", "template", "Changed question template #{id}"),
     ({"DELETE"}, r"^/question-templates/(\d+)$", "template.delete", "template", "Deleted question template #{id}"),
+    # Excel bulk setup (each record it creates also gets its own entry, as if added on the screens)
+    ({"POST"}, r"^/org/setup-import$", "setup.import", None, "Set up categories, products and projects from Excel"),
     # Surveys and recordings
     ({"POST"}, r"^/surveys/respondents$", "customer.create", "customer", "Recorded a new customer"),
     ({"POST"}, r"^/surveys/responses$", "survey.create", "survey", "Started a survey"),
@@ -92,6 +94,7 @@ SKIP = [
     re.compile(r"^/auth/me/surveys/existing$"),  # a lookup sent as POST
     re.compile(r"^/auth/(login|logout|logout-all|setup|signup|change-password)$"),  # recorded by auth.py itself
     re.compile(r"^/org/updates/seen$"),  # opening the Updates page
+    re.compile(r"^/org/setup-import/(check|errors)$"),  # checking an Excel setup file saves nothing
 ]
 
 # Fields that must never reach the log, even if an endpoint passes them by mistake.

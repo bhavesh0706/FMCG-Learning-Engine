@@ -10,10 +10,10 @@ import { money as formatMoney } from "../services/currency";
 const money = (v) => formatMoney(v); // in the currency chosen in Master > Currency
 
 const FILTERS = [
-  ["all", "All recipes", () => true],
-  ["costs", "Missing costs", (r) => r.has_recipe && r.missing_costs > 0],
-  ["failing", "Standards not met", (r) => r.standards && r.standards.checked > 0 && !r.standards.passed],
-  ["norules", "No standards", (r) => !r.standards || r.standards.checked === 0],
+  ["all", "All Recipes", () => true],
+  ["costs", "Missing Costs", (r) => r.has_recipe && r.missing_costs > 0],
+  ["failing", "Standards Not Met", (r) => r.standards && r.standards.checked > 0 && !r.standards.passed],
+  ["norules", "No Standards", (r) => !r.standards || r.standards.checked === 0],
 ];
 
 // A stable accent per category, so products of one category share a colour.
@@ -122,7 +122,7 @@ export default function RecipeMaster({ onOpenProduct }) {
                     <span className="rm-costing-label">
                       <span>Costing</span>
                       <span className={r.missing_costs ? "rm-warn" : "rm-ok"}>
-                        {r.missing_costs ? `${r.missing_costs} of ${r.ingredients} without a cost` : "complete"}
+                        {r.missing_costs ? `${r.missing_costs} of ${r.ingredients} Without a Cost` : "Complete"}
                       </span>
                     </span>
                     <span className="rm-bar" aria-hidden="true"><span style={{ width: `${costed}%` }} /></span>

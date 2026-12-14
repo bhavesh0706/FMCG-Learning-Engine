@@ -302,8 +302,9 @@ def end_live_surveys(db):
 
 
 def staff_project(client, db, project_id):
-    """What the Admin does before a project's survey can start: every planned survey plan gets a team
-    whose response allocations add up to the plan's target (existing members are kept)."""
+    """What the Admin does once the project is kicked off: every survey plan gets a team whose response
+    allocations add up to the plan's target (existing members are kept). Before kick-off the Admin
+    can't allocate (409)."""
     admin = make_user(db, role="admin")
     plans = client.get(f"/admin/projects/{project_id}/plans", headers=auth(admin)).json().get("plans", [])
     for p in plans:
@@ -317,14 +318,16 @@ def staff_project(client, db, project_id):
 
 def start_project(client, db, project_id, headers, json=None):
     """What the screens require before Start survey: a response target (set to the planned total when
-    missing), the plans staffed (staff_project); then the Super Admin starts the survey."""
+    missing); then the Super Admin kicks off and the Admin allocates the plans' teams (staff_project)."""
     state = client.get(f"/org/projects/{project_id}/plans", headers=headers).json()
     if state.get("total_target") is None and state.get("planned"):
         client.put(f"/org/projects/{project_id}/target", headers=headers,
                    json={"total_target": (state.get("used") or 0) + state["planned"]})
-    staff_project(client, db, project_id)
     body = dict(json) if json is not None else {}
-    return client.post(f"/org/projects/{project_id}/start", headers=headers, json=body)
+    r = client.post(f"/org/projects/{project_id}/start", headers=headers, json=body)
+    if r.status_code == 200:
+        staff_project(client, db, project_id)
+    return r
 
 
 def survey_end(client, headers, project_id) -> str:

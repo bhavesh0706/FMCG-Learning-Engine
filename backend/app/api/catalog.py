@@ -336,6 +336,8 @@ def _product_out(
         "launch_date": p.launch_date,
         "min_responses": p.min_responses,
         "is_active": bool(p.is_active),
+        # a product of an inactive category counts as inactive too (it comes back with its category)
+        "category_active": bool(category.is_active) if category else True,
         "question_count": question_count,
         # Ready to use in the field once it has 5-10 questions.
         "survey_ready": MIN_QUESTIONS <= question_count <= MAX_QUESTIONS,

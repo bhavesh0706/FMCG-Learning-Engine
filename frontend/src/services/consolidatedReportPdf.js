@@ -177,7 +177,7 @@ export function buildClientSections(stats, narrative, n) {
       title: "Why customers like it",
       points: nv.common_positives.map((p) => ({
         text: p.point,
-        meta: p.customers != null ? `${p.customers} of ${n} customers (${pctOf(p.customers, n)}%)` : "",
+        meta: p.customers != null ? `${p.customers} of ${n} ${n === 1 ? "Customer" : "Customers"} (${pctOf(p.customers, n)}%)` : "",
         tone: "positive",
       })),
     });
@@ -256,7 +256,7 @@ export function buildClientSections(stats, narrative, n) {
       title: "Product weaknesses",
       points: nv.recurring_issues.map((p) => ({
         text: p.point,
-        meta: p.customers != null ? `${p.customers} of ${n} customers` : "",
+        meta: p.customers != null ? `${p.customers} of ${n} ${n === 1 ? "Customer" : "Customers"}` : "",
         tone: "concern",
       })),
     });
@@ -275,7 +275,7 @@ export function buildClientSections(stats, narrative, n) {
       recipe: nv.recipe_recommendations.map((r) => ({
         change: withIngredientName(r.change, r.ingredient),
         where: [r.step, r.ingredient && ingredientName(r.ingredient)].filter(Boolean).join(" · "),
-        meta: Number.isFinite(Number(r.customers)) && r.customers != null ? `${r.customers} of ${n} customers` : "",
+        meta: Number.isFinite(Number(r.customers)) && r.customers != null ? `${r.customers} of ${n} ${n === 1 ? "Customer" : "Customers"}` : "",
         reason: r.reason || "",
       })),
       note: "Test changes in small batches with your food technologist before changing production.",

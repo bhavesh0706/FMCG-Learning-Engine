@@ -49,12 +49,19 @@ class _OrgCatalogPageState extends State<OrgCatalogPage> {
         // Every category is listed (inactive last, marked); the switch below only hides inactive products.
         final cats = [...data.categories]..sort((x, y) => (x['is_active'] == false ? 1 : 0) - (y['is_active'] == false ? 1 : 0));
         final q = _query.toLowerCase();
+        final selected = data.categories.where((c) => intOf(c['id']) == _category).firstOrNull;
         final products = data.products
-            .where((p) => _showInactive || p['is_active'] != false)
+            // an opened inactive category still lists its (switched-on) products, marked inactive
+            .where((p) => _showInactive || _isLive(p) || (selected?['is_active'] == false && p['is_active'] != false))
             .where((p) => _category == null || intOf(p['category_id']) == _category)
             .where((p) => q.isEmpty || '${p['name']} ${p['sku']}'.toLowerCase().contains(q))
-            .toList();
-        final selected = data.categories.where((c) => intOf(c['id']) == _category).firstOrNull;
+            .toList()
+          // newest product first (a new product shows at the top), same as the web
+          ..sort((a, b) {
+            final byDate = (DateTime.tryParse(str(b['created_at']))?.millisecondsSinceEpoch ?? 0)
+                .compareTo(DateTime.tryParse(str(a['created_at']))?.millisecondsSinceEpoch ?? 0);
+            return byDate != 0 ? byDate : intOf(b['id']).compareTo(intOf(a['id']));
+          });
 
         // A new product opens in its own screen, at its recipe standards, then the recipe (setup workflow)
         Future<void> addProductTo(List<Json> categories, int? categoryId) async {
@@ -117,7 +124,7 @@ class _OrgCatalogPageState extends State<OrgCatalogPage> {
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
                   child: ChoiceChip(
-                    label: Text('All · ${data.products.where((p) => _showInactive || p['is_active'] != false).length}'),
+                    label: Text('All · ${data.products.where((p) => _showInactive || _isLive(p)).length}'),
                     selected: _category == null,
                     onSelected: (_) => setState(() => _category = null),
                   ),
@@ -154,7 +161,8 @@ class _OrgCatalogPageState extends State<OrgCatalogPage> {
                 text: q.isEmpty ? 'Add a product to start collecting feedback on it.' : 'Try a different name or product code.',
               ),
             for (final p in products) ...[
-              _ProductTile(product: p, categories: data.categories, onChanged: reload),
+              _ProductTile(product: p, categories: data.categories, onChanged: reload,
+                  onOpenCategory: () => setState(() => _category = intOf(p['category_id']))),
               const SizedBox(height: 8),
             ],
           ],
@@ -164,19 +172,31 @@ class _OrgCatalogPageState extends State<OrgCatalogPage> {
   }
 }
 
+/// Active = the product AND its category are switched on (an inactive category takes its products with it).
+bool _isLive(Json p) => p['is_active'] != false && p['category_active'] != false;
+
+/// The product is switched on but its category is off: the category decides.
+bool _categoryOff(Json p, List<Json> categories) =>
+    p['is_active'] != false &&
+    (p['category_active'] == false ||
+        categories.any((c) => intOf(c['id']) == intOf(p['category_id']) && c['is_active'] == false));
+
 class _ProductTile extends StatelessWidget {
-  const _ProductTile({required this.product, required this.categories, required this.onChanged});
+  const _ProductTile({required this.product, required this.categories, required this.onChanged, required this.onOpenCategory});
 
   final Json product;
   final List<Json> categories;
   final Future<void> Function() onChanged;
+  final VoidCallback onOpenCategory;
 
   @override
   Widget build(BuildContext context) {
     final p = product;
-    final inactive = p['is_active'] == false;
+    final inactive = !_isLive(p);
     final questions = intOf(p['question_count']);
-    final (tone, status) = inactive
+    final (tone, status) = _categoryOff(p, categories)
+        ? ('muted', 'Category inactive')
+        : inactive
         ? ('muted', 'Inactive')
         : p['survey_ready'] == true
             ? ('ok', 'Ready for surveys')
@@ -184,13 +204,17 @@ class _ProductTile extends StatelessWidget {
     final versions = (p['recipe_versions'] is List ? (p['recipe_versions'] as List).length : 0);
     return Panel(
       onTap: () async {
-        final changed = await showModalBottomSheet<bool>(
+        final changed = await showModalBottomSheet<Object>(
           context: context,
           isScrollControlled: true,
           useSafeArea: true,
           builder: (_) => ProductEditorSheet(categories: categories, product: p),
         );
-        if (changed == true) await onChanged();
+        if (changed == ProductEditorSheet.openCategory) {
+          onOpenCategory();
+        } else if (changed == true) {
+          await onChanged();
+        }
       },
       child: Row(children: [
         Expanded(
@@ -366,6 +390,9 @@ class _CategorySheetState extends State<_CategorySheet> {
 class ProductEditorSheet extends StatefulWidget {
   const ProductEditorSheet({super.key, required this.categories, this.product, this.categoryId});
 
+  /// Returned when "Open … category" is tapped: the list then shows that category.
+  static const openCategory = 'open-category';
+
   final List<Json> categories;
   final Json? product;
   final int? categoryId;
@@ -388,6 +415,7 @@ class _ProductEditorSheetState extends State<ProductEditorSheet> {
 
   bool get _isNew => widget.product == null;
   bool get _inactive => widget.product?['is_active'] == false;
+  bool get _categoryIsOff => widget.product != null && _categoryOff(widget.product!, widget.categories);
 
   @override
   void dispose() {
@@ -470,6 +498,27 @@ class _ProductEditorSheetState extends State<ProductEditorSheet> {
               padding: const EdgeInsets.only(top: 4),
               child: Text('Add its survey questions and recipe afterwards in Products.', style: TextStyle(color: AppColors.muted)),
             ),
+          if (_categoryIsOff) ...[
+            const SizedBox(height: 10),
+            Panel(
+              color: const Color(0xFFFFF4E5),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text(
+                  'The ${str(widget.categories.where((c) => intOf(c['id']) == intOf(widget.product!['category_id'])).firstOrNull?['name'], str(widget.product!['category_name'], 'its'))} category is inactive, so this product is inactive too. '
+                  'It is hidden from new surveys until the category is reactivated. Its surveys, recipe and reports are kept.',
+                  style: TextStyle(fontSize: 13, color: const Color(0xFF8A5A1F)),
+                ),
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton(
+                    onPressed: _saving ? null : () => Navigator.of(context).pop(ProductEditorSheet.openCategory),
+                    child: Text('Open ${str(widget.categories.where((c) => intOf(c['id']) == intOf(widget.product!['category_id'])).firstOrNull?['name'], 'its')} category'),
+                  ),
+                ),
+              ]),
+            ),
+          ],
           const SizedBox(height: 14),
           SearchDropdownField<int>(
                 isExpanded: true,
@@ -502,7 +551,8 @@ class _ProductEditorSheetState extends State<ProductEditorSheet> {
                     },
               child: const Text('Open report, recipe and questions'),
             ),
-            TextButton(
+            // hidden while the category is off: the category decides (reactivate the category instead)
+            if (!_categoryIsOff) TextButton(
               onPressed: _saving ? null : _toggleActive,
               style: TextButton.styleFrom(foregroundColor: _inactive ? AppColors.brand : AppColors.neg),
               child: Text(_inactive ? 'Reactivate product' : 'Deactivate product'),

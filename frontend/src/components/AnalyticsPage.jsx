@@ -84,7 +84,7 @@ export default function AnalyticsPage() {
         <div className="an-hero-text">
           <span className="an-hero-eyebrow">Report builder</span>
           <strong>Turn your consumer surveys into a ready-to-present deck</strong>
-          <span>{products.length} products · {responses} consumer {responses === 1 ? "response" : "responses"} ({analyzed} analyzed)</span>
+          <span>{products.length} {products.length === 1 ? "Product" : "Products"} · {responses} Consumer {responses === 1 ? "Response" : "Responses"} ({analyzed} Analyzed)</span>
           {updatedAt && <span className="an-live" title="Refreshes by itself every 20 seconds"><span className="an-live-dot" aria-hidden="true" />Live · updated {updatedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>}
         </div>
         <ol className="an-steps" aria-label="How it works">
@@ -120,7 +120,7 @@ export default function AnalyticsPage() {
                 <fieldset key={cat} className="an-group">
                   <legend>
                     <span>{cat}</span>
-                    {ids.length > 0 && <button type="button" className="link-btn" onClick={() => toggleGroup(ids)}>{allOn ? "Unselect" : "Select"} {ids.length > 1 ? "all" : ""}</button>}
+                    {ids.length > 0 && <button type="button" className="link-btn" onClick={() => toggleGroup(ids)}>{allOn ? "Unselect" : "Select"}{ids.length > 1 ? " All" : ""}</button>}
                   </legend>
                   {items.map((p) => {
                     const on = picked.includes(p.id);
@@ -132,10 +132,10 @@ export default function AnalyticsPage() {
                         <span className="an-avatar" aria-hidden="true">{on ? "✓" : (p.name || "?")[0]}</span>
                         <span className="an-item-text">
                           <strong>{p.name}</strong>
-                          <span className="muted">{off ? "No responses yet: not available" : `${p.analyzed} of ${p.responses} analyzed${p.rounds.length ? ` · Survey ${p.rounds.join(", ")}` : ""}`}</span>
+                          <span className="muted">{off ? "No Responses Yet: Not Available" : `${p.analyzed} of ${p.responses} Analyzed${p.rounds.length ? ` · Survey ${p.rounds.join(", ")}` : ""}`}</span>
                         </span>
                         <span className={`an-pill${off ? " is-empty" : ""}`}>
-                          {p.responses} {p.responses === 1 ? "response" : "responses"}
+                          {p.responses} {p.responses === 1 ? "Response" : "Responses"}
                         </span>
                       </label>
                     );

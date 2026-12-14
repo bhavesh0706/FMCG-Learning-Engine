@@ -29,9 +29,10 @@ def test_the_survey_plans_audience_is_used(client, db, admin):
                                                                  "total_target": 5}).json()["id"]
     plan = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={**PLAN_DATES, "target": 5, "audience": "internal"}).json()["plans"][0]
     person = make_user(db, name=_unique("Riya "))
+    # kick off first: the Admin allocates the team after it
+    assert client.post(f"/org/projects/{prj}/start", headers=auth(org), json={"due_date": survey_end(client, auth(org), prj)}).status_code == 200
     assert client.put(f"/admin/action-plans/{plan['id']}/members", headers=auth(admin),
                       json={"members": [{"user_id": person.id, "target": 5}]}).status_code == 200
-    assert client.post(f"/org/projects/{prj}/start", headers=auth(org), json={"due_date": survey_end(client, auth(org), prj)}).status_code == 200
     mine = next(p for p in client.get("/my/action-plans", headers=auth(person)).json()["plans"] if p["product_id"] == pid)
     assert mine["audience"] == "internal", "the form shows the plan's audience, fixed"
     who = client.post("/surveys/respondents", headers=auth(person), json={"name": "Priya Shah", "consent_given": True})

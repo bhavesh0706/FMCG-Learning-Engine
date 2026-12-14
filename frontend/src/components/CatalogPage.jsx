@@ -42,7 +42,9 @@ import {
   checkRecipeStandards,
 } from "../services/catalogAdminApi";
 import Select from "./Select";
+import { Pager, paginate, usePageSize } from "./Pager";
 import { canDo } from "../services/permissions";
+import SetupImportDialog from "./SetupImport";
 import { money as formatMoney, currencySymbol } from "../services/currency";
 
 /*
@@ -109,8 +111,11 @@ function Notice({ notice, onClose }) {
   );
 }
 
+// Active = the product AND its category are switched on (an inactive category takes its products with it)
+const isLive = (p) => Boolean(p.is_active) && p.category_active !== false;
+
 function productStatus(p) {
-  if (!p.is_active) return { tone: "neutral", label: "Inactive" };
+  if (!isLive(p)) return { tone: "neutral", label: "Inactive" };
   if (p.question_count < MIN_Q) {
     const left = MIN_Q - p.question_count;
     return { tone: "warn", label: `Needs ${left} more ${left === 1 ? "question" : "questions"}` };
@@ -196,7 +201,7 @@ function VersionsCell({ product }) {
   if (!saved.length) return <span className="muted">No recipe yet</span>;
   return (
     <span className="versions-cell">
-      <span className="versions-count">{saved.length === 1 ? "1 version" : `${saved.length} versions`}</span>
+      <span className="versions-count">{saved.length === 1 ? "1 Version" : `${saved.length} Versions`}</span>
       <span className="version-chips">
         {saved.map((v) => {
           const sv = surveyed.get(v);
@@ -378,6 +383,8 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
   const [startTab, setStartTab] = useState("details");
   const [openCount, setOpenCount] = useState(0); // new value = product page reopens on startTab
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = usePageSize("catalog");
   const [showInactive, setShowInactive] = useState(false);
   const [dialog, setDialog] = useState(null); // { type: "category" | "product", category? }
   const [notice, setNotice] = useState(null);
@@ -408,7 +415,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
   const category = categories.find((c) => c.id === selectedId) || null;
   const product = products.find((p) => p.id === productId) || null;
 
-  const activeProducts = products.filter((p) => p.is_active);
+  const activeProducts = products.filter(isLive);
   const readyCount = activeProducts.filter((p) => p.question_count >= MIN_Q && p.question_count <= MAX_Q).length;
   const recipeCount = activeProducts.filter((p) => p.has_recipe).length;
 
@@ -416,12 +423,17 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
     const q = query.trim().toLowerCase();
     return products
       .filter((p) => selectedId === "all" || p.category_id === selectedId)
-      .filter((p) => showInactive || p.is_active)
+      .filter((p) => showInactive || isLive(p)
+        || (selectedId !== "all" && p.is_active && categories.find((c) => c.id === selectedId)?.is_active === false))
       .filter((p) => !q || `${p.name} ${p.sku || ""} ${p.category_name || ""}`.toLowerCase().includes(q))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [products, selectedId, showInactive, query]);
+      // newest product first (a new product shows at the top)
+      .sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0) || b.id - a.id);
+  }, [products, selectedId, showInactive, query, categories]);
+  // a new search, category or filter starts again on page 1
+  useEffect(() => setPage(1), [selectedId, showInactive, query]);
+  const { pages, current, pageRows, from, to } = paginate(visible, page, pageSize);
 
-  const countIn = (cid) => products.filter((p) => p.category_id === cid && p.is_active).length;
+  const countIn = (cid) => products.filter((p) => p.category_id === cid && isLive(p)).length;
 
   const openProduct = useCallback((id, tab = "details") => {
     setStartTab(tab);
@@ -443,8 +455,13 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
     const parts = path.split("/");
     if (parts[0] !== "catalog") return;
     const id = idAfter("catalog/product", path);
+    const catId = idAfter("catalog/category", path);
     if (id != null) {
       if (id !== productId) openProduct(id, parts[3] || "details");
+    } else if (catId != null) {
+      // #/catalog/category/5: the list, filtered to that category (e.g. "Open Snacks Category")
+      setCategoryId(catId);
+      if (productId != null) setProductId(null);
     } else if (parts.length === 1 && productId != null) {
       setProductId(null);
     }
@@ -537,6 +554,9 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
           }}
         />
       )}
+      {dialog?.type === "import" && (
+        <SetupImportDialog onClose={() => setDialog(null)} onImported={() => load()} />
+      )}
       {dialog?.type === "delete-category" && (
         <DeleteForeverDialog
           kind="category"
@@ -589,7 +609,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
       <section className="catalog" aria-labelledby="product-title">
         <Breadcrumb items={[
           { label: "Categories", onClick: showList },
-          { label: product.category_name || "Category", onClick: () => { setCategoryId(product.category_id); showList(); } },
+          { label: product.category_name || "Category", onClick: () => navigate(`catalog/category/${product.category_id}`) },
           { label: product.name },
         ]} />
         <header className="home-head product-head">
@@ -602,8 +622,8 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
             {versionsOf(product).saved.length > 0 && (
               <span className="status-chip is-neutral" title="Each saved change to the recipe is a new product version">
                 {versionsOf(product).saved.length === 1
-                  ? `1 version (v${versionsOf(product).latest})`
-                  : `${versionsOf(product).saved.length} versions: ${versionsOf(product).saved.map((v) => `v${v}`).join(", ")}`}
+                  ? <>1 Version (<span className="no-caps">v{versionsOf(product).latest}</span>)</>
+                  : <>{versionsOf(product).saved.length} Versions: <span className="no-caps">{versionsOf(product).saved.map((v) => `v${v}`).join(", ")}</span></>}
               </span>
             )}
             {clientRecipeChange(product) && (
@@ -616,7 +636,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
         </header>
         <Notice notice={notice} onClose={() => setNotice(null)} />
         <ProductPage key={`${product.id}-${openCount}`} product={product} categories={categories} startTab={startTab} onChanged={load} notify={notify}
-          onOpenRound={onOpenRound} mode={mode}
+          onOpenRound={onOpenRound} mode={mode} onOpenCategory={() => navigate(`catalog/category/${product.category_id}`)}
           onDeleted={async (name) => {
             setProductId(null);
             replacePath("catalog"); // the deleted product's address leaves the history
@@ -642,6 +662,12 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
               {canDo("fmcg.sa.category.create") && (
                 <button type="button" className="btn btn-secondary btn-category-add" onClick={() => setDialog({ type: "category" })}>
                   + Add category
+                </button>
+              )}
+              {/* Excel bulk setup (Super Admin), beside the manual Add buttons: api/setup_import.py */}
+              {getSession()?.user?.role === "client" && canDo("fmcg.sa.setup.import") && (
+                <button type="button" className="btn btn-secondary btn-excel-import" onClick={() => setDialog({ type: "import" })}>
+                  Import From Excel
                 </button>
               )}
             </>
@@ -776,10 +802,10 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
                   </tr>
                 </thead>
                 <tbody>
-                  {visible.map((p) => {
+                  {pageRows.map((p) => {
                     const st = productStatus(p);
                     return (
-                      <tr key={p.id} className={`is-clickable${p.is_active ? "" : " is-pending"}`} onClick={() => showProduct(p.id)}>
+                      <tr key={p.id} className={`is-clickable${isLive(p) ? "" : " is-pending"}`} onClick={() => showProduct(p.id)}>
                         <td>
                           <div className="cell-product">
                             <button type="button" className="row-link" onClick={(e) => { e.stopPropagation(); showProduct(p.id); }}>
@@ -800,7 +826,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
                         <td>
                           {p.has_recipe ? (
                             <span className="recipe-cell">
-                              <span className="recipe-yes">✓ {p.recipe_steps} steps</span>
+                              <span className="recipe-yes">✓ {p.recipe_steps} {p.recipe_steps === 1 ? "Step" : "Steps"}</span>
                               {clientRecipeChange(p) && (
                                 <span className="client-change-badge" title="The Super Admin changed the recipe (a new version)">
                                   Updated by {clientRecipeChange(p).by_name || "the Super Admin"} · {ago(clientRecipeChange(p).at)}
@@ -828,6 +854,10 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
               </table>
             </div>
           )}
+          {visible.length > 0 && (
+            <Pager label="Product pages" total={visible.length} from={from} to={to} current={current} pages={pages}
+              pageSize={pageSize} onPageSize={(n) => { setPageSize(n); setPage(1); }} onPage={setPage} />
+          )}
         </section>
       </div>
       {dialogs}
@@ -844,7 +874,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
 // no Recipe or Survey questions tab.
 const ADMIN_PRODUCT_TABS = ["details", "access", "rounds"];
 
-function ProductPage({ product, categories, startTab, onChanged, notify, onDeleted, onOpenRound, mode = "admin" }) {
+function ProductPage({ product, categories, startTab, onChanged, notify, onDeleted, onOpenRound, mode = "admin", onOpenCategory }) {
   const canManage = mode === "organization";
   const [tab, setTab] = useState(canManage ? "details" : ADMIN_PRODUCT_TABS.includes(startTab) ? startTab : "details");
   // The organization edits the product here; its recipe, survey questions and rounds
@@ -867,7 +897,7 @@ function ProductPage({ product, categories, startTab, onChanged, notify, onDelet
       </div>
       <section className="panel product-panel">
         {tab === "details" && (
-          <DetailsTab product={product} categories={categories} onChanged={onChanged} notify={notify} onDeleted={onDeleted} readOnly={!canManage || !canDo("fmcg.sa.product.edit")} />
+          <DetailsTab product={product} categories={categories} onChanged={onChanged} notify={notify} onDeleted={onDeleted} onOpenCategory={onOpenCategory} readOnly={!canManage || !canDo("fmcg.sa.product.edit")} />
         )}
         {tab === "access" && (
           <>
@@ -884,7 +914,11 @@ function ProductPage({ product, categories, startTab, onChanged, notify, onDelet
   );
 }
 
-function DetailsTab({ product, categories, onChanged, notify, onDeleted, readOnly = false }) {
+function DetailsTab({ product, categories, onChanged, notify, onDeleted, readOnly = false, onOpenCategory }) {
+  // The product is switched on but its category is off: the category decides, so say that (not "reactivate product")
+  const categoryOff = Boolean(product.is_active) && (product.category_active === false
+    || categories.find((c) => c.id === product.category_id)?.is_active === false);
+  const categoryName = categories.find((c) => c.id === product.category_id)?.name || product.category_name || "its category";
   const [deleting, setDeleting] = useState(false);
   const [form, setForm] = useState({
     category_id: product.category_id,
@@ -935,6 +969,17 @@ function DetailsTab({ product, categories, onChanged, notify, onDeleted, readOnl
 
   return (
     <div className="catalog-fields details-form" data-enter-scope>
+      {categoryOff && (
+        <div className="catalog-hint is-warn category-off-note" role="note">
+          <span>
+            The <strong>{categoryName}</strong> category is inactive, so this product is inactive too. It is hidden from
+            new surveys until the category is reactivated. Its surveys, recipe and reports are kept.
+          </span>
+          {onOpenCategory && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenCategory}>Open {categoryName} Category</button>
+          )}
+        </div>
+      )}
       {!product.is_active && (
         <p className={`catalog-hint ${(product.survey_count ?? 0) > 0 ? "is-warn" : ""}`}>
           {(product.survey_count ?? 0) > 0
@@ -994,9 +1039,11 @@ function DetailsTab({ product, categories, onChanged, notify, onDeleted, readOnl
       {!readOnly && (
       <div className="details-actions">
         <span className="details-actions-left">
+          {!categoryOff && (
           <button type="button" className="btn btn-secondary danger-outline" onClick={toggleActive}>
             {product.is_active ? "Deactivate product" : "Reactivate product"}
           </button>
+          )}
           {!product.is_active && (product.survey_count ?? 0) === 0 && (
             <button type="button" className="btn btn-danger" onClick={() => setDeleting(true)}>
               Delete permanently

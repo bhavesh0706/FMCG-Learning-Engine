@@ -307,6 +307,9 @@ def allocate_members(plan_id: int, body: MembersBody, request: Request, db: Sess
     me = _role(request, "admin")
     # Two Admins saving at once: the second waits for the first (row lock), then sees its result.
     plan = db.query(ActionPlan).filter(ActionPlan.id == plan_id).with_for_update().first() or _plan(db, plan_id)
+    if plan.round_id is None:
+        # a plan of a project that isn't kicked off yet: teams are allocated once its survey starts
+        raise HTTPException(status_code=409, detail="This project hasn't been kicked off yet. You can allocate the team once the Super Admin kicks it off.")
     rnd = _editable(db, plan)
     try:
         changes = P.set_members(db, plan, body.members, me)

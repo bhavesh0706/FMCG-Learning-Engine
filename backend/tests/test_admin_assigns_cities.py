@@ -21,6 +21,8 @@ def test_the_admin_assigns_cities_and_the_super_admins_edits_keep_them(client, d
     # the Super Admin's plan: responses, dates, audience; no cities
     plan = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={**PLAN_DATES, "target": 10}).json()["plans"][0]
     assert plan["cities"] == []
+    # the Super Admin kicks off; only then does the Admin allocate the team
+    assert client.post(f"/org/projects/{prj}/start", headers=auth(org), json={"due_date": survey_end(client, auth(org), prj)}).status_code == 200
     # the Admin assigns two survey persons to two cities
     a, b = make_user(db, name=_unique("Ishaan ")), make_user(db, name=_unique("Suresh "))
     r = client.put(f"/admin/action-plans/{plan['id']}/members", headers=auth(admin), json={"members": [
@@ -34,8 +36,7 @@ def test_the_admin_assigns_cities_and_the_super_admins_edits_keep_them(client, d
     assert e.status_code == 200, e.text
     view = next(p for p in client.get(f"/org/projects/{prj}/plans", headers=auth(org)).json()["plans"] if p["id"] == plan["id"])
     assert {m["name"]: m["cities"] for m in view["members"]} == {a.name: ["Greater Noida"], b.name: ["Chhindwara"]}
-    # started: each survey person may survey only in the Admin's city for them
-    assert client.post(f"/org/projects/{prj}/start", headers=auth(org), json={"due_date": survey_end(client, auth(org), prj)}).status_code == 200
+    # collecting: each survey person may survey only in the Admin's city for them
     resp = client.post("/surveys/respondents", headers=auth(a), json={"name": "Priya", "consent_given": True, "city": "Chhindwara"})
     if resp.status_code in (200, 201):
         made = client.post("/surveys/responses", headers=auth(a), json={"product_id": pid, "respondent_id": resp.json()["id"]})
@@ -48,6 +49,8 @@ def test_plans_with_the_same_dates_and_audience_cant_share_a_city(client, db, ad
     one = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={**PLAN_DATES, "target": 5, **slot}).json()["plans"][0]
     two = client.post(f"/org/projects/{prj}/plans", headers=auth(org), json={**PLAN_DATES, "target": 5, **slot}).json()["plans"][-1]
     assert one["id"] != two["id"]
+    # teams are allocated after kick-off
+    assert client.post(f"/org/projects/{prj}/start", headers=auth(org), json={"due_date": survey_end(client, auth(org), prj)}).status_code == 200
     a, b = make_user(db, name=_unique("Aryan ")), make_user(db, name=_unique("Suresh "))
     ok = client.put(f"/admin/action-plans/{one['id']}/members", headers=auth(admin),
                     json={"members": [{"user_id": a.id, "cities": ["Agra"], "target": 5}]})

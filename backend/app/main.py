@@ -33,6 +33,7 @@ from app.api.action_plans import router as action_plans_router
 from app.api.projects import admin_router as admin_projects_router
 from app.api.projects import router as projects_router
 from app.api.setup import router as setup_router
+from app.api.setup_import import router as setup_import_router
 from app.api.access import install_access_control
 from app.api.observability import install_observability
 from app.services.audit import install_audit
@@ -224,7 +225,7 @@ app.include_router(
 # action plans, and Projects (Super Admin portal: /org/projects)
 for _router in (recipe_master_router, masters_router, lov_router, other_masters_router, report_reviews_router, report_exports_router,
                 custom_reports_router, org_accounts_router, action_plans_router, projects_router, admin_projects_router,
-                setup_router):
+                setup_router, setup_import_router):
     app.include_router(_router)
 
 # Encrypted recordings: public key, playback (no passkey)

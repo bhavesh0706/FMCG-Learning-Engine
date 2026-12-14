@@ -81,7 +81,12 @@ def _product_or_404(db: Session, request: Request, product_id: int) -> Product:
 
 
 def _active_products(db: Session) -> list[Product]:
-    return db.query(Product).filter(Product.is_active == 1).order_by(Product.name).all()
+    """Active products of active categories (switching a category off takes its products with it)."""
+    off = [c.id for c in db.query(Category.id).filter(Category.is_active == 0)]
+    q = db.query(Product).filter(Product.is_active == 1)
+    if off:
+        q = q.filter(Product.category_id.notin_(off))
+    return q.order_by(Product.name).all()
 
 
 def _categories(db: Session) -> dict:
@@ -133,6 +138,7 @@ def _product_rows(db: Session, products: list[Product], viewer: str) -> list[dic
     reports = round_reports(db, [r.id for r in all_rounds])
     versions = _latest_versions(db, ids)
     cats = _categories(db)
+    inactive_cats = {c.id for c in db.query(Category).filter(Category.is_active == 0)}
     rows = []
     for p in products:
         rs = by_product.get(p.id, [])
@@ -145,6 +151,7 @@ def _product_rows(db: Session, products: list[Product], viewer: str) -> list[dic
             "name": p.name,
             "sku": p.sku,
             "category_name": cats.get(p.category_id),
+            "category_active": p.category_id not in inactive_cats,
             "has_recipe": bool(p.recipe),
             "recipe": _recipe_info(versions.get(p.id), viewer),
             "rounds": len(rs),

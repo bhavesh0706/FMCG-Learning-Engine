@@ -51,3 +51,28 @@ export function installTabOrder() {
     items[next].focus();
   });
 }
+
+// Tab into a filled field puts the caret after its last letter (not before the first), in every
+// text box, search box and description of the app. Clicking with the mouse still places it where clicked.
+export function installCaretAtEnd() {
+  let tabAt = 0;
+  document.addEventListener("keydown", (e) => { if (e.key === "Tab") tabAt = Date.now(); }, true);
+  document.addEventListener("focusin", (e) => {
+    const el = e.target;
+    if (Date.now() - tabAt > 300) return;
+    const isText = el instanceof HTMLTextAreaElement
+      || (el instanceof HTMLInputElement && /^(text|search|url|tel|password|email|number)$/i.test(el.type || "text"));
+    if (!isText || el.readOnly) return;
+    const end = String(el.value || "").length;
+    // after the browser's own placement (some browsers select the whole text on Tab)
+    requestAnimationFrame(() => {
+      if (document.activeElement !== el) return;
+      try {
+        el.setSelectionRange(end, end);
+      } catch {
+        // email / number fields have no caret position to set; the browser keeps its own
+      }
+      if (el instanceof HTMLTextAreaElement) el.scrollTop = el.scrollHeight;
+    });
+  });
+}

@@ -85,10 +85,10 @@ const SENTIMENT_FILTERS = [
   ["all", "All Sentiments"], ["positive", "Positive"], ["mixed", "Mixed"], ["negative", "Negative"], ["neutral", "Neutral"],
 ];
 const SORTS = {
-  newest: ["Newest first", (a, b) => String(b.created_at || "").localeCompare(String(a.created_at || ""))],
-  oldest: ["Oldest first", (a, b) => String(a.created_at || "").localeCompare(String(b.created_at || ""))],
-  high: ["Highest rating", (a, b) => (b.rating ?? -1) - (a.rating ?? -1)],
-  low: ["Lowest rating", (a, b) => (a.rating ?? 99) - (b.rating ?? 99)],
+  newest: ["Newest First", (a, b) => String(b.created_at || "").localeCompare(String(a.created_at || ""))],
+  oldest: ["Oldest First", (a, b) => String(a.created_at || "").localeCompare(String(b.created_at || ""))],
+  high: ["Highest Rating", (a, b) => (b.rating ?? -1) - (a.rating ?? -1)],
+  low: ["Lowest Rating", (a, b) => (a.rating ?? 99) - (b.rating ?? 99)],
 };
 const initials = (name) => (name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 const ratingTone = (r) => (r >= 4 ? "positive" : r >= 3 ? "mixed" : "negative");
@@ -215,11 +215,11 @@ export default function OrgSurveys() {
             onChange={(e) => setQ(e.target.value)} aria-label="Search surveys" />
           <Select className="input toolbar-select" value={cat} aria-label="Category" title="Category"
             onChange={(e) => { setCat(e.target.value); setProd(""); }}>
-            <option value="">All categories</option>
+            <option value="">All Categories</option>
             {catalog.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
           </Select>
           <Select className="input toolbar-select" value={prod} aria-label="Product" title="Product" onChange={(e) => setProd(e.target.value)}>
-            <option value="">All products</option>
+            <option value="">All Products</option>
             {productOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </Select>
           <Select className="input toolbar-select" value={mood} aria-label="Sentiment" title="Sentiment" onChange={(e) => setMood(e.target.value)}>

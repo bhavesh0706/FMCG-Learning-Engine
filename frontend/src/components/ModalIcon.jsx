@@ -19,6 +19,8 @@ const ICONS = {
   project: { tone: "brand", d: "M9 4h6v3H9zM7 5.5H5.5A1.5 1.5 0 0 0 4 7v12.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V7a1.5 1.5 0 0 0-1.5-1.5H17M8 12h8M8 16h5" },
   launch: { tone: "pos", d: "M5 15c-1 1-1.5 4-1.5 4.5S6 19 9 18M14 4c3-1 5.5-.5 6 0s1 3 0 6l-6 6-6-6zM15 9h.01M9 16l-3-3" },
   target: { tone: "teal", d: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z" },
+  // a spreadsheet: Import From Excel
+  excel: { tone: "pos", d: "M4 4h16v16H4zM4 9h16M4 14h16M10 9v11M15 9v11" },
   master: { tone: "neutral", d: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" },
   general: { tone: "brand", d: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z" },
 };

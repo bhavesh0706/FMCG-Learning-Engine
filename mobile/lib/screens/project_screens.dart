@@ -652,6 +652,16 @@ class _ProjectDetailPageState extends State<ProjectDetailPage> {
           ),
         ),
       if (plans.isEmpty && !closed) Text('No survey plan yet.', style: TextStyle(color: AppColors.muted)),
+      // Admin: a team is allocated only once the Super Admin has kicked the project off (same as the web)
+      if (widget.admin && plan['can_allocate'] != true && plans.isNotEmpty)
+        Text(
+          str(plan['stage']) == 'ended'
+              ? 'This survey has ended: its teams are kept as they ran.'
+              : str(plan['stage']) == 'draft'
+                  ? 'You can allocate the team once the Super Admin kicks off this project.'
+                  : "Teams can't be changed for this project now.",
+          style: TextStyle(fontSize: 13, color: AppColors.muted),
+        ),
       if (!widget.admin && !live && !closed) ...[
         const SizedBox(height: 8),
         Panel(

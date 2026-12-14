@@ -14715,3 +14715,59 @@ code { background: #eef2f8; color: #1e3a5f; border: 1px solid #d7e0ec; border-ra
 .report-filter-row > .input, .report-filter-row .select-wrap { min-width: 240px; flex: 0 1 300px; }
 .report-filter-note { margin: 10px 0 0; font-size: 13.5px; }
 .report-filter-note.is-on { padding: 8px 12px; border-radius: 8px; background: #eef4fb; border: 1px solid #c9dcf0; color: #1e3a5f; }
+
+/* Overview: recipe versions stay lowercase inside Title Case titles; product sub-line and recipe code on one line */
+.no-caps { text-transform: none; }
+.cell-product .cell-sub-title { text-transform: capitalize; white-space: nowrap; }
+.data-table .recipe-code { white-space: nowrap; }
+
+
+/* Overview > Recently Added Products: fits the card width, no sideways scroll */
+.org-recent-table th, .org-recent-table td { padding-left: 10px; padding-right: 10px; }
+.org-recent-table th:first-child, .org-recent-table td:first-child { padding-left: 18px; }
+.org-recent-table th:last-child, .org-recent-table td:last-child { padding-right: 18px; }
+.org-recent-table .cell-product .cell-sub-title { font-size: 12.5px; }
+.org-recent-table .org-progress-cell { min-width: 64px; max-width: 96px; }
+.org-recent-table .org-rating-change { white-space: normal; }
+.org-recent-table .rating-caption { white-space: normal; max-width: 118px; line-height: 1.35; }
+.tl-text.is-title { text-transform: capitalize; }
+/* Update titles/details are title-cased in code (English rules), not by CSS */
+.tl .tl-title, .tl .tl-text.is-title { text-transform: none; }
+/* Product page: "its category is inactive" note with a button to the category */
+.category-off-note { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.category-off-note .btn { flex-shrink: 0; }
+
+/* KPI notes written in English case ("Out of 5"): keep them as written. */
+.h-stat.kpi-card .h-stat-note.no-caps { text-transform: none; }
+
+/* Import From Excel (Super Admin, Categories page): components/SetupImport.jsx */
+.catalog-head-actions .btn-excel-import { min-height: 40px; border-color: #1f7a4d; color: #1f7a4d; font-weight: 700; }
+.catalog-head-actions .btn-excel-import:hover { background: #e9f6ef; }
+.setup-steps { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 10px; }
+.setup-steps li {
+  display: grid; grid-template-columns: 32px 1fr; gap: 6px 12px; align-items: start;
+  padding: 12px 14px; border: 1px solid var(--line, #e3e8ef); border-radius: 12px; background: #fafcff;
+}
+.setup-steps p { margin: 2px 0 0; }
+.setup-steps li > .btn { grid-column: 2; justify-self: start; }
+.setup-error-sheet .data-table { table-layout: fixed; width: 100%; }
+.setup-error-sheet td { overflow-wrap: anywhere; }
+.setup-step-num {
+  width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--brand); color: #fff; font-weight: 700;
+}
+.setup-file-name { margin: 4px 0 10px; }
+.setup-errors { margin: 8px 0 12px; padding: 12px 14px; border: 1px solid #f1b8bf; border-radius: 12px; background: #fff6f7; }
+.setup-errors-head { margin: 0 0 8px; color: #8a1c2b; }
+.setup-error-sheet h4 { margin: 10px 0 6px; font-size: 14px; }
+.setup-error-sheet td:first-child, .setup-error-sheet th:first-child { width: 52px; }
+.setup-error-sheet td:nth-child(2), .setup-error-sheet th:nth-child(2) { width: 120px; }
+.setup-ok, .setup-done { margin: 8px 0 10px; padding: 10px 14px; border-radius: 10px; background: #e9f6ef; color: #1f5f3d; }
+.setup-counts { list-style: none; margin: 0 0 10px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 8px; }
+.setup-counts li { padding: 10px 12px; border: 1px solid var(--line, #e3e8ef); border-radius: 10px; display: flex; flex-direction: column; }
+.setup-counts strong { font-size: 22px; color: var(--brand); }
+.setup-counts span { font-size: 13px; color: var(--ink-2, #4a5568); }
+.setup-lists { display: grid; grid-template-columns: 1fr; gap: 12px; }
+.setup-lists h4 { margin: 4px 0 6px; font-size: 14px; }
+.setup-lists ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.setup-ready { margin-left: 8px; }

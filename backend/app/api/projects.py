@@ -636,7 +636,7 @@ def _project_checks(db: Session, project: Project, product: Optional[Product], d
               {"kind": "edit_project", "project_id": project.id, "section": "questions"}),
         _step("allocation", "Team allocated", bool(drafts) and not unallocated,
               "Every plan's responses are shared among its survey persons." if drafts and not unallocated else
-              ("The Admin allocates the team of " + ", ".join(f"“{p.name}”" for p in unallocated) + " (also after the survey starts)."
+              ("The Admin allocates the team of " + ", ".join(f"“{p.name}”" for p in unallocated) + " after kick-off."
                if unallocated else "Add a survey plan first."),
               project_action, optional=True),
     ]
@@ -901,7 +901,8 @@ def admin_team_todo(request: Request, db: Session = Depends(get_db)):
     for project in (db.query(Project).filter(Project.closed_at.is_(None), Project.setup_step.is_(None))
                     .order_by(Project.created_at.desc(), Project.id.desc())):
         state = _plans_state(db, project)
-        if state["stage"] not in ("draft", "live") or not state.get("can_edit") or not state["plans"]:
+        # only kicked-off projects: before kick-off the Admin can't allocate a team yet
+        if state["stage"] != "live" or not state.get("can_edit") or not state["plans"]:
             continue
         steps = [_plan_team_step(p) for p in state["plans"]]
         if all(s["done"] for s in steps):
@@ -939,5 +940,6 @@ def admin_project_plans(project_id: int, request: Request, db: Session = Depends
     collecting) with PUT /admin/action-plans/{plan_id}/members; nothing else here can be changed."""
     _admin(request)
     state = _plans_state(db, _get(db, project_id))
-    can_allocate = state["stage"] in ("draft", "live") and bool(state.get("can_edit"))
+    # The Admin allocates a team only once the Super Admin has kicked the project off (its survey is live)
+    can_allocate = state["stage"] == "live" and bool(state.get("can_edit"))
     return {**state, "can_allocate": can_allocate, "can_edit": False, "can_add_plans": False, "can_start": False}

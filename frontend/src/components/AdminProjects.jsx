@@ -177,7 +177,7 @@ function AdminProjectPage({ projectId, onBack }) {
       <Breadcrumb items={[{ label: "Projects", onClick: onBack }, { label: project.project_code }]} />
       <header className="home-head org-product-head">
         <div className="page-heading">
-          <p className="eyebrow">{project.project_code} · {project.category.name} · {project.version_label}</p>
+          <p className="eyebrow">{project.project_code} · {project.category.name} · <span className="no-caps">{project.version_label}</span></p>
           <h1 id="admin-project-title">
             {project.project_name}
             <span className={`status-chip ${STATUS_TONE[project.status]} project-status`}>{project.status_label}</span>
@@ -219,7 +219,9 @@ function AdminProjectPage({ projectId, onBack }) {
           ))}
         </div>
         {!plan.can_allocate && plan.plans.length > 0 && (
-          <p className="field-hint">{plan.stage === "ended" ? "This survey has ended: its teams are kept as they ran." : "Teams can't be changed for this project now."}</p>
+          <p className="field-hint">{plan.stage === "ended" ? "This survey has ended: its teams are kept as they ran."
+            : plan.stage === "draft" ? "You can allocate the team once the Super Admin kicks off this project."
+              : "Teams can't be changed for this project now."}</p>
         )}
       </section>
       {dialog && (

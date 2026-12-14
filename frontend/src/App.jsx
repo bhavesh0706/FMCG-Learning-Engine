@@ -2,7 +2,7 @@
 import { getSession, onSessionChange, refreshMe, signOut } from "./services/auth";
 import Breadcrumb from "./components/Breadcrumb";
 import { AllocateTeamSection } from "./components/RoleTodo";
-import { Component, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
 import {
   API_BASE_URL,
@@ -67,6 +67,7 @@ import KpiIcon from "./components/KpiIcon";
 import NavIcon from "./components/NavIcon";
 import { keepFix } from "./services/gps";
 import { startAnalysis, waitForAnalysis, announceDataChanged, DATA_CHANGED } from "./services/analysisApi";
+import { Pager, paginate, usePageSize } from "./components/Pager";
 import Select from "./components/Select";
 import { currentPath, navigate, replacePath, setHomePath, useRouteId } from "./services/navHistory";
 import ProtectedRecording from "./components/ProtectedRecording";
@@ -661,7 +662,7 @@ function OverallRatingCard({ rating, areas = 0 }) {
     <section className={`overall-rating-card tone-${ratingTone(value)}`}>
       <div className="overall-rating-score">
         <span className="overall-rating-number">{Math.max(0, Math.min(5, value)).toFixed(1)}</span>
-        <span className="overall-rating-outof">out of 5</span>
+        <span className="overall-rating-outof">Out of 5</span>
       </div>
       <div className="overall-rating-copy">
         <span className="overall-rating-label">Overall product rating</span>
@@ -1661,82 +1662,7 @@ function productState(p) {
 const STATE_LABEL = { feedback: "Has feedback", new: "No feedback yet", setup: "Needs questions" };
 const STATE_TONE = { feedback: "ok", new: "neutral", setup: "warn" };
 
-/* ---------- Table paging: "Rows per page" 10 / 20 / 50 / All ----------
-   Each table remembers its own choice on this device (localStorage), so a
-   person who picks 50 on Survey history keeps 50 there after a refresh. */
-const PAGE_SIZES = [10, 20, 50, 0]; // 0 = all rows on one page
-const DEFAULT_PAGE_SIZE = 20;
-
-function usePageSize(table) {
-  const key = `fmcg.pageSize.${table}`;
-  const [size, setSize] = useState(() => {
-    try {
-      const saved = localStorage.getItem(key);
-      return saved !== null && PAGE_SIZES.includes(Number(saved)) ? Number(saved) : DEFAULT_PAGE_SIZE;
-    } catch {
-      return DEFAULT_PAGE_SIZE;
-    }
-  });
-  const change = useCallback(
-    (next) => {
-      setSize(next);
-      try {
-        localStorage.setItem(key, String(next));
-      } catch {
-        // storage blocked: the choice lasts until the page is reloaded
-      }
-    },
-    [key]
-  );
-  return [size, change];
-}
-
-function paginate(rows, page, size) {
-  const per = size > 0 ? size : Math.max(rows.length, 1);
-  const pages = Math.max(1, Math.ceil(rows.length / per));
-  const current = Math.min(Math.max(page, 1), pages);
-  const start = (current - 1) * per;
-  return {
-    pages,
-    current,
-    pageRows: rows.slice(start, start + per),
-    from: rows.length ? start + 1 : 0,
-    to: Math.min(start + per, rows.length),
-  };
-}
-
-function Pager({ label, total, from, to, current, pages, pageSize, onPageSize, onPage, note = "" }) {
-  const sizeId = useId();
-  return (
-    <nav className="pager" aria-label={label}>
-      <span className="muted">
-        Showing {formatCount(from)}–{formatCount(to)} of {formatCount(total)}
-        {note}
-      </span>
-      <div className="pager-controls">
-        <div className="pager-size">
-          <label htmlFor={sizeId}>Rows per page</label>
-          <Select id={sizeId} className="select select-sm" value={pageSize} onChange={(e) => onPageSize(Number(e.target.value))}>
-            {PAGE_SIZES.map((n) => (
-              <option key={n} value={n}>{n > 0 ? n : "All"}</option>
-            ))}
-          </Select>
-        </div>
-        <div className="pager-buttons">
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => onPage(current - 1)} disabled={current <= 1}>
-            Previous
-          </button>
-          <span className="pager-page" aria-current="page">
-            Page {current} of {pages}
-          </span>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => onPage(current + 1)} disabled={current >= pages}>
-            Next
-          </button>
-        </div>
-      </div>
-    </nav>
-  );
-}
+/* Table paging ("Rows per page" 10 / 20 / 50 / All) lives in components/Pager.jsx. */
 
 const SORTS = {
   responses: { label: "Most responses", fn: (a, b) => b.responses_collected - a.responses_collected || a.name.localeCompare(b.name) },
@@ -3998,6 +3924,8 @@ function ClientSummary({ stats, narrative, n, report, product, forClient = false
   const cs = stats.client_summary || {};
   // Same sections as the downloaded PDF (services/consolidatedReportPdf.js).
   const sections = buildClientSections(stats, narrative, n);
+  // AI wording can start in lowercase ("reduce sugar…"): every sentence starts with a capital.
+  const cap = (t) => (typeof t === "string" ? t.replace(/(^\s*|[.!?]\s+)([a-z])/g, (m, a, b) => a + b.toUpperCase()) : t);
   const tagged = cs.preference || cs.price || cs.score || cs.improvement || cs.purchase_intent || cs.ease;
   const [busy, setBusy] = useState(false);
 
@@ -4048,21 +3976,21 @@ function ClientSummary({ stats, narrative, n, report, product, forClient = false
             {sec.points && (
               <ul className={`client-points${sec.points[0]?.tone === "concern" ? " is-concern" : ""}`}>
                 {sec.points.map((p, k) => (
-                  <li key={k}><strong>{p.text}</strong><span>{p.meta}</span></li>
+                  <li key={k}><strong>{cap(p.text)}</strong><span>{p.meta}</span></li>
                 ))}
               </ul>
             )}
-            {sec.text && <p className={sec.table ? "muted" : "client-text"}>{sec.text}</p>}
+            {sec.text && <p className={sec.table ? "muted" : "client-text"}>{cap(sec.text)}</p>}
             {(sec.list || []).length > 0 && (
               <>
                 <h5 className="client-subhead">Recommended actions</h5>
-                <ul className="client-actions">{sec.list.map((a, k) => <li key={k}>{a}</li>)}</ul>
+                <ul className="client-actions">{sec.list.map((a, k) => <li key={k}>{cap(a)}</li>)}</ul>
               </>
             )}
             {(sec.suggestions || []).length > 0 && (
               <>
                 <h5 className="client-subhead">Customers suggested</h5>
-                <ul className="client-actions is-quote">{sec.suggestions.map((a, k) => <li key={k}>{a}</li>)}</ul>
+                <ul className="client-actions is-quote">{sec.suggestions.map((a, k) => <li key={k}>{cap(a)}</li>)}</ul>
               </>
             )}
             {(sec.recipe || []).length > 0 && (
@@ -4073,13 +4001,13 @@ function ClientSummary({ stats, narrative, n, report, product, forClient = false
                       {r.where && <span className="recipe-rec-ingredient">{r.where}</span>}
                       <span className="count-badge">{r.meta}</span>
                     </div>
-                    <p className="recipe-rec-change">{r.change}</p>
+                    <p className="recipe-rec-change">{cap(r.change)}</p>
                     {r.reason && <p className="muted recipe-rec-reason">Because {r.reason}</p>}
                   </li>
                 ))}
               </ol>
             )}
-            {sec.note && <p className="client-note">{sec.note}</p>}
+            {sec.note && <p className="client-note">{cap(sec.note)}</p>}
           </section>
         ))}
         {/* An odd number of cards leaves half a row empty: the next card (Feedback themes) fills it. */}
@@ -4702,9 +4630,9 @@ function ProductFeedbackPage({ productId, initialRound = null, onBack, onOpenFee
             <span className="h-stat-label">Customer sentiment</span>
             <ToneBar counts={kpi.sentiment} />
             <div className="bar-legend">
-              <span><i className="dot dot-positive" />{kpi.sentiment.positive} positive</span>
-              <span><i className="dot dot-mixed" />{kpi.sentiment.mixed} mixed</span>
-              <span><i className="dot dot-negative" />{kpi.sentiment.negative} negative</span>
+              <span><i className="dot dot-positive" />{kpi.sentiment.positive} Positive</span>
+              <span><i className="dot dot-mixed" />{kpi.sentiment.mixed} Mixed</span>
+              <span><i className="dot dot-negative" />{kpi.sentiment.negative} Negative</span>
             </div>
           </div>
         </div>

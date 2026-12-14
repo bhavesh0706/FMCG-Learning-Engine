@@ -318,6 +318,20 @@ function dayLabel(iso) {
 
 /* The feed as a timeline: a coloured marker per kind on a line, the product as a tag,
    "New" on what came in since the last visit. `grouped`: under day headings. */
+/* English title case: main words capitalised; small words ("of", "by", "and"…) stay lowercase unless
+   they start the line; recipe versions ("v1") and units ("kg") are never capitalised. */
+const SMALL_WORDS = new Set(["a", "an", "the", "and", "or", "nor", "but", "of", "by", "to", "in", "on", "at", "for", "from", "with", "as", "per", "vs"]);
+const KEEP_LOWER = /^(?:v\d+|kg|g|mg|ml|l)[,.:;)]?$/;
+function keepVersions(text) {
+  return String(text || "").split(/(\s+)/).map((word, i) => {
+    if (!word.trim() || KEEP_LOWER.test(word)) return word;
+    const bare = word.toLowerCase().replace(/[^a-z]/g, "");
+    if (i > 0 && SMALL_WORDS.has(bare) && word === word.toLowerCase()) return word;
+    if (i > 0 && SMALL_WORDS.has(bare) && /^[A-Z][a-z]*$/.test(word)) return word.toLowerCase();
+    return word.replace(/^([^A-Za-z]*)([a-z])/, (m, pre, ch) => pre + ch.toUpperCase());
+  }).join("");
+}
+
 function UpdatesList({ items, grouped = false, compact = false }) {
   if (!items.length) {
     return (
@@ -349,8 +363,8 @@ function UpdatesList({ items, grouped = false, compact = false }) {
                     {u.unread && <span className="tl-new">New</span>}
                     <span className="tl-time">{ago(u.at)}</span>
                   </span>
-                  <strong className="tl-title">{u.title}</strong>
-                  {u.text && <span className="tl-text">{u.text}</span>}
+                  <strong className="tl-title">{keepVersions(u.title)}</strong>
+                  {u.text && <span className="tl-text is-title">{keepVersions(u.text)}</span>}
                   <span className="tl-foot">
                     {u.product_name && <span className="tl-product">{u.product_name}</span>}
                     <span className="tl-open">Open <Icon name="chevron" size={14} /></span>
@@ -661,7 +675,9 @@ function RatingCell({ product }) {
   const prev = product.previous_round;
   const label = (n, v) => `Survey ${n}${v ? ` (v${v})` : ""}`;
   // The survey just before the current one -> the current survey.
-  const caption = prev ? `${label(prev.number, prev.recipe_version)} → ${label(r.number, r.recipe_version)}` : "";
+  const caption = !prev ? ""
+    : prev.recipe_version && r.recipe_version ? `v${prev.recipe_version} → v${r.recipe_version}`
+      : `${label(prev.number, prev.recipe_version)} → ${label(r.number, r.recipe_version)}`;
   return (
     <span className="org-rating-change" title={caption}>
       {one(product.previous_rating)} → <strong className={up ? "delta-up" : "delta-down"}>{one(r.rating)}</strong>
@@ -693,7 +709,7 @@ function RecipeCodeDialog({ product, onClose }) {
   return (
     <Modal icon="recipe" size="wide" onClose={onClose}
       title={`${code || "Recipe"} · ${product.name}`}
-      subtitle={d ? `Recipe v${d.latest_version ?? product.recipe?.version ?? "—"}${batchLabel(recipe) ? ` · batch ${batchLabel(recipe)}` : ""}`
+      subtitle={d ? `Recipe v${d.latest_version ?? product.recipe?.version ?? "—"}${batchLabel(recipe) ? ` · Batch ${batchLabel(recipe)}` : ""}`
         + `${product.recipe?.by_name ? ` · saved by ${product.recipe.by_name}` : ""}${product.recipe?.at ? ` · ${fmtDate(product.recipe.at)}` : ""}` : null}
       footer={
         <>
@@ -795,7 +811,7 @@ function SetupSection() {
                 <div>
                   <span className="rank-badge" aria-hidden="true">{i + 1}</span>
                   <strong>{it.product.name}</strong>
-                  <span className="muted small"> · {it.category.name} · recipe v{it.version}{it.project ? ` · ${it.project.code} ${it.project.name}` : ""}</span>
+                  <span className="muted small"> · {it.category.name} · Recipe v{it.version}{it.project ? ` · ${it.project.code} ${it.project.name}` : ""}</span>
                 </div>
                 <span className={`status-chip ${it.status === "Ready to kick off" ? "is-ok" : "is-warn"}`}>{it.status}</span>
               </div>
@@ -939,7 +955,6 @@ function OverviewPage() {
           <div className="org-panel-head">
             <div>
               <h2 id="org-products-title">Recently added products</h2>
-              <p className="muted small org-panel-sub">The {products.length || 5} newest, latest first</p>
             </div>
             <button type="button" className="link-btn" onClick={() => go("products")}>All products <Icon name="chevron" /></button>
           </div>
@@ -947,7 +962,7 @@ function OverviewPage() {
             <p className="muted org-panel-empty">No products yet. Your ione account manager adds them.</p>
           ) : (
             <div className="table-wrap">
-              <table className="data-table">
+              <table className="data-table org-recent-table">
                 <thead>
                   <tr>
                     <th scope="col">Product</th>
@@ -963,7 +978,7 @@ function OverviewPage() {
                       <td>
                         <div className="cell-product">
                           <button type="button" className="row-link" onClick={(e) => { e.stopPropagation(); go(`products/${p.id}`); }}>{p.name}</button>
-                          <span>{p.category_name}{p.created_at ? ` · added ${ago(p.created_at)}` : ""}</span>
+                          <span className="cell-sub-title">{p.category_name}{p.created_at ? ` · Added ${ago(p.created_at)}` : ""}</span>
                         </div>
                       </td>
                       <td>
@@ -1099,7 +1114,7 @@ function ProductsPage() {
   useEffect(() => {
     let alive = true;
     listProducts(undefined, true)
-      .then((d) => alive && setInactive((d?.products || d || []).filter((p) => !p.is_active)))
+      .then((d) => alive && setInactive((d?.products || d || []).filter((p) => !p.is_active || p.category_active === false)))
       .catch(() => alive && setInactive([]));
     return () => { alive = false; };
   }, []);
@@ -1109,6 +1124,15 @@ function ProductsPage() {
   const categoryNames = useMemo(
     () => [...new Set([...products, ...(inactive || [])].map((p) => p.category_name).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
     [products, inactive],
+  );
+  // categories switched off on the Categories page: marked "(Inactive)" here too, listed last
+  const inactiveCats = useMemo(
+    () => new Set([...products, ...(inactive || [])].filter((p) => p.category_active === false).map((p) => p.category_name)),
+    [products, inactive],
+  );
+  const categoryOptions = useMemo(
+    () => [...categoryNames].sort((a, b) => Number(inactiveCats.has(a)) - Number(inactiveCats.has(b))),
+    [categoryNames, inactiveCats],
   );
   const matches = useCallback((p) => {
     const query = q.trim().toLowerCase();
@@ -1138,7 +1162,9 @@ function ProductsPage() {
         <input type="search" className="search" placeholder="Search products or product codes" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search products" />
         <Select className="input toolbar-select" value={cat} aria-label="Category" title="Category" onChange={(e) => setCat(e.target.value)}>
           <option value="">All Categories</option>
-          {categoryNames.map((n) => <option key={n} value={n}>{n}</option>)}
+          {categoryOptions.map((n) => (
+            <option key={n} value={n} className={inactiveCats.has(n) ? "is-inactive-option" : ""}>{inactiveCats.has(n) ? `${n} (Inactive)` : n}</option>
+          ))}
         </Select>
         <Select className="input toolbar-select" value={filter} aria-label="Product status" title="Product status" onChange={(e) => setFilter(e.target.value)}>
           {FILTERS.map(([key, label, test]) => (
@@ -1157,12 +1183,14 @@ function ProductsPage() {
             {inactiveVisible
               .map((p) => (
                 <button key={p.id} type="button" className="panel org-card is-inactive" onClick={() => go(`catalog/product/${p.id}`)}
-                  title="Open the product to reactivate it">
+                  title={p.is_active && p.category_active === false ? `The ${p.category_name} category is inactive` : "Open the product to reactivate it"}>
                   <span className="eyebrow">{p.category_name || "Product"}</span>
                   <strong className="org-card-name">{p.name}</strong>
-                  <span className="round-chip">Inactive</span>
+                  <span className="round-chip">{p.is_active && p.category_active === false ? "Category Inactive" : "Inactive"}</span>
                   <span className="muted small">{p.sku || "No product code"}</span>
-                  <span className="org-card-open">Open to reactivate <Icon name="chevron" /></span>
+                  <span className="org-card-open">
+                    {p.is_active && p.category_active === false ? `Reactivate the ${p.category_name} category to use it` : "Open to reactivate"} <Icon name="chevron" />
+                  </span>
                 </button>
               ))}
           </div>
@@ -1184,7 +1212,7 @@ function ProductsPage() {
                 {r ? (
                   <>
                     <Progress done={r.done} target={r.target} />
-                    <span className="muted small">{r.done} of {r.target} consumers · Recipe v{r.recipe_version ?? "—"}</span>
+                    <span className="muted small">{r.done} of {r.target} {r.target === 1 ? "Consumer" : "Consumers"} · Recipe v{r.recipe_version ?? "—"}</span>
                   </>
                 ) : (
                   <span className="muted small">Waiting for the first survey</span>
@@ -1193,7 +1221,7 @@ function ProductsPage() {
                   {r?.rating != null ? (
                     <>Rating <strong className="org-ink">{one(r.rating)}</strong> <Stars value={r.rating} /></>
                   ) : p.recipe ? (
-                    `Recipe v${p.recipe.version} ready`
+                    `Recipe v${p.recipe.version} Ready`
                   ) : (
                     "No recipe yet"
                   )}
@@ -1390,7 +1418,7 @@ function ProductPage({ productId, tab, round, ReportView, project = null, onProj
       ]} />
       <header className="home-head org-product-head">
         <div className="page-heading">
-          <p className="eyebrow">{project ? `${project.project_code} · ${product.category_name} · ${project.version_label}` : product.category_name}</p>
+          <p className="eyebrow">{project ? <>{project.project_code} · {product.category_name} · <span className="no-caps">{project.version_label}</span></> : product.category_name}</p>
           <h1 id="org-product-title">
             {project ? project.project_name : product.name}
             {project && <span className={`status-chip ${PROJECT_STATUS_TONE[project.status]} project-status`}>{project.status_label}</span>}
@@ -1514,7 +1542,7 @@ function ProjectsPage() {
           <h1 id="projects-title">Projects</h1>
         </div>
         {canDo("fmcg.sa.projects.create") && (
-          <button type="button" className="btn btn-primary" onClick={() => go("projects/new")}>Add project</button>
+          <button type="button" className="btn btn-primary" onClick={() => go("projects/new")}>+ Add project</button>
         )}
       </header>
       <div className="home-stats project-kpis">
@@ -1570,17 +1598,17 @@ function ProjectsPage() {
                       <td>
                         <span className={`pv-chip${p.is_latest_version ? " is-latest" : ""}`}
                           title={p.is_latest_version ? "The product's latest version" : `Older version: the latest is v${p.latest_version}`}>
-                          {p.version_label}
+                          <span className="no-caps">{p.version_label}</span>
                         </span>
                       </td>
                       <td><span className={`status-chip ${PROJECT_STATUS_TONE[p.status]}`}>{p.status_label}</span></td>
                       <td>
                         {p.live_round ? (
                           <span className="round-chip is-live">Survey {p.live_round.number} · {p.live_round.done} of {p.live_round.target}</span>
-                        ) : p.rounds ? <span className="muted">{plural(p.rounds, "survey")} done</span> : <span className="muted">Not started</span>}
+                        ) : p.rounds ? <span className="muted">{p.rounds} {p.rounds === 1 ? "Survey" : "Surveys"} Done</span> : <span className="muted">Not started</span>}
                       </td>
                       <td className="col-category">
-                        <div className="cell-product"><strong>{fmtDate(p.created_at)}</strong><span>{p.created_by || ""}</span></div>
+                        <div className="cell-product"><strong>{fmtDate(p.created_at)}</strong></div>
                       </td>
                     </tr>
                   ))}
@@ -1826,7 +1854,7 @@ function AddProjectPage({ prefill = null, resumeId = null }) {
                 : "Add at least one plan: how many consumers and when."}</p>
             </div>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => setPlanOpen(true)}
-              disabled={planned >= Number(form.total_target)}>Add survey plan</button>
+              disabled={planned >= Number(form.total_target)}>+ Add survey plan</button>
           </div>
           {plans.length === 0 ? <p className="muted">No survey plan yet.</p> : (
             <div className="ap-grid">
@@ -1992,10 +2020,10 @@ function ProductOverview({ summary, chosen }) {
           <dd>
             {r.has_recipe ? (
               <>
-                <span>{plural(r.ingredient_count, "ingredient")} · {plural(r.steps, "step")}{batchLabel(r) ? ` · batch ${batchLabel(r)}` : ""}</span>
+                <span>{plural(r.ingredient_count, "Ingredient")} · {plural(r.steps, "Step")}{batchLabel(r) ? ` · Batch ${batchLabel(r)}` : ""}</span>
                 <MoreList items={r.ingredients} show={6} keyOf={(i) => i.name}
                   render={(i) => <>{i.name}{i.amount ? <span className="muted"> · {i.amount}</span> : null}</>} />
-                {r.saved_at && <span className="muted small">Saved {fmtDate(r.saved_at)}{r.saved_by ? ` by ${r.saved_by}` : ""}{r.changes.length ? ` · ${r.changes[0]}` : ""}</span>}
+                {r.saved_at && <span className="muted small">Saved {fmtDate(r.saved_at)}{r.saved_by ? ` by ${r.saved_by}` : ""}{r.changes.length ? <> · {keepVersions(r.changes[0])}</> : ""}</span>}
               </>
             ) : <span className="muted">No recipe yet: add it before the survey starts.</span>}
           </dd>
@@ -2237,7 +2265,7 @@ function ProjectPage({ projectId }) {
       <Breadcrumb items={[{ label: "Projects", onClick: () => go("projects") }, { label: project.project_code }]} />
       <header className="home-head org-product-head">
         <div className="page-heading">
-          <p className="eyebrow">{project.project_code} · {project.category.name} · {project.version_label}</p>
+          <p className="eyebrow">{project.project_code} · {project.category.name} · <span className="no-caps">{project.version_label}</span></p>
           <h1 id="project-title">
             {project.project_name}
             <span className={`status-chip ${PROJECT_STATUS_TONE[project.status]} project-status`}>{project.status_label}</span>
@@ -2302,7 +2330,7 @@ function ProjectPage({ projectId }) {
                 <button type="button" className="btn btn-primary btn-sm" onClick={() => setDialog({ type: "plan" })}
                   disabled={room != null && limitFor(null) === 0}
                   title={room != null && limitFor(null) === 0 ? "The response target is used up: raise it first" : ""}>
-                  Add survey plan
+                  + Add survey plan
                 </button>
               )}
             </span>
@@ -2543,7 +2571,7 @@ function ReportTab({ product, rounds, round, ReportView }) {
           <KpiIcon name="rating" />
           <span className="h-stat-label">Average rating</span>
           <span className="h-stat-value h-stat-rating">{one(shown.overall_rating)} <Stars value={shown.overall_rating} /></span>
-          <span className="h-stat-note">{filter ? `Out Of 5 · ${filter.label}: ${filter.value}` : "out of 5"}</span>
+          <span className="h-stat-note no-caps">{filter ? `Out of 5 · ${filter.label}: ${filter.value}` : "Out of 5"}</span>
         </div>
         <div className="h-stat h-stat-wide kpi-card tone-teal">
           <KpiIcon name="sentiment" />
@@ -2554,9 +2582,9 @@ function ReportTab({ product, rounds, round, ReportView }) {
             <span className="mix-negative" style={{ width: width(mix.negative || 0) }} />
           </div>
           <div className="bar-legend">
-            <span><i className="dot dot-positive" />{mix.positive || 0} positive</span>
-            <span><i className="dot dot-mixed" />{mix.mixed || 0} mixed</span>
-            <span><i className="dot dot-negative" />{mix.negative || 0} negative</span>
+            <span><i className="dot dot-positive" />{mix.positive || 0} Positive</span>
+            <span><i className="dot dot-mixed" />{mix.mixed || 0} Mixed</span>
+            <span><i className="dot dot-negative" />{mix.negative || 0} Negative</span>
           </div>
         </div>
       </div>
@@ -2567,7 +2595,7 @@ function ReportTab({ product, rounds, round, ReportView }) {
             {(updating || r.status === "live") && <span className="status-chip is-act report-updating-chip">Updating with the latest responses…</span>}
           </strong>
           <span>
-            Recipe v{r.recipe_version ?? "—"} · {filter ? `${shown.response_count} of ${filter.of} consumers in this group` : `${r.done} of ${r.target} consumers${r.status === "live" ? " so far" : ""}`} · updated {ago(report.generated_at)}.
+            Recipe v{r.recipe_version ?? "—"} · {filter ? `${shown.response_count} of ${filter.of} Consumers in This Group` : `${r.done} of ${r.target} Consumers${r.status === "live" ? " So Far" : ""}`} · Updated {ago(report.generated_at)}.
             {r.status === "live" ? " It updates by itself as new responses are analyzed." : ""}
           </span>
         </div>
@@ -2667,7 +2695,9 @@ function QuestionsSection({ product, onNotice }) {
 /* ---------------- Rounds ---------------- */
 
 function starter(r) {
-  return r.started_by_role === "client" ? "you" : r.started_by_name;
+  if (r.started_by_role === "client") return "you";
+  // "Research team" is a group label, not a person's name: written in the sentence's lowercase.
+  return r.started_by_name === "Research team" ? "research team" : r.started_by_name;
 }
 
 function RoundsSection({ product, detail, onStart, onChanged, onNotice, base = `products/${product.id}` }) {
@@ -2735,7 +2765,7 @@ function RoundsSection({ product, detail, onStart, onChanged, onNotice, base = `
       <header className="runs-head">
         <div>
           <h2 className="runs-title"><SectionIcon name="history" />Survey runs</h2>
-          <p className="muted small">Every survey of {product.name}, newest first: its recipe, progress and result.</p>
+          <p className="muted small">Every survey of {product.name}, Newest First: Its Recipe, Progress and Result.</p>
         </div>
       </header>
       <ol className="org-timeline">
@@ -2748,15 +2778,15 @@ function RoundsSection({ product, detail, onStart, onChanged, onNotice, base = `
                 <span className={`round-chip${r.status === "live" ? " is-live" : ""}`}>
                   {r.status === "live" ? "collecting" : r.closed_reason === "ended" ? "ended early" : "completed"}
                 </span>
-                <span className="status-chip is-neutral">Recipe v{r.recipe_version ?? "—"}</span>
+                <span className="status-chip is-neutral no-caps">Recipe v{r.recipe_version ?? "—"}</span>
                 {r.project && (
                   <button type="button" className="status-chip is-neutral chip-link" onClick={() => go(`projects/${r.project.id}`)}
                     title={r.project.name}>{r.project.code}</button>
                 )}
               </div>
               <p className="muted small">
-                {fmtDate(r.started_at)} – {r.closed_at ? fmtDate(r.closed_at) : "now"}
-                {r.due_date ? ` · ends ${fmtDate(r.due_date)}` : ""} · started by {starter(r)}
+                {fmtDate(r.started_at)} – {r.closed_at ? fmtDate(r.closed_at) : "Now"}
+                {r.due_date ? ` · Ends ${fmtDate(r.due_date)}` : ""} · Started by {starter(r)}
               </p>
               <div className="run-stats">
                 <div><span>Submitted</span><strong>{r.done}</strong></div>
@@ -2764,7 +2794,7 @@ function RoundsSection({ product, detail, onStart, onChanged, onNotice, base = `
                 <div><span>Remaining</span><strong>{Math.max((r.target || 0) - (r.done || 0), 0)}</strong></div>
                 <div className="is-rating"><span>Rating</span><strong>{r.rating != null ? `${one(r.rating)}★` : "—"}</strong></div>
                 <div className="run-progress">
-                  <span>{r.target ? Math.round((100 * (r.done || 0)) / r.target) : 0}% of target</span>
+                  <span>{r.target ? Math.round((100 * (r.done || 0)) / r.target) : 0}% of Target</span>
                   <Progress done={r.done} target={r.target} />
                 </div>
               </div>

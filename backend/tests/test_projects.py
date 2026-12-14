@@ -303,9 +303,9 @@ def test_a_completed_survey_reopens_for_any_target_above_what_it_collected(clien
     [v1] = _projects(db, pid)
     client.put(f"/org/projects/{v1.id}/target", headers=auth(org), json={"total_target": 5})
     plan = client.post(f"/org/projects/{v1.id}/plans", headers=auth(org), json={**PLAN_DATES, **PLAN, "target": 5, "cities": []}).json()["plans"][0]
+    assert client.post(f"/org/projects/{v1.id}/start", headers=auth(org), json={"due_date": survey_end(client, auth(org), v1.id)}).status_code == 200
     client.put(f"/admin/action-plans/{plan['id']}/members", headers=auth(make_user(db, role="admin")),
                json={"members": [{"user_id": alice.id, "target": 5}]})
-    assert client.post(f"/org/projects/{v1.id}/start", headers=auth(org), json={"due_date": survey_end(client, auth(org), v1.id)}).status_code == 200
     product = db.get(Product, pid)
     for _ in range(3):  # 3 consumers answer, then the survey is ended early
         rid = client.post("/surveys/respondents", headers=auth(alice), json={"name": "Customer", "consent_given": True, "location": "Sector 18"}).json()["id"]
@@ -394,10 +394,14 @@ def test_admins_see_projects_read_only_and_allocate_the_team_there(client, db, a
 
     plan_id = client.post(f"/org/projects/{proj}/plans", headers=auth(org), json={**PLAN_DATES, **PLAN, "cities": []}).json()["plans"][0]["id"]
     plans = client.get(f"/admin/projects/{proj}/plans", headers=auth(admin)).json()
-    assert plans["can_allocate"] is True and plans["can_edit"] is False and plans["can_start"] is False
+    # before kick-off the Admin sees the plans but can't allocate yet
+    assert plans["can_allocate"] is False and plans["can_edit"] is False and plans["can_start"] is False
+    early = client.put(f"/admin/action-plans/{plan_id}/members", headers=auth(admin), json={"members": [{"user_id": alice.id}]})
+    assert early.status_code == 409 and "kicked off" in early.json()["detail"]
+    assert client.post(f"/org/projects/{proj}/start", headers=auth(org), json={}).status_code == 200
+    assert client.get(f"/admin/projects/{proj}/plans", headers=auth(admin)).json()["can_allocate"] is True
     r = client.put(f"/admin/action-plans/{plan_id}/members", headers=auth(admin), json={"members": [{"user_id": alice.id}]})
     assert r.status_code == 200
-    assert start_project(client, db, proj, auth(org), {}).status_code == 200
     db.expire_all()
     assert db.query(ProductAssignment).filter_by(product_id=pid, user_id=alice.id).count() == 1, "the plan's team surveys it"
     # The old per-product assignment can't change a survey that has plans.
@@ -446,6 +450,8 @@ def test_the_admin_shares_the_target_among_the_team_and_nobody_exceeds_their_sha
     plan = client.post(f"/org/projects/{proj}/plans", headers=auth(org), json={**PLAN_DATES, **PLAN, "target": 3, "cities": []}).json()["plans"][0]
     ishaan, suresh = make_user(db, name=_unique("Ishaan ")), make_user(db, name=_unique("Suresh "))
     url = f"/admin/action-plans/{plan['id']}/members"
+    # The Super Admin kicks off first (fewer planned than the total, 3 of 4, may start); then the Admin allocates
+    assert client.post(f"/org/projects/{proj}/start", headers=auth(org), json={"due_date": survey_end(client, auth(org), proj)}).status_code == 200
 
     for bad in ([{"user_id": ishaan.id, "target": 3}, {"user_id": suresh.id, "target": 1}],   # 4 > 3
                 [{"user_id": ishaan.id, "target": 2.5}], [{"user_id": ishaan.id, "target": 0}], [{"user_id": ishaan.id, "target": -1}]):
@@ -454,15 +460,12 @@ def test_the_admin_shares_the_target_among_the_team_and_nobody_exceeds_their_sha
     state = client.get(f"/org/projects/{proj}/plans", headers=auth(org)).json()
     assert state["plans"][0]["unallocated"] == 1 and state["plans"][0]["needs_allocation"] is True
     client.put(url, headers=auth(admin), json={"members": [{"user_id": ishaan.id, "target": 2}, {"user_id": suresh.id, "target": 1}]})
-    state = client.get(f"/org/projects/{proj}/plans", headers=auth(org)).json()
-    assert state["can_start"] is True and state["planned"] == 3, "fewer planned than the total (4) may start"
     client.put(f"/action-plans/{plan['id']}", headers=auth(org), json={**PLAN_DATES, **PLAN, "target": 4, "cities": []})
     assert db.query(Notification).filter_by(user_id=admin.id, kind="allocation_needed").count() >= 1, "Admin told to reallocate"
     client.put(url, headers=auth(admin), json={"members": [{"user_id": ishaan.id, "target": 3}, {"user_id": suresh.id, "target": 1}]})
     # The team is allocated: the Super Admin can only increase the plan's responses, never lower them.
     lower = client.put(f"/action-plans/{plan['id']}", headers=auth(org), json={**PLAN_DATES, **PLAN, "target": 3, "cities": []})
     assert lower.status_code == 409 and "can't go below 4 responses" in lower.json()["detail"]
-    assert client.post(f"/org/projects/{proj}/start", headers=auth(org), json={"due_date": survey_end(client, auth(org), proj)}).status_code == 200
 
     hist = client.get(f"/admin/action-plans/{plan['id']}/allocation-history", headers=auth(admin)).json()["history"]
     assert {(h["old"], h["new"]) for h in hist} >= {(None, 2), (2, 3), (None, 1)} and all(h["by"] for h in hist)
@@ -503,11 +506,11 @@ def test_ending_a_project_ends_its_survey_and_survey_persons_are_told_their_shar
     [v1] = _projects(db, pid)
     client.put(f"/org/projects/{v1.id}/target", headers=auth(org), json={"total_target": 4})
     plan = client.post(f"/org/projects/{v1.id}/plans", headers=auth(org), json={**PLAN_DATES, **PLAN, "target": 4, "cities": []}).json()["plans"][0]
+    assert client.post(f"/org/projects/{v1.id}/start", headers=auth(org), json={"due_date": survey_end(client, auth(org), v1.id)}).status_code == 200
     for _ in range(2):  # saving the same share twice notifies once
         client.put(f"/admin/action-plans/{plan['id']}/members", headers=auth(admin), json={"members": [{"user_id": alice.id, "target": 4}]})
     notes = db.query(Notification).filter_by(user_id=alice.id, kind="plan_assigned").all()
     assert len(notes) == 1 and notes[0].data["target"] == 4 and notes[0].data["project_id"] == v1.id
-    assert client.post(f"/org/projects/{v1.id}/start", headers=auth(org), json={"due_date": survey_end(client, auth(org), v1.id)}).status_code == 200
     state = client.get(f"/org/projects/{v1.id}/plans", headers=auth(org)).json()
     assert state["submitted"] == 0 and state["remaining"] == 4 and state["can_end"] is True
 

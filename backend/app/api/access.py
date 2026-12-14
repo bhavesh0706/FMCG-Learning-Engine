@@ -135,6 +135,9 @@ CLIENT_ALLOWED = [
     ({"GET"}, r"^/recordings/\d+/history$"),
     ({"POST"}, r"^/auth/(logout-all|change-password|me/password-code)$"),
     (None, r"^/org(/|$)"),
+    # Excel bulk setup (template, check, error file, import): only the Super Admin (api/setup_import.py)
+    ({"GET"}, r"^/org/setup-import/template$"),
+    ({"POST"}, r"^/org/setup-import(/(check|errors))?$"),
     ({"GET", "PUT"}, r"^/products/\d+/recipe$"),
     ({"GET"}, r"^/products/\d+/recipe/versions$"),
     ({"GET", "PUT"}, r"^/products/\d+/approved-ingredients$"),
