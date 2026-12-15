@@ -701,7 +701,7 @@ class _OrgSurveySheetState extends State<_OrgSurveySheet> {
 
 const _ruleKinds = {
   'required_ingredient': 'Must contain an ingredient',
-  'ingredient_share': 'Ingredient Usage % between',
+  'ingredient_share': 'Ingredient Usage % of the Batch',
   'ingredient_cost_per_kg': 'Ingredient Cost per KG at most',
   'max_cost_per_kg': 'Recipe cost per kg at most (whole recipe)',
   'costs_complete': 'Every ingredient has a Cost per KG',

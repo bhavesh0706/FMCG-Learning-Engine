@@ -974,6 +974,53 @@ def transcribe_multilingual(audio_path, language: Optional[str] = None) -> dict:
     }
 
 
+# Indian-language letters (Devanagari) or Urdu letters inside a transcript Whisper wrote as English.
+_OTHER_SCRIPT = re.compile(r"[\u0900-\u097F\u0600-\u06FF]")
+
+
+def redo_mixed_language(audio_path, result: dict) -> dict:
+    """Answer By Voice: a recording detected as English (the survey person reads the questions in
+    English) whose answers were spoken in Hindi comes back in mixed Hindi / Urdu letters and is
+    never translated. Each such part is heard again as Hindi and translated to English on this
+    machine: a translation model if installed, else Whisper's own translation. Never the language
+    model (no AI tokens). Other recordings are returned as they are."""
+    if MERGE_INTO.get(result.get("language"), result.get("language")) != "en":
+        return result
+    original = [dict(s) for s in result.get("original_transcript") or []]
+    redo = [i for i, s in enumerate(original) if _OTHER_SCRIPT.search(s.get("text") or "")]
+    if not redo:
+        return result
+    english = [dict(s) for s in result.get("english_transcript") or []]
+    if len(english) != len(original):
+        english = [dict(s) for s in original]
+    audio = _load(audio_path)
+
+    def joined(parts):
+        return " ".join(str(p.get("text") or "").strip() for p in parts or []).strip()
+
+    for i in redo:
+        seg = original[i]
+        piece = audio[int(max(0.0, seg["start"] - 0.2) * SAMPLE_RATE):int((seg["end"] + 0.2) * SAMPLE_RATE)]
+        try:
+            native = _run(piece, "hi", "transcribe", False)
+            words = None
+            if native:
+                translated = translate_segments(native, "hi")
+                if translated is not None and translated[0]:
+                    words = joined(translated[0])
+            if not words:
+                words = joined(_run(piece, "hi", "translate", False))
+        except Exception as e:  # a repair must never break the transcript
+            print(f"Re-hearing {seg['start']:.2f}-{seg['end']:.2f}s as Hindi failed: {e}")
+            continue
+        if native and joined(native):
+            original[i]["text"] = joined(native)
+        if words:
+            english[i]["text"] = words
+            print(f"Heard {seg['start']:06.2f}-{seg['end']:06.2f}s again as Hindi -> {words}")
+    return {**result, "original_transcript": original, "english_transcript": english}
+
+
 def transcribe(audio_path, language: Optional[str] = None) -> list[dict]:
     """
     Backward compatible: same return type as before, a list of

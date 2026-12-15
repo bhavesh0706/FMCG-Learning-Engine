@@ -105,7 +105,44 @@ def visible_product_ids(db: Session, user) -> Optional[Set[int]]:
     rounds = live_rounds(db)
     active = {pid for (pid,) in db.query(Product.id).filter(Product.is_active == 1)}
     people = _people_by_round(db, [r.id for r in rounds.values()])
-    return {pid for pid, r in rounds.items() if pid in active and user.id in people.get(r.id, set())}
+    mine = {pid for pid, r in rounds.items() if pid in active and user.id in people.get(r.id, set())}
+    # An Admin rejected one of their feedbacks and asked for a retake: that product stays open to them
+    # (even after its survey ended) until the feedback is taken again.
+    return mine | {pid for pid in retake_rounds(db, user.id) if pid in active}
+
+
+def retake_rounds(db: Session, user_id: int) -> dict:
+    """{product_id: SurveyRound} where an Admin rejected this person's feedback and asked them to take
+    it again (retake_requested = 1, set back to 2 once the new feedback is submitted)."""
+    from app.database.models import SurveyResponse
+
+    rows = (db.query(SurveyResponse.product_id, SurveyResponse.round_id)
+            .filter(SurveyResponse.user_id == user_id, SurveyResponse.status == "rejected",
+                    SurveyResponse.retake_requested == 1, SurveyResponse.round_id.isnot(None))
+            .order_by(SurveyResponse.rejected_at).all())
+    out: dict = {}
+    for pid, rid in rows:
+        if pid not in out:
+            r = db.get(SurveyRound, rid)
+            if r is not None:
+                out[pid] = r
+    return out
+
+
+def retake_done(db: Session, response) -> None:
+    """A submitted feedback answers the oldest retake asked of its survey person in that survey."""
+    from app.database.models import SurveyResponse
+
+    if not response.user_id or not response.round_id:
+        return
+    asked = (db.query(SurveyResponse)
+             .filter(SurveyResponse.user_id == response.user_id, SurveyResponse.round_id == response.round_id,
+                     SurveyResponse.status == "rejected", SurveyResponse.retake_requested == 1,
+                     SurveyResponse.id != response.id)
+             .order_by(SurveyResponse.rejected_at).first())
+    if asked is not None:
+        asked.retake_requested = 2
+        db.commit()
 
 
 def hidden_product_ids(db: Session, user) -> Set[int]:
@@ -117,6 +154,12 @@ def hidden_product_ids(db: Session, user) -> Set[int]:
 
 
 def round_for_survey(db: Session, user, product_id: int) -> Optional[SurveyRound]:
+    """The round a new survey goes into (see _round_for_survey), or the survey of a feedback an Admin
+    asked this person to take again."""
+    return _round_for_survey(db, user, product_id) or _retake_round(db, user, product_id)
+
+
+def _round_for_survey(db: Session, user, product_id: int) -> Optional[SurveyRound]:
     """
     The round a new survey by this person goes into, or None when they may not
     survey the product: its current round (see current_rounds), if they may survey
@@ -141,6 +184,12 @@ def round_for_survey(db: Session, user, product_id: int) -> Optional[SurveyRound
     if user.id in assigned:
         return current
     return None  # only survey persons assigned to the product's survey (by their Admin) may survey it
+
+
+def _retake_round(db: Session, user, product_id: int) -> Optional[SurveyRound]:
+    if user is None or role_of(user) in ("client", "admin") or not getattr(user, "is_active", 1):
+        return None
+    return retake_rounds(db, user.id).get(int(product_id))
 
 
 def can_survey(db: Session, user, product_id: int) -> bool:

@@ -5,6 +5,7 @@ import {
   forgetAccount,
   getSetupStatus,
   recentAccounts,
+  demoPassword,
   requestPasswordCode,
   resetPassword,
   resetPasswordSimple,
@@ -281,6 +282,7 @@ export default function LoginPage({ apiBase, onSignedIn }) {
   const [resetMode, setResetMode] = useState("email"); // "simple" outside production (server decides)
   const firstField = useRef(null);
   const passwordField = useRef(null);
+  const signInButton = useRef(null);
   const [recent, setRecent] = useState(recentAccounts);
   // No "Signing in as" choice: the account's role on the server decides the screens.
   // `role` (the last account that signed in on this device) only picks the left panel.
@@ -297,9 +299,11 @@ export default function LoginPage({ apiBase, onSignedIn }) {
   const pickAccount = (a) => {
     if (ROLE_FROM_LABEL[a.role]) chooseRole(ROLE_FROM_LABEL[a.role]);
     setIdentifier(a.identifier);
-    setPassword("");
+    // demo mode (development server): the account's password is filled in too
+    const kept = demoPassword(a.identifier);
+    setPassword(kept);
     setError("");
-    setTimeout(() => passwordField.current?.focus(), 0);
+    setTimeout(() => (kept ? signInButton.current : passwordField.current)?.focus(), 0);
   };
 
   // The browser tab names the sign-in page, not the page used before signing out.
@@ -471,7 +475,7 @@ export default function LoginPage({ apiBase, onSignedIn }) {
 
               {error && <p className="login-error" role="alert">{error}</p>}
 
-              <button type="submit" className="login-submit" disabled={busy}>
+              <button ref={signInButton} type="submit" className="login-submit" disabled={busy}>
                 {busy ? <span className="spinner login-spinner" aria-hidden="true" /> : null}
                 {busy ? (setup ? "Creating…" : "Signing in…") : setup ? "Create admin account" : "Sign in"}
               </button>

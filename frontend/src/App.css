@@ -14764,10 +14764,16 @@ code { background: #eef2f8; color: #1e3a5f; border: 1px solid #d7e0ec; border-ra
 .setup-error-sheet td:nth-child(2), .setup-error-sheet th:nth-child(2) { width: 120px; }
 .setup-ok, .setup-done { margin: 8px 0 10px; padding: 10px 14px; border-radius: 10px; background: #e9f6ef; color: #1f5f3d; }
 .setup-counts { list-style: none; margin: 0 0 10px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 8px; }
-.setup-counts li { padding: 10px 12px; border: 1px solid var(--line, #e3e8ef); border-radius: 10px; display: flex; flex-direction: column; }
-.setup-counts strong { font-size: 22px; color: var(--brand); }
-.setup-counts span { font-size: 13px; color: var(--ink-2, #4a5568); }
+.setup-counts li { padding: 6px 10px; border: 1px solid var(--line, #e3e8ef); border-radius: 10px; display: flex; flex-direction: column; }
+.setup-counts strong { font-size: 18px; line-height: 1.2; color: var(--brand); }
+.setup-counts span { font-size: 12px; line-height: 1.3; color: var(--ink-2, #4a5568); }
 .setup-lists { display: grid; grid-template-columns: 1fr; gap: 12px; }
 .setup-lists h4 { margin: 4px 0 6px; font-size: 14px; }
 .setup-lists ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
 .setup-ready { margin-left: 8px; }
+
+/* Import From Excel: fixed height; header and buttons stay put, only the middle scrolls */
+.modal.modal-setup { display: flex; flex-direction: column; height: min(640px, calc(100vh - 40px)); overflow: hidden; }
+.modal.modal-setup .modal-head, .modal.modal-setup .modal-foot { flex: none; }
+.modal.modal-setup .modal-foot { border-top: 1px solid var(--line, #e3e8ef); }
+.modal.modal-setup .modal-body { flex: 1; min-height: 0; overflow-y: auto; align-content: start; padding-bottom: 12px; }

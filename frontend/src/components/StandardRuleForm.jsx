@@ -16,7 +16,7 @@ import { money as formatMoney, currencySymbol } from "../services/currency";
 */
 export const KINDS = {
   required_ingredient: "Must contain an ingredient",
-  ingredient_share: "Ingredient Usage % between",
+  ingredient_share: "Ingredient Usage % of the Batch",
   ingredient_cost_per_kg: "Ingredient cost at most (per UOM)",
   max_cost_per_kg: "Recipe cost at most (per UOM, whole recipe)",
   costs_complete: "Every ingredient has a Cost per KG",
@@ -70,7 +70,7 @@ function suggestName(kind, ingredient) {
     : b === "ingredient_cost_per_kg" ? `${i} cost limit` : b === "custom" ? `${i} quantity` : i;
 }
 
-/** The rule type a new rule starts with: the one asked for, else "Ingredient Usage % between". */
+/** The rule type a new rule starts with: the one asked for, else "Ingredient Usage % of the Batch". */
 const defaultKind = (initialKind) => {
   if (initialKind) return initialKind;
   const codes = (lovValues("RECIPE_STANDARD_TYPE") || []).map((v) => v.code).filter((c) => baseKind(c) !== "custom");

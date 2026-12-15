@@ -30,9 +30,9 @@ def test_the_noodles_recipe_without_units_meets_its_standards(client, db):
     rules = [
         {"name": "Mandatory Wheat Flour Base", "kind": "required_ingredient", "ingredient": "Wheat Flour (Maida)"},
         {"name": "Mandatory Masala Seasoning", "kind": "required_ingredient", "ingredient": "Red Chilli Powder"},
-        {"name": "Wheat Flour Composition Control", "kind": "ingredient_share", "ingredient": "Wheat Flour (Maida)", "min_value": 63, "max_value": 68},
-        {"name": "Palm Oil Usage Control", "kind": "ingredient_share", "ingredient": "Palm Oil", "min_value": 10, "max_value": 14},
-        {"name": "Salt Content Control", "kind": "ingredient_share", "ingredient": "Salt", "min_value": 2.5, "max_value": 4},
+        {"name": "Wheat Flour Composition Control", "kind": "ingredient_share", "ingredient": "Wheat Flour (Maida)", "max_value": 65},
+        {"name": "Palm Oil Usage Control", "kind": "ingredient_share", "ingredient": "Palm Oil", "max_value": 12},
+        {"name": "Salt Content Control", "kind": "ingredient_share", "ingredient": "Salt", "max_value": 3},
         {"name": "Finished Product Cost Control", "kind": "max_cost_per_kg", "max_value": 100},
         {"name": "Complete Ingredient Costing", "kind": "costs_complete"},
     ]

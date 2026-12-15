@@ -208,10 +208,16 @@ def _check_standard(body: StandardIn, db: Session) -> None:
         raise HTTPException(status_code=400, detail="Name the ingredient this rule checks.")
     if body.kind == "ingredient_cost_per_kg" and body.max_value is None:
         raise HTTPException(status_code=400, detail="Give the maximum Cost per KG for this ingredient.")
-    if body.kind == "ingredient_share" and body.min_value is None and body.max_value is None:
-        raise HTTPException(status_code=400, detail="Give a minimum and/or maximum Usage %.")
-    if body.kind == "ingredient_share" and body.min_value is not None and body.max_value is not None and body.min_value > body.max_value:
-        raise HTTPException(status_code=400, detail="The minimum is above the maximum.")
+    if body.kind == "ingredient_share":
+        # Usage % is one exact share of the batch (R&D), never a range: saved as min = max.
+        if body.min_value is None and body.max_value is None:
+            raise HTTPException(status_code=400, detail="Give the ingredient's Usage % of the batch.")
+        if body.min_value is not None and body.max_value is not None and body.min_value != body.max_value:
+            raise HTTPException(status_code=400, detail="Usage % is one exact share of the batch, not a range: give one number.")
+        pct = body.max_value if body.max_value is not None else body.min_value
+        if not (0 < pct <= 100):
+            raise HTTPException(status_code=400, detail="Usage % must be more than 0 and at most 100.")
+        body.min_value = body.max_value = pct
     if body.kind == "max_cost_per_kg" and body.max_value is None:
         raise HTTPException(status_code=400, detail="Give the maximum cost per kg.")
     if body.unit and body.unit.strip():

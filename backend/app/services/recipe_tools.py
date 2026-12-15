@@ -283,8 +283,9 @@ def check_rule(rule, cost: dict) -> dict:
     elif kind == "ingredient_share":
         found = _find(rows, ing)
         share = sum(r["usage_pct"] or 0 for r in found) if found else None
-        expected = (f"{lo:g}% – {hi:g}%" if lo is not None and hi is not None else f"at least {lo:g}%" if lo is not None
-                    else f"at most {hi:g}%" if hi is not None else "any")
+        exact = lo is not None and hi is not None and lo == hi  # Usage % is one exact share (older rules may hold a range)
+        expected = (f"{lo:g}%" if exact else f"{lo:g}% – {hi:g}%" if lo is not None and hi is not None
+                    else f"at least {lo:g}%" if lo is not None else f"at most {hi:g}%" if hi is not None else "any")
         actual = f"{share:.1f}%" if share is not None else "Not in the recipe"
         # Usage % is rounded to 2 decimals, so allow half a hundredth either side (an exact
         # R&D share, e.g. 65%, is met by a quantity filled in from it).
@@ -292,7 +293,9 @@ def check_rule(rule, cost: dict) -> dict:
         if share is None:
             reason = f"{ing} not found or has no Usage %"
         elif ok:
-            reason = f"{ing}: {share:.1f}% ({expected})"
+            reason = f"{ing}: {share:.1f}% (needs {expected})" if exact else f"{ing}: {share:.1f}% ({expected})"
+        elif exact:
+            reason = f"{ing} is {share:.1f}% of the recipe, but it needs exactly {lo:g}%"
         else:
             reason = f"{ing} is {share:.1f}% of the recipe, " + (f"below the minimum {lo:g}%" if lo is not None and share < lo else f"above the maximum {hi:g}%")
             if lo is not None and hi is not None:  # both limits: show the whole allowed range

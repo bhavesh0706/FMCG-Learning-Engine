@@ -82,7 +82,7 @@ class _RejectFeedbackCardState extends State<RejectFeedbackCard> {
           title: const Text('Reject this feedback?'),
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text('Nothing is deleted. The feedback leaves every count and report, the consolidated report too. You can restore it later.',
+              Text('Nothing is deleted. The feedback leaves every count and report, the consolidated report too. A rejection can\'t be undone.',
                   style: TextStyle(fontSize: 14.5, height: 1.45, color: AppColors.ink2)),
               const SizedBox(height: 14),
               TextField(
@@ -136,23 +136,6 @@ class _RejectFeedbackCardState extends State<RejectFeedbackCard> {
     }
   }
 
-  Future<void> _restore() async {
-    setState(() => _busy = true);
-    try {
-      await AdminApi.restoreSurvey(widget.responseId);
-      if (!mounted) return;
-      setState(() {
-        _rejected = false;
-        _approved = false;
-      });
-      showMessage(context, 'Feedback restored: approve it to put it in the reports.');
-    } on ApiException catch (e) {
-      if (mounted) showMessage(context, e.message, error: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -172,9 +155,8 @@ class _RejectFeedbackCardState extends State<RejectFeedbackCard> {
           style: TextStyle(fontSize: 13.5, height: 1.35, color: AppColors.ink2),
         ),
         const SizedBox(height: 10),
-        if (_rejected)
-          OutlinedButton(onPressed: _busy ? null : _restore, child: const Text('Restore'))
-        else if (!_approved)
+        // A rejected feedback is final: no Restore (a retake replaces it)
+        if (!_rejected && !_approved)
           Row(children: [
             if (!_approved) ...[
               Expanded(child: FilledButton(onPressed: _busy ? null : _approve, child: const Text('Approve'))),

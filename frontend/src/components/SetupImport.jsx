@@ -156,22 +156,27 @@ export default function SetupImportDialog({ onClose, onImported = () => {} }) {
   const confirm = () => run("import", async () => {
     const r = await importSetupFile(file);
     setState({ step: "done", summary: r.summary });
-    onImported(r.summary);
   });
-  const open = (path) => {
+  // The page behind refreshes only when the result card is closed, not straight after the import.
+  const imported = state.step === "done";
+  const close = () => {
+    if (imported) onImported(state.summary);
     onClose();
+  };
+  const open = (path) => {
+    close();
     navigate(path);
   };
   const fileOk = file && /\.xlsx$/i.test(file.name);
 
   const footer = state.step === "done" ? (
-    <button type="button" className="btn btn-primary" onClick={onClose}>Done</button>
+    <button type="button" className="btn btn-primary" onClick={close}>Confirm Import</button>
   ) : (
     <>
       <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
       {state.step === "ready" ? (
         <button type="button" className="btn btn-primary" onClick={confirm} disabled={Boolean(busy)}>
-          {busy === "import" ? "Importing…" : "Confirm Import"}
+          {busy === "import" ? "Importing…" : "Save & Next"}
         </button>
       ) : (
         <button type="button" className="btn btn-primary" onClick={check} disabled={!fileOk || Boolean(busy)}>
@@ -182,7 +187,7 @@ export default function SetupImportDialog({ onClose, onImported = () => {} }) {
   );
 
   return (
-    <Modal title="Import From Excel" icon="excel" onClose={onClose} footer={footer}
+    <Modal title="Import From Excel" icon="excel" size="setup" onClose={close} footer={footer}
       subtitle="Set up categories, products, recipes, survey questions, projects and survey plans from one file.">
       {state.step === "done" ? (
         <>

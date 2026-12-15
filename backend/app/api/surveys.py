@@ -1030,6 +1030,10 @@ def submit_survey_response(
     response.submitted_at = datetime.utcnow()
 
     db.commit()
+    # A retake an Admin asked for is answered by this feedback: the product closes to them again.
+    from app.services.product_access import retake_done
+
+    retake_done(db, response)
     # The round closes by itself once enough surveys are submitted.
     close_if_complete(db, response.round_id)
     db.refresh(response)

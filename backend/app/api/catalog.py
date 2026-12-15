@@ -620,12 +620,21 @@ def list_products(
     out = [_product_out(db, p, c, counts=counts, recipe_changes=changes, rounds=current, versions=versions) for p, c in rows]
     if getattr(user, "role", None) == "executive":
         # A survey person surveys the live round's version, or an existing open
-        # product's latest version (services/product_access.py).
+        # product's latest version (services/product_access.py), or the version of a
+        # feedback an Admin asked them to take again.
+        from app.services.product_access import retake_rounds
+
+        retakes = retake_rounds(db, user.id)
         for item in out:
             versions = item.get("survey_versions") or []
             live = [v for v in versions if v.get("live")]
             if not live and not item.get("needs_round") and versions:
                 live = [max(versions, key=lambda v: v.get("version") or 0)]
+            again = retakes.get(item.get("id"))
+            if not live and again is not None:
+                live = [v for v in versions if v.get("version") == again.recipe_version] or \
+                       [{"version": again.recipe_version, "rounds": [], "live": True}]
+                item["retake"] = True
             item["survey_versions"] = live
     return {"products": out}
 

@@ -38,11 +38,11 @@ def test_a_recipe_missing_a_required_ingredient_is_not_saved(client, db):
     assert _versions(db, pid) == 1
 
 
-def test_an_ingredient_share_outside_the_range_is_not_saved(client, db):
+def test_an_ingredient_share_other_than_its_exact_percent_is_not_saved(client, db):
     org = make_user(db, role="client")
     _, pid = _setup(client, org)
-    client.post("/recipe-standards", headers=auth(org), json={"name": "Peanuts 60-80%", "kind": "ingredient_share", "ingredient": "Peanuts",
-                                                             "min_value": 60, "max_value": 80, "product_id": pid})
+    client.post("/recipe-standards", headers=auth(org), json={"name": "Peanuts 70%", "kind": "ingredient_share", "ingredient": "Peanuts",
+                                                             "max_value": 70, "product_id": pid})
     assert client.put(f"/products/{pid}/recipe", headers=auth(org), json=_recipe(("Peanuts", 50), ("Gram flour", 50))).status_code == 409
     assert client.put(f"/products/{pid}/recipe", headers=auth(org), json=_recipe(("Peanuts", 70), ("Gram flour", 30))).status_code == 200
 

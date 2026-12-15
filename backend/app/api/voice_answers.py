@@ -2,16 +2,14 @@
 Answers spoken during a survey's questions (web and phone "Answer By Voice").
 
 The survey person records the consumer answering, for one question or for all of them. The
-recording is turned into text (AI service, Whisper) and a language model picks each question's
-answer from it. Nothing is saved here: the answers come back to fill the form, where the survey
+recording is turned into text (AI service, Whisper, on this server) and each question's answer is
+read from that text by services/voice_extract.py: no language model, no AI tokens. Nothing is saved here: the answers come back to fill the form, where the survey
 person checks and changes them like typed answers, then saves them the usual way. The recording
 itself is deleted straight away (the full feedback recording is a separate step).
 """
 
 from __future__ import annotations
 
-import json
-import re
 import tempfile
 from pathlib import Path
 from typing import Optional
@@ -23,12 +21,11 @@ from sqlalchemy.orm import Session
 from app.api.ownership import account
 from app.database.database import get_db
 from app.database.models import Product, SurveyQuestion, User
-from app.services import ai_client
+from app.services import ai_client, voice_extract
 
 router = APIRouter(tags=["Surveys"])
 
 MAX_BYTES = 40 * 1024 * 1024  # 10 minutes of compressed audio is far below this
-WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
 
 
 def _questions(db: Session, product_id: int, question_id: Optional[int]) -> list:
@@ -38,107 +35,15 @@ def _questions(db: Session, product_id: int, question_id: Optional[int]) -> list
     return q.order_by(SurveyQuestion.position, SurveyQuestion.id).all()
 
 
-def _describe(q: SurveyQuestion) -> dict:
-    kind = q.question_type
-    out = {"id": q.id, "question": q.text}
-    if kind == "rating":
-        out["answer"] = "a whole number from 1 (poor) to 5 (excellent)"
-    elif kind == "yes_no":
-        out["answer"] = "Yes or No"
-    elif kind in ("single_choice", "preference"):
-        out["answer"] = "exactly one of these options"
-        out["options"] = list(q.options or ["Sample A", "Sample B"])
-        if q.allow_other:
-            out["answer"] += ', or "Other: <their words>" when none of them fits'
-    elif kind == "multiple_choice":
-        out["answer"] = "a list of every option they chose"
-        out["options"] = list(q.options or [])
-        if q.allow_other:
-            out["answer"] += ', plus "Other: <their words>" for anything else they named'
-    else:
-        out["answer"] = (f"their {q.type_label}, in a few words" if q.type_label
-                         else "what the consumer said, in one or two short English sentences")
-    return out
-
-
-def _prompt(questions: list, transcript: str) -> str:
-    return (
-        "You fill in a product survey from a recorded interview between a survey person and a consumer.\n"
-        "Only use what the CONSUMER said in the transcript. Skip a question the consumer did not clearly answer: "
-        "never guess.\n"
-        "Questions (JSON):\n" + json.dumps([_describe(q) for q in questions], ensure_ascii=False) + "\n\n"
-        "Transcript (English):\n\"\"\"\n" + transcript[:12000] + "\n\"\"\"\n\n"
-        'Reply with JSON only: {"answers": {"<question id>": <answer>}}. Use the options\' exact words; '
-        "a multiple-choice answer is a JSON list."
-    )
-
-
-def _other(value: str) -> Optional[str]:
-    m = re.match(r"^\s*other\s*[:\-]\s*(.+)$", value, re.I)
-    return " ".join(m.group(1).replace("|", " ").split())[:200] if m else None
-
-
-def _match(value: str, options: list) -> Optional[str]:
-    v = " ".join(str(value).split()).lower().strip(" .")
-    for o in options:
-        if str(o).strip().lower() == v:
-            return str(o).strip()
-    return None
-
-
-def clean_answer(q: SurveyQuestion, raw) -> Optional[str]:
-    """The model's answer in the form the survey stores, or None when it doesn't fit the question."""
-    if raw is None or raw == "" or raw == []:
-        return None
-    kind = q.question_type
-    if kind == "rating":
-        text = str(raw).strip().lower()
-        n = WORDS.get(text)
-        if n is None:
-            m = re.search(r"[1-5](?:\.\d+)?", text)
-            n = round(float(m.group(0))) if m else None
-        return str(n) if n and 1 <= n <= 5 else None
-    if kind == "yes_no":
-        text = str(raw).strip().lower().strip(".!")
-        return "Yes" if text in ("yes", "y", "true") else "No" if text in ("no", "n", "false") else None
-    if kind in ("single_choice", "preference"):
-        value = raw[0] if isinstance(raw, list) and raw else raw
-        picked = _match(value, q.options or ["Sample A", "Sample B"])
-        if picked:
-            return picked
-        words = _other(str(value)) if kind == "single_choice" and q.allow_other else None
-        return f"Other: {words}" if words else None
-    if kind == "multiple_choice":
-        items = raw if isinstance(raw, list) else re.split(r"\s*[|,]\s*", str(raw))
-        picked, other = [], None
-        for item in items:
-            hit = _match(item, q.options or [])
-            if hit and hit not in picked:
-                picked.append(hit)
-            elif q.allow_other and other is None:
-                other = _other(str(item))
-        ordered = [o for o in (q.options or []) if o in picked]
-        parts = ordered + ([f"Other: {other}"] if other else [])
-        return " | ".join(parts) or None
-    text = " ".join(str(raw if not isinstance(raw, list) else ", ".join(map(str, raw))).split())
-    return text[:1000] or None
-
-
-def extract_answers(questions: list, transcript: str) -> dict:
-    """{question id: answer} picked from the transcript by the language model."""
-    from app.services.consolidation import _parse_json
-
-    reply = ai_client.llm_generate(_prompt(questions, transcript), num_predict=900, json_mode=True, timeout=240)
-    data = _parse_json(reply)
-    found = data.get("answers") if isinstance(data.get("answers"), dict) else data
-    by_id = {str(q.id): q for q in questions}
-    out = {}
-    for key, raw in (found or {}).items():
-        q = by_id.get(str(key).strip())
-        value = clean_answer(q, raw) if q is not None else None
-        if value:
-            out[q.id] = value
-    return out
+def extract_answers(questions: list, english: str, original: str = "") -> dict:
+    """{question id: answer} read from the transcript on the server (services/voice_extract.py): no
+    language model, so no AI tokens (they are kept for the feedback analysis). The words as spoken
+    (e.g. Hindi "teen", "haan") are tried too, for the questions the English text didn't answer."""
+    found = voice_extract.extract_answers(questions, english)
+    if original and original.strip() != english.strip():
+        for qid, value in voice_extract.extract_answers(questions, original).items():
+            found.setdefault(qid, value)
+    return found
 
 
 @router.post("/surveys/voice-answers")
@@ -191,15 +96,7 @@ async def voice_answers(
     if not english:
         return {"answers": [], "transcript": "", "heard_nothing": True,
                 "message": "No words were heard. Hold the device closer and record again."}
-    try:
-        found = await run_in_threadpool(extract_answers, questions, english)
-    except ai_client.AIServiceError as e:
-        raise HTTPException(status_code=503, detail=e.detail)
-    except (ValueError, json.JSONDecodeError):
-        found = {}
-    # One open question recorded on its own: what was said is the answer.
-    if not found and len(questions) == 1 and questions[0].question_type == "text":
-        found = {questions[0].id: english[:1000]}
+    found = await run_in_threadpool(extract_answers, questions, english, heard.get("original_text") or "")
     return {
         "answers": [{"question_id": qid, "value": value} for qid, value in found.items()],
         "transcript": english,

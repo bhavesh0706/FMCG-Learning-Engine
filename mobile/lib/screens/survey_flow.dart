@@ -665,7 +665,13 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
             '${lang.isNotEmpty ? ' (heard in $lang)' : ''}. Check them before continuing.';
         tone = 'ok';
       } else {
-        msg = qid != null ? 'No answer to this question was heard. Record again, or type it.' : 'No answers were heard. Record again, or type the answers.';
+        // questions answered by tapping say "choose", typed ones "type"
+        final tapped = qid != null &&
+            const {'rating', 'yes_no', 'single_choice', 'multiple_choice', 'preference'}
+                .contains(_questions.where((q) => q.id == qid).firstOrNull?.type);
+        msg = qid != null
+            ? 'No answer to this question was heard. Record again, or ${tapped ? 'choose the answer' : 'type the answer'}.'
+            : 'No answers were heard. Record again, or type or tap the answers.';
         tone = 'warn';
       }
     } on DioException catch (e) {
@@ -2115,7 +2121,8 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
             ),
             _questionMic(q),
           ]),
-          if (_voiceQ == q.id && _voicePhase == 'idle' && _voiceMsg.isNotEmpty)
+          // the "no answer heard" hint goes once the question is answered by hand
+          if (_voiceQ == q.id && _voicePhase == 'idle' && _voiceMsg.isNotEmpty && !(_voiceTone == 'warn' && _answerFilled(_answers[q.id])))
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(_voiceMsg, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _voiceColor(_voiceTone))),

@@ -34,7 +34,6 @@ import {
   generateConsolidatedReport,
   getUnlinkedFeedback,
   getRecentSurveys,
-  restoreSurvey,
   getReportBreakdown,
 } from "./services/productFeedbackApi";
 import RejectSurveyDialog from "./components/RejectSurveyDialog";
@@ -1665,12 +1664,13 @@ const STATE_TONE = { feedback: "ok", new: "neutral", setup: "warn" };
 /* Table paging ("Rows per page" 10 / 20 / 50 / All) lives in components/Pager.jsx. */
 
 const SORTS = {
-  responses: { label: "Most responses", fn: (a, b) => b.responses_collected - a.responses_collected || a.name.localeCompare(b.name) },
-  name: { label: "Name (A–Z)", fn: (a, b) => a.name.localeCompare(b.name) },
+  // the default: the latest product at the top
   newest: {
     label: "Newest first",
-    fn: (a, b) => (parseDate(b.created_at)?.getTime() || 0) - (parseDate(a.created_at)?.getTime() || 0),
+    fn: (a, b) => (parseDate(b.created_at)?.getTime() || 0) - (parseDate(a.created_at)?.getTime() || 0) || (b.id || 0) - (a.id || 0),
   },
+  responses: { label: "Most responses", fn: (a, b) => b.responses_collected - a.responses_collected || a.name.localeCompare(b.name) },
+  name: { label: "Name (A–Z)", fn: (a, b) => a.name.localeCompare(b.name) },
 };
 
 const formatCount = (n) => Number(n || 0).toLocaleString();
@@ -1735,7 +1735,7 @@ function HomeDashboard({
   const [q, setQ] = useState("");
   const [categoryId, setCategoryId] = useState("all");
   const [state, setState] = useState("all");
-  const [sort, setSort] = useState("responses");
+  const [sort, setSort] = useState("newest");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = usePageSize("home");
   const tableRef = useRef(null);
@@ -3647,23 +3647,6 @@ function AllSurveysList({ onOpenFeedback }) {
 
   // Admin: reject a survey's feedback (kept, but out of every count and report) instead of deleting it
   const [rejecting, setRejecting] = useState(null);
-  const restore = async (sv) => {
-    const ok = await confirmDialog({
-      title: `Restore ${sv.respondent_label}'s feedback?`,
-      message: `${sv.product_name} · ${formatDateTime(sv.created_at)}. It counts again and comes back into the reports, the consolidated report too.`,
-      confirmLabel: "Restore feedback",
-      cancelLabel: "Cancel",
-    });
-    if (!ok) return;
-    try {
-      const out = await restoreSurvey(sv.response_id);
-      setData((d) => ({ ...d, items: d.items.map((x) => (x.response_id === sv.response_id ? { ...x, status: out.status, rejection: null, approval: null } : x)) }));
-      announceDataChanged();
-    } catch (err) {
-      const detail = err?.response?.data?.detail;
-      setData((d) => ({ ...d, error: typeof detail === "string" ? detail : "The feedback couldn't be restored. Try again." }));
-    }
-  };
   // Admin: approve a survey's feedback (a popup, like Reject), so it goes into the consolidated report
   const [approving, setApproving] = useState(null); // the survey whose Approve popup is open
 
@@ -3774,13 +3757,8 @@ function AllSurveysList({ onOpenFeedback }) {
                         </span>
                       </td>
                       <td className="cell-action">
-                        {s.status === "rejected" ? canDo("fmcg.history.restore") && (
-                          <button type="button" className="btn btn-secondary btn-sm"
-                            title={s.rejection?.reason ? `Rejected: ${s.rejection.reason}` : "Rejected"}
-                            onClick={(e) => { e.stopPropagation(); restore(s); }}>
-                            Restore
-                          </button>
-                        ) : s.status !== "draft" ? (
+                        {/* A rejected feedback is final: no Restore (a retake replaces it) */}
+                        {s.status === "rejected" ? null : s.status !== "draft" ? (
                           <div className="survey-decision">
                             {s.approval ? (
                               <span className="status-chip is-ok" title={s.approval.by ? `Approved by ${s.approval.by}` : "Approved"}>Approved</span>

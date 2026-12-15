@@ -102,7 +102,7 @@ DEFAULTS = [
     # The rule types of Recipe standards (services/recipe_tools.check_rule knows how to check each).
     ("RECIPE_STANDARD_TYPE", "Recipe standard type", 1, [
         ("required_ingredient", "Must contain an ingredient", {"hint": "The recipe must include this ingredient."}),
-        ("ingredient_share", "Ingredient usage % between", {"hint": "An ingredient's share of the batch, within a range."}),
+        ("ingredient_share", "Ingredient usage % of the batch", {"hint": "An ingredient's exact share of the batch, e.g. 55%."}),
         ("ingredient_cost_per_kg", "Ingredient cost at most (per UOM)", {"hint": "One ingredient's cost limit."}),
         ("max_cost_per_kg", "Recipe cost at most (per UOM, whole recipe)", {"hint": "The whole recipe's cost limit."}),
         ("costs_complete", "Every ingredient has a cost per KG", {"hint": "No ingredient without a cost."}),
@@ -121,6 +121,8 @@ DEFAULTS = [
 # Default labels that were renamed later: (list, code): (old default, new default).
 # A value still showing the old default is updated; a label an admin changed is kept.
 RENAMED_DEFAULTS = {
+    # Usage % is one exact share of the batch now, not a range
+    ("RECIPE_STANDARD_TYPE", "ingredient_share"): ("Ingredient usage % between", "Ingredient usage % of the batch"),
     ("SURVEY_STATUS", "needs_review"): ("Product check", "Product to verify"),  # Survey history tab renamed
     # "How long have you been consuming / using ...?" (was "When did they use ...?")
     ("USAGE_PERIOD", "last_week"): ("In the last week", "Less than 7 days"),

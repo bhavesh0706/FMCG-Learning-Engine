@@ -55,7 +55,7 @@ describe("Import From Excel", () => {
     expect(screen.getByRole("heading", { name: "Products" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Survey Plans" })).toBeTruthy();
     expect(screen.getByText("Product Code")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Confirm Import" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save & Next" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Download File With Errors Marked" }));
     expect(downloadSetupErrors).toHaveBeenCalledWith(xlsx);
   });
@@ -75,12 +75,14 @@ describe("Import From Excel", () => {
     expect(counts).toMatch(/4Survey Plans/);
     expect(screen.getByText(/1 existing category is reused/)).toBeTruthy();
     expect(importSetupFile).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Confirm Import" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save & Next" }));
     await waitFor(() => expect(screen.getByText(/Import Complete/)).toBeTruthy());
     expect(importSetupFile).toHaveBeenCalledWith(xlsx);
-    expect(onImported).toHaveBeenCalledWith(summary);
+    expect(onImported).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Peanuts launch" })).toBeTruthy();
     expect(screen.getByText("Ready to Kick Off")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Import" }));
+    expect(onImported).toHaveBeenCalledWith(summary);
   });
 
   it("a failed import shows the server's problems (nothing saved)", async () => {
@@ -90,8 +92,8 @@ describe("Import From Excel", () => {
     render(<SetupImportDialog onClose={() => {}} />);
     pick();
     fireEvent.click(screen.getByRole("button", { name: "Check File" }));
-    await waitFor(() => screen.getByRole("button", { name: "Confirm Import" }));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm Import" }));
+    await waitFor(() => screen.getByRole("button", { name: "Save & Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save & Next" }));
     await waitFor(() => expect(screen.getByText("Add 5-10 survey questions.")).toBeTruthy());
     expect(screen.getByText("1 Problem Found.")).toBeTruthy();
   });

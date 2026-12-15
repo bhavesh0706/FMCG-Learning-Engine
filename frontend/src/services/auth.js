@@ -16,8 +16,8 @@ import { getCurrentMenu } from "./currentPage";
     - Two tabs can be signed in as two different people (an admin and an executive)
       and stay that way through refreshes; they never take over each other.
     - Opening the app in a new tab or window always asks to sign in.
-  Only "recently used accounts" (name, role, mobile/email: never passwords) are kept
-  on the device, to make signing in quicker.
+  Only "recently used accounts" (name, role, mobile/email) are kept on the device, to make
+  signing in quicker. Their passwords only in demo mode (development server), see below.
 */
 const KEY = "fmcg.session";
 const RECENT_KEY = "fmcg.recentAccounts";
@@ -87,7 +87,55 @@ export function forgetAccount(identifier) {
   } catch {
     // ignore
   }
+  rememberDemoPassword(identifier, null);
 }
+
+/* ---------- Demo only: the password of a recently used account ----------
+  On the development server (npm run dev), or when VITE_DEMO_REMEMBER_PASSWORDS=true, tapping a
+  recently used account also fills in its password, so demos don't need it typed again and again.
+  A production build never keeps passwords (anyone using this browser could read them). */
+const DEMO_PASSWORDS_KEY = "fmcg.demoPasswords";
+export const DEMO_PASSWORDS = Boolean(import.meta.env.DEV) || import.meta.env.VITE_DEMO_REMEMBER_PASSWORDS === "true";
+
+function demoPasswords() {
+  try {
+    const all = JSON.parse(localStorage.getItem(DEMO_PASSWORDS_KEY) || "{}");
+    return all && typeof all === "object" ? all : {};
+  } catch {
+    return {};
+  }
+}
+
+function rememberDemoPassword(identifier, password) {
+  if (!identifier) return;
+  try {
+    if (!DEMO_PASSWORDS) {
+      localStorage.removeItem(DEMO_PASSWORDS_KEY); // a production build clears anything kept earlier
+      return;
+    }
+    const all = demoPasswords();
+    if (password) all[identifier] = password;
+    else delete all[identifier];
+    localStorage.setItem(DEMO_PASSWORDS_KEY, JSON.stringify(all));
+  } catch {
+    // ignore
+  }
+}
+
+// Demo accounts' passwords from frontend/.env.local (VITE_DEMO_PASSWORDS, git-ignored): development server only,
+// so a production build never contains them. Remove that line before delivering to the client.
+const DEMO_ACCOUNTS = (() => {
+  if (!import.meta.env.DEV) return {};
+  try {
+    return JSON.parse(import.meta.env.VITE_DEMO_PASSWORDS || "{}") || {};
+  } catch {
+    return {};
+  }
+})();
+
+/** The kept password of a recently used account ("" when none, or outside demo mode). */
+export const demoPassword = (identifier) =>
+  (DEMO_PASSWORDS ? demoPasswords()[identifier] || DEMO_ACCOUNTS[String(identifier || "").trim()] || "" : "");
 
 export const getSession = () => session;
 export const getToken = () => session?.token || null;
@@ -216,6 +264,8 @@ export async function signIn(base, identifier, password) {
     const res = await axios.post(`${base}/auth/login`, { identifier: identifier.trim(), password });
     clearPageAddress(); // every sign-in starts on the role's first page
     save({ token: res.data.token, user: res.data.user, permissions: res.data.permissions || null });
+    // demo mode: keep the password under the identifier the Recently Used card shows (mobile, else email)
+    rememberDemoPassword(res.data.user?.mobile || res.data.user?.email || identifier.trim(), password);
     return res.data.user;
   } catch (err) {
     throw new Error(message(err, "Sign-in failed. Try again."), { cause: err });
@@ -256,6 +306,7 @@ export async function createFirstAdmin(base, name, identifier, password) {
     const res = await axios.post(`${base}/auth/setup`, { name: name.trim(), identifier: identifier.trim(), password });
     clearPageAddress();
     save({ token: res.data.token, user: res.data.user });
+    rememberDemoPassword(res.data.user?.mobile || res.data.user?.email, password); // demo mode: keep it
     return res.data.user;
   } catch (err) {
     throw new Error(message(err, "The admin account couldn't be created."), { cause: err });
@@ -286,6 +337,7 @@ export async function changePassword(base, currentPassword, newPassword) {
   try {
     const res = await axios.post(`${base}/auth/change-password`, { current_password: currentPassword, new_password: newPassword });
     save({ token: res.data.token, user: res.data.user });
+    rememberDemoPassword(res.data.user?.mobile || res.data.user?.email, newPassword); // demo mode: keep the new one
     return res.data.user;
   } catch (err) {
     throw new Error(message(err, "The password couldn't be changed. Try again."), { cause: err });
@@ -307,6 +359,7 @@ export async function changePasswordWithCode(base, code, newPassword) {
   try {
     const res = await axios.post(`${base}/auth/change-password`, { code: code.trim(), new_password: newPassword });
     save({ token: res.data.token, user: res.data.user });
+    rememberDemoPassword(res.data.user?.mobile || res.data.user?.email, newPassword); // demo mode: keep the new one
     return res.data.user;
   } catch (err) {
     throw new Error(message(err, "The password couldn't be changed. Try again."), { cause: err });
@@ -318,6 +371,7 @@ export async function changePasswordSimple(base, newPassword) {
   try {
     const res = await axios.post(`${base}/auth/change-password`, { new_password: newPassword });
     save({ token: res.data.token, user: res.data.user });
+    rememberDemoPassword(res.data.user?.mobile || res.data.user?.email, newPassword); // demo mode: keep the new one
     return res.data.user;
   } catch (err) {
     throw new Error(message(err, "The password couldn't be changed. Try again."), { cause: err });

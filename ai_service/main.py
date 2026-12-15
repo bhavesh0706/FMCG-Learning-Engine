@@ -213,7 +213,7 @@ VOICE_MAX_SECONDS = 600  # a spoken answer, or one pass through all the question
 def transcribe_endpoint(file: UploadFile = File(...)):
     """Whisper only (no summaries): the original words and their English translation."""
     from services.ffmpeg_service import extract_audio, get_video_duration
-    from services.whisper_service import transcribe_multilingual
+    from services.whisper_service import redo_mixed_language, transcribe_multilingual
 
     safe_name = Path(file.filename or "answer").name
     stored = INCOMING_DIR / f"{uuid.uuid4().hex[:12]}_{safe_name}"
@@ -234,6 +234,8 @@ def transcribe_endpoint(file: UploadFile = File(...)):
         with _Slot():
             extract_audio(str(stored), str(wav))
             result = transcribe_multilingual(str(wav))
+            # Questions read in English, answers spoken in Hindi: hear those parts again as Hindi
+            result = redo_mixed_language(str(wav), result)
 
         def text(parts):
             return " ".join(str(p.get("text") or "").strip() for p in parts or []).strip()

@@ -19,7 +19,7 @@ from datetime import datetime
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, load_only
@@ -476,16 +476,29 @@ class RejectIn(BaseModel):
     retake: bool = False
 
 
-def _reports_follow(db: Session, product_id) -> None:
-    """The product's consolidated report (and its round reports, which notice the change) follow."""
+def _rebuild_reports(product_id, round_id=None) -> None:
+    """The product's consolidated report and the survey run's report follow an Admin's decision.
+    Runs after the reply (its own session): rebuilding asks the AI, which takes seconds."""
+    from app.database.database import SessionLocal
+
+    db = SessionLocal()
     try:
         build_product_report(db, product_id)
+        if round_id:
+            build_round_report(db, round_id)
     except Exception as e:  # never lose the decision over a report
         print(f"Report rebuild after a survey decision failed for product {product_id}: {e}", flush=True)
+    finally:
+        db.close()
+
+
+def _reports_follow(tasks: BackgroundTasks, product_id, round_id=None) -> None:
+    """Approve / Reject answer at once; the reports are rebuilt right after the reply."""
+    tasks.add_task(_rebuild_reports, product_id, round_id)
 
 
 @router.post("/surveys/{response_id}/reject", dependencies=[Depends(admin_guard)])
-def reject_survey(response_id: int, body: RejectIn, request: Request, db: Session = Depends(get_db)):
+def reject_survey(response_id: int, body: RejectIn, request: Request, tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """
     Rejects a survey instead of deleting it: its answers, analysis and recording are kept, but it
     leaves every count and report (status "rejected"). With retake, the survey person is asked to
@@ -523,13 +536,13 @@ def reject_survey(response_id: int, body: RejectIn, request: Request, db: Sessio
     audit.note(request, target_id=survey.id,
                summary=f"Rejected survey #{survey.id} ({who}, {product.name if product else ''})"
                        + (", asked for a retake" if body.retake else "") + f": {reason}")
-    _reports_follow(db, survey.product_id)
+    _reports_follow(tasks, survey.product_id, survey.round_id)
     return {"response_id": survey.id, "status": survey.status, "retake_requested": bool(survey.retake_requested),
             "rejected_at": _iso(survey.rejected_at), "rejected_by_name": survey.rejected_by_name, "reject_reason": reason}
 
 
 @router.post("/surveys/{response_id}/approve", dependencies=[Depends(admin_guard)])
-def approve_survey(response_id: int, request: Request, db: Session = Depends(get_db)):
+def approve_survey(response_id: int, request: Request, tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """
     Approves one consumer's feedback: from now on it is part of the product's consolidated
     reports (a survey that is still being analyzed joins them once its analysis is done).
@@ -552,13 +565,13 @@ def approve_survey(response_id: int, request: Request, db: Session = Depends(get
     who = _short_name(person.name if person else None)
     audit.note(request, target_id=survey.id,
                summary=f"Approved survey #{survey.id} ({who}, {product.name if product else ''}) for the reports")
-    _reports_follow(db, survey.product_id)
+    _reports_follow(tasks, survey.product_id, survey.round_id)
     return {"response_id": survey.id, "status": survey.status,
             "approval": {"at": _iso(survey.approved_at), "by": survey.approved_by_name}}
 
 
 @router.post("/surveys/{response_id}/restore", dependencies=[Depends(admin_guard)])
-def restore_survey(response_id: int, request: Request, db: Session = Depends(get_db)):
+def restore_survey(response_id: int, request: Request, tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """Undoes a rejection: the survey counts and is in the reports again."""
     survey = db.get(SurveyResponse, response_id)
     if not survey:
@@ -572,7 +585,7 @@ def restore_survey(response_id: int, request: Request, db: Session = Depends(get
     survey.approved_at = survey.approved_by_name = None  # waits for an Admin's approval again
     db.commit()
     audit.note(request, target_id=survey.id, summary=f"Restored survey #{survey.id} (no longer rejected)")
-    _reports_follow(db, survey.product_id)
+    _reports_follow(tasks, survey.product_id, survey.round_id)
     return {"response_id": survey.id, "status": survey.status}
 
 

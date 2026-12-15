@@ -298,9 +298,9 @@ export function PlanCard({ p, canAllocate, canEdit, onTeam, onEdit, onDelete }) 
         <footer className="plan-card-actions">
           {canAllocate && <button type="button" className="btn btn-primary btn-sm" onClick={onTeam}>{staffed ? "Change team" : "Allocate team"}</button>}
           {canEdit && <button type="button" className="btn btn-secondary btn-sm" onClick={onEdit}>Edit</button>}
-          {canEdit && (
-            <button type="button" className="btn btn-secondary btn-sm plan-delete" onClick={onDelete} disabled={!deletable}
-              title={deletable ? "" : "Responses have come in for this plan, so it can't be deleted"}>Delete</button>
+          {/* Once any response is in, the plan can only be edited, never deleted */}
+          {deletable && (
+            <button type="button" className="btn btn-secondary btn-sm plan-delete" onClick={onDelete}>Delete</button>
           )}
         </footer>
       )}

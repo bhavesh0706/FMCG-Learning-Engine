@@ -78,8 +78,9 @@ SHEETS: list[tuple[str, str, list[tuple[str, str, bool, str]]]] = [
         ("name", "Rule Name", True, "3-160 characters, unique for the product."),
         ("kind", "Rule Type", True, "From Master > Recipe standard type. An ingredient can have each rule type only once."),
         ("ingredient", "Ingredient", False, "Needed for ingredient rules (must contain, usage %, cost limit, custom)."),
-        ("min", "Minimum", False, "Number. Usage % rules: % of the batch. Custom rules: quantity."),
-        ("max", "Maximum", False, "Number. Cost rules: the highest Cost per KG."),
+        ("pct", "Usage %", False, "Usage % rules only: the ingredient's exact % of the batch, e.g. 55 (one number, not a range)."),
+        ("min", "Minimum", False, "Number. Custom rules: the lowest quantity."),
+        ("max", "Maximum", False, "Number. Cost rules: the highest Cost per KG. Custom rules: the highest quantity."),
         ("unit", "Unit", False, "From Master > Measurement unit (quantity and cost rules). Empty = kg."),
     ]),
     ("recipe", "Recipe", [
@@ -138,7 +139,7 @@ def _example_rows() -> dict:
         "categories": ["Example Snacks", "Savoury snacks (example row: ignored)"],
         "products": ["EXAMPLE-SNK-01", "Example Masala Peanuts", "Example Snacks", "Roasted spiced peanuts"],
         "approved": ["EXAMPLE-SNK-01", "Peanuts"],
-        "standards": ["EXAMPLE-SNK-01", "Peanuts 60-80% of the batch", "Ingredient usage % between", "Peanuts", 60, 80, None],
+        "standards": ["EXAMPLE-SNK-01", "Peanuts 75% of the batch", "Ingredient usage % of the batch", "Peanuts", 75, None, None, None],
         "recipe": ["EXAMPLE-SNK-01", 100, "kg", "100 kg batch = 200 packets of 500 g", "Roast before mixing"],
         "ingredients": ["EXAMPLE-SNK-01", "Peanuts", 75, "kg", 120],
         "process": ["EXAMPLE-SNK-01", 1, "Roast the peanuts at 160 °C for 12 minutes"],
@@ -168,6 +169,16 @@ def masters(db: Session) -> dict:
         "report_roles": [(r.data_code, r.data_value) for r in _master(db, "REPORT_ROLE")],
         "ingredients": [(r.data_value, r.data_value) for r in _master(db, "INGREDIENT")],
     }
+
+
+def _behaves_like_share(kind: str) -> bool:
+    """A Recipe standard type checked as "Ingredient usage % of the batch" (built in, or added in Master like it)."""
+    from app.services.lov import resolve_added_type
+
+    try:
+        return resolve_added_type("RECIPE_STANDARD_TYPE", kind)[0] == "ingredient_share"
+    except ValueError:
+        return False
 
 
 def _key(v) -> str:
@@ -656,6 +667,7 @@ class Run:
 
         fields = {"name": "Rule Name", "kind": "Rule Type", "ingredient": "Ingredient", "min_value": "Minimum",
                   "max_value": "Maximum", "unit": "Unit"}
+        pct_fields = {**fields, "min_value": "Usage %", "max_value": "Usage %"}
         for row, r in self.rows["standards"]:
             p = self._product_of("standards", row, r.get("product"))
             name, kind_text = _text(r.get("name")), _text(r.get("kind"))
@@ -670,6 +682,21 @@ class Run:
                     self._err("standards", row, "kind", f"“{kind_text}” isn't a Recipe standard type in Master.")
             low = self._cell("standards", row, "min", r.get("min"), _number)
             high = self._cell("standards", row, "max", r.get("max"), _number)
+            pct = self._cell("standards", row, "pct", r.get("pct"), _number)
+            share = kind is not None and _behaves_like_share(kind)
+            if share:
+                # Usage %: one exact share of the batch, in its own column (never a Minimum / Maximum range)
+                if low is not None or high is not None:
+                    self._err("standards", row, "pct" if pct is None else "min",
+                              "Usage % is one exact share of the batch: fill Usage % and leave Minimum and Maximum empty.")
+                    continue
+                if pct is None:
+                    self._err("standards", row, "pct", "Usage % is required for a usage % rule, e.g. 55.")
+                    continue
+                low = high = pct
+            elif pct is not None:
+                self._err("standards", row, "pct", "Usage % is only for usage % rules: leave it empty for this rule type.")
+                continue
             unit_text = _text(r.get("unit"))
             unit = None
             if unit_text:
@@ -679,11 +706,12 @@ class Run:
                     continue
             if p is None or not name or kind is None:
                 continue
-            body = self._model("standards", row, fields, StandardIn, name=name, kind=kind, ingredient=_text(r.get("ingredient")),
+            cols = pct_fields if share else fields
+            body = self._model("standards", row, cols, StandardIn, name=name, kind=kind, ingredient=_text(r.get("ingredient")),
                                min_value=low, max_value=high, unit=unit, product_id=p["id"])
             if body is None:
                 continue
-            if self._call("standards", row, fields, "POST", lambda o: "/recipe-standards", add_standard, body=body) is not None:
+            if self._call("standards", row, cols, "POST", lambda o: "/recipe-standards", add_standard, body=body) is not None:
                 self.counts["standards"] += 1
 
     def _recipes(self):

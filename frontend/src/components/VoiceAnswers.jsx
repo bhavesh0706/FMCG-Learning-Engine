@@ -55,9 +55,11 @@ export function useVoiceAnswers({ productId, onAnswers }) {
       const message = out?.heard_nothing ? out.message
         : filled ? `${filled} ${filled === 1 ? "answer" : "answers"} filled from the recording${out?.language ? ` (heard in ${out.language})` : ""}. Check them before continuing.`
         : questionId ? "No answer to this question was heard. Record again, or type the answer."
-        : "No answers were heard. Record again, or type the answers.";
+        : "No answers were heard. Record again, or type or tap the answers.";
       // questionId stays: the message shows under that question (or on the bar for all questions).
-      setState({ phase: "idle", questionId, seconds: 0, message, tone: filled ? "ok" : "warn" });
+      // noAnswer: one question's mic heard nothing for it (the question words its own hint, below)
+      setState({ phase: "idle", questionId, seconds: 0, message, tone: filled ? "ok" : "warn",
+        noAnswer: Boolean(questionId && !filled && !out?.heard_nothing) });
     } catch (err) {
       setState({ phase: "idle", questionId, seconds: 0, message: errorText(err), tone: "error" });
     }
@@ -181,7 +183,15 @@ export function QuestionMic({ voice, question, disabled }) {
 }
 
 /** The result line under one question after its own recording. */
-export function QuestionMicMessage({ voice, question }) {
+// Questions answered by tapping (not by typing): the "no answer heard" hint says "choose".
+const TAPPED = ["rating", "yes_no", "single_choice", "multiple_choice", "preference"];
+
+export function QuestionMicMessage({ voice, question, answered = false }) {
   if (voice.phase !== "idle" || !voice.message || voice.questionId !== question.id) return null;
+  if (voice.noAnswer) {
+    if (answered) return null; // answered by hand since: the hint has done its job
+    const how = TAPPED.includes(question.question_type) ? "choose the answer" : "type the answer";
+    return <span className={`voice-q-msg is-${voice.tone}`}>No answer to this question was heard. Record again, or {how}.</span>;
+  }
   return <span className={`voice-q-msg is-${voice.tone}`}>{voice.message}</span>;
 }

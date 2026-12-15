@@ -59,11 +59,20 @@ def test_a_product_rule_applies_to_that_product_only(client, org, shop):
 
 
 def test_a_category_rule_applies_to_that_category_only(client, org, shop):
-    _rule(client, org, name="Dairy sugar max 9%", kind="ingredient_share", ingredient="sugar", max_value=9, category_id=shop["dairy"].id)
+    _rule(client, org, name="Dairy sugar 8.5%", kind="ingredient_share", ingredient="sugar", max_value=8.5, category_id=shop["dairy"].id)
     lassi, curd = _results(client, org, shop["lassi"]), _results(client, org, shop["curd"])
-    assert lassi["Dairy sugar max 9%"]["status"] == "MET" and lassi["Dairy sugar max 9%"]["actual"] == "8.5%"
-    assert curd["Dairy sugar max 9%"]["status"] == "NOT MET" and "above the maximum 9%" in curd["Dairy sugar max 9%"]["reason"]
-    assert "Dairy sugar max 9%" not in _results(client, org, shop["flakes"])
+    assert lassi["Dairy sugar 8.5%"]["status"] == "MET" and lassi["Dairy sugar 8.5%"]["actual"] == "8.5%"
+    assert lassi["Dairy sugar 8.5%"]["expected"] == "8.5%", "an exact share, not a range"
+    assert curd["Dairy sugar 8.5%"]["status"] == "NOT MET" and "needs exactly 8.5%" in curd["Dairy sugar 8.5%"]["reason"]
+    assert "Dairy sugar 8.5%" not in _results(client, org, shop["flakes"])
+
+
+def test_usage_percent_is_one_exact_value_not_a_range(client, org, shop):
+    r = client.post("/recipe-standards", headers=auth(org), json={"name": "Sugar 5-9%", "kind": "ingredient_share", "ingredient": "sugar",
+                                                                    "min_value": 5, "max_value": 9, "product_id": shop["lassi"].id})
+    assert r.status_code == 400 and "not a range" in r.text
+    one = _rule(client, org, name="Sugar 8.5%", kind="ingredient_share", ingredient="sugar", min_value=8.5, product_id=shop["lassi"].id)
+    assert (one["min_value"], one["max_value"]) == (8.5, 8.5), "one number is saved as min = max"
 
 
 def test_a_rule_needs_a_scope_and_all_products_must_be_explicit(client, org, shop):

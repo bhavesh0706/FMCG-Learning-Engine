@@ -21,7 +21,7 @@ def _full_product(client, org, admin, person, cid):
     for t in ("Taste?", "Sweetness?", "Thickness?", "Aroma?", "Buy again?"):
         client.post(f"/products/{pid}/questions", headers=auth(org), json={"text": t, "question_type": "rating"})
     client.post("/recipe-standards", headers=auth(org), json={"name": "Curd share", "kind": "ingredient_share",
-                                                             "ingredient": "Curd", "min_value": 0, "max_value": 100, "product_id": pid})
+                                                             "ingredient": "Curd", "max_value": 80, "product_id": pid})
     att = client.post(f"/products/{pid}/recipe/attachments", headers=auth(org), files={"file": ("process.pdf", b"%PDF-1.4 test", "application/pdf")})
     assert att.status_code in (200, 201), att.text
     started = client.post(f"/org/products/{pid}/rounds", headers=auth(org), json={})

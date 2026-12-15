@@ -45,3 +45,40 @@ def test_rejecting_keeps_the_survey_but_takes_it_out_of_reports_and_counts(clien
     db.expire_all()
     assert _in_report(db, product, rid) and db.get(SurveyResponse, rid).reject_reason is None
     assert client.post(f"/product-feedback/surveys/{rid}/restore", headers=auth(admin)).status_code == 409
+
+
+def test_a_retake_keeps_the_product_open_to_its_survey_person_after_the_survey_ended(db, catalog):  # noqa: F811
+    from datetime import datetime
+
+    from app.database.models import Respondent, SurveyRound
+    from app.services.product_access import retake_done, round_for_survey, visible_product_ids
+
+    alice = make_user(db)
+    product = catalog["choc"]
+    ended = SurveyRound(product_id=product.id, number=9, status="closed", recipe_version=1, target=5,
+                        closed_at=datetime(2020, 1, 1))
+    db.add(ended)
+    db.flush()
+    person = Respondent(name="Retake Consumer", consent_given=1)
+    db.add(person)
+    db.flush()
+    rejected = SurveyResponse(product_id=product.id, round_id=ended.id, respondent_id=person.id, user_id=alice.id,
+                              status="rejected", retake_requested=1, rejected_at=datetime.utcnow())
+    db.add(rejected)
+    db.commit()
+
+    # Asked to take it again: the ended survey's product is open to alice (and to nobody else).
+    assert product.id in visible_product_ids(db, alice)
+    assert round_for_survey(db, alice, product.id).id == ended.id
+    assert product.id not in visible_product_ids(db, make_user(db))
+
+    # Once the new feedback is submitted, the retake is answered and the product closes again.
+    again = SurveyResponse(product_id=product.id, round_id=ended.id, respondent_id=person.id, user_id=alice.id,
+                           status="submitted")
+    db.add(again)
+    db.commit()
+    retake_done(db, again)
+    db.expire_all()
+    assert db.get(SurveyResponse, rejected.id).retake_requested == 2
+    assert product.id not in visible_product_ids(db, alice)
+    assert round_for_survey(db, alice, product.id) is None

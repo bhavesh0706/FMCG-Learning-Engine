@@ -45,7 +45,7 @@ export default function RejectSurveyDialog({ survey, onClose, onRejected }) {
     >
       <p className="reject-note">
         Nothing is deleted. The feedback is taken out of every count and report, including the consolidated report.
-        You can restore it later.
+        A rejection can't be undone.
       </p>
       <label className="field">
         <span className="field-label">Why is it rejected? <span className="req" aria-hidden="true">*</span></span>

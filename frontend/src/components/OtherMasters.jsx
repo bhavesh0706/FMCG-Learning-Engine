@@ -248,7 +248,7 @@ const PAGE_SIZES = [10, 20, 50, 0];
 const BUILT_IN_TYPES = { rating: "Rating 1–5", yes_no: "Yes / No", single_choice: "Choice (one answer)",
   multiple_choice: "Multiple choice", preference: "Preference (Sample A vs B)", text: "Text answer" }; // 0 = all on one page
 // The six recipe standard rules the app knows how to check (backend BUILT_IN_STANDARD_TYPES).
-const BUILT_IN_STANDARDS = { required_ingredient: "Must contain an ingredient", ingredient_share: "Ingredient usage % between",
+const BUILT_IN_STANDARDS = { required_ingredient: "Must contain an ingredient", ingredient_share: "Ingredient usage % of the batch",
   ingredient_cost_per_kg: "Ingredient cost at most (per UOM)", max_cost_per_kg: "Recipe cost at most (per UOM, whole recipe)",
   costs_complete: "Every ingredient has a cost per KG", custom: "Custom rule (by quantity)" };
 // Lists whose new values work like a built-in value, with those built-in values.

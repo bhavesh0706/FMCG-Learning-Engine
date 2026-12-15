@@ -46,7 +46,7 @@ def _rule(client, org, **body):
 def _three_failing_rules(client, org, product):
     _rule(client, org, name="Cardamom at most 2500/kg", kind="ingredient_cost_per_kg", ingredient="cardamom powder", max_value=2500, product_id=product.id)
     _rule(client, org, name="Recipe at most 80/kg", kind="max_cost_per_kg", max_value=80, product_id=product.id)
-    _rule(client, org, name="Sugar at most 5%", kind="ingredient_share", ingredient="sugar", max_value=5, product_id=product.id)
+    _rule(client, org, name="Sugar 3%", kind="ingredient_share", ingredient="sugar", max_value=3, product_id=product.id)
     _rule(client, org, name="Contains mango pulp", kind="required_ingredient", ingredient="mango pulp", product_id=product.id)  # met
 
 
@@ -68,11 +68,11 @@ def test_three_failed_standards_block_the_round_and_nothing_is_created(client, d
     detail = r.json()["detail"]
     assert detail["code"] == "recipe_standards_not_met" and detail["recipe_version"] == 1
     failed = {f["name"]: f for f in detail["failed_standards"]}
-    assert set(failed) == {"Cardamom at most 2500/kg", "Recipe at most 80/kg", "Sugar at most 5%"}, "the met rule isn't listed"
+    assert set(failed) == {"Cardamom at most 2500/kg", "Recipe at most 80/kg", "Sugar 3%"}, "the met rule isn't listed"
     c = failed["Cardamom at most 2500/kg"]
     assert (c["ingredient"], c["expected"], c["actual"]) == ("cardamom powder", "cardamom powder at most GH₵2,500.00/kg", "Cardamom powder: GH₵2,600.00/kg")
     assert failed["Recipe at most 80/kg"]["actual"] == "GH₵84.14/kg" and failed["Recipe at most 80/kg"]["ingredient"] is None
-    assert (failed["Sugar at most 5%"]["ingredient"], failed["Sugar at most 5%"]["expected"], failed["Sugar at most 5%"]["actual"]) == ("sugar", "at most 5%", "8.5%")
+    assert (failed["Sugar 3%"]["ingredient"], failed["Sugar 3%"]["expected"], failed["Sugar 3%"]["actual"]) == ("sugar", "3%", "8.5%")
     assert _counts(db, lassi) == before, "no round, no notification, product unchanged"
     assert db.query(AuditLog).filter(AuditLog.summary.like(f"Survey not started for product #{lassi.id}%")).count() == 1
     shown = client.get(f"/org/products/{lassi.id}", headers=auth(org)).json()

@@ -1199,7 +1199,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                           </span>
                           {!locked && <QuestionMic voice={voice} question={q} />}
                         </p>
-                        <QuestionMicMessage voice={voice} question={q} />
+                        <QuestionMicMessage voice={voice} question={q} answered={answerFilled(value)} />
                         {q.question_type === "rating" && (
                           <div className="rating-scale">
                             <ChoiceGroup label={q.text} options={["1", "2", "3", "4", "5"]} value={value} onChange={set} compact />
