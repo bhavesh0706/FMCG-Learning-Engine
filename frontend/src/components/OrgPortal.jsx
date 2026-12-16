@@ -878,7 +878,6 @@ function ProductSetupBar({ product, refreshKey }) {
             title={draft ? "Save or discard the recipe changes first." : undefined}
             onClick={() => go(`projects/${item.project.id}`)}>Open project</button>
         </div>
-        {draft && <p className="form-error wf-draft-note" role="alert">The recipe has unsaved changes: click Save (or Discard) on the Recipe tab before opening the project.</p>}
       </>
     );
   }
@@ -899,7 +898,6 @@ function ProductSetupBar({ product, refreshKey }) {
           title={ready ? undefined : draft ? "Save or discard the recipe changes first." : "Save the recipe and meet its recipe standards first."}
           onClick={() => go(`projects/new/${product.id}/${item.version}`)}>Continue to project creation</button>
       </div>
-      {draft && <p className="form-error wf-draft-note" role="alert">The recipe has unsaved changes: click Save (or Discard) on the Recipe tab before creating the project.</p>}
       <StepTrack steps={steps} nextKey={draft ? "recipe" : item.next?.key} pathOf={(s) => setupPath(s.action)} onOpen={go} label={`Setup steps of ${product.name}`} />
     </section>
   );

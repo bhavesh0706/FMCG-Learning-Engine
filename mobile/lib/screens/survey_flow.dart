@@ -459,6 +459,26 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
     _go(_step - 1);
   }
 
+  Future<void> _clearAllAnswers() async {
+    final n = _answeredCount;
+    final ok = await confirmAction(
+      context,
+      title: 'Clear all answers?',
+      message: 'All $n ${n == 1 ? 'answer' : 'answers'} on this page will be removed. You can answer the questions again.',
+      confirmLabel: 'Clear All',
+      cancelLabel: 'Keep',
+    );
+    if (!ok || !mounted) return;
+    setState(() {
+      for (final k in _answers.keys.toList()) {
+        _answers[k] = '';
+      }
+      _fromVoice.clear();
+      _voiceMsg = '';
+      _voiceQ = null;
+    });
+  }
+
   Future<bool> _confirmLeave() => confirmAction(
         context,
         title: 'Leave this survey?',
@@ -1987,6 +2007,12 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
                     backgroundColor: AppColors.brandSoft,
                   ),
                 ),
+              ),
+              const SizedBox(width: 8),
+              // Clear All: empties every answer (typed, tapped or filled by voice), after a confirm
+              TextButton(
+                onPressed: done == 0 || _voicePhase != 'idle' ? null : _clearAllAnswers,
+                child: const Text('Clear All'),
               ),
             ],
           ),

@@ -276,6 +276,39 @@ def _duplicate_problem(body: StandardIn, db: Session, exclude_id: Optional[int] 
     return None
 
 
+def _share_total_problem(body: StandardIn, db: Session, exclude_id: Optional[int] = None) -> Optional[str]:
+    """The Usage % rules of one product together can't go above 100% of the batch (rules of its
+    category and of all products count too). Checked for every product the new rule applies to."""
+    if body.kind != "ingredient_share" or not body.is_active or body.max_value is None:
+        return None
+    rules = [r for r in db.query(RecipeStandard).filter(
+        RecipeStandard.is_active == 1, RecipeStandard.kind == "ingredient_share").all() if r.id != exclude_id]
+
+    def total_for(product_id, category_id) -> float:
+        return sum((r.max_value if r.max_value is not None else (r.min_value or 0)) for r in rules
+                   if r.applies_to_all or (category_id and r.category_id == category_id)
+                   or (product_id and r.product_id == product_id))
+
+    if body.product_id:
+        p = db.get(Product, body.product_id)
+        targets = [(p.id, p.category_id, p.name)] if p else []
+    else:
+        q = db.query(Product)
+        if body.category_id:
+            q = q.filter(Product.category_id == body.category_id)
+        targets = [(p.id, p.category_id, p.name) for p in q.all()]
+        if not targets:  # no products yet: the rules of the same scope still count
+            targets = [(None, body.category_id, None)]
+    worst = max(((total_for(pid, cid), name) for pid, cid, name in targets), default=(0.0, None), key=lambda t: t[0])
+    used, name = worst
+    if used + body.max_value > 100 + 1e-9:
+        left = max(0.0, 100 - used)
+        who = f"“{name}”" if name else "this product"
+        return (f"Usage % of {who}'s ingredients would total {used + body.max_value:g}%: it can't go above 100%. "
+                f"{used:g}% is already used by its other rules, so at most {left:g}% is left for this ingredient.")
+    return None
+
+
 @router.get("/recipe-standards")
 def list_standards(request: Request, product_id: Optional[int] = None, db: Session = Depends(get_db)):
     """Every rule, or with ?product_id= the rules made for that one product."""
@@ -313,7 +346,7 @@ def _standards_lock(db: Session, *scopes) -> None:
 @router.post("/recipe-standards", status_code=201)
 def add_standard(body: StandardIn, request: Request, db: Session = Depends(get_db)):
     _check_standard(body, db)
-    duplicate = _duplicate_problem(body, db)
+    duplicate = _duplicate_problem(body, db) or _share_total_problem(body, db)
     if duplicate:
         raise HTTPException(status_code=409, detail=duplicate)
     _standards_lock(db, body)
@@ -330,7 +363,7 @@ def change_standard(standard_id: int, body: StandardIn, request: Request, db: Se
     if r is None:
         raise HTTPException(status_code=404, detail="Rule not found.")
     _check_standard(body, db)
-    duplicate = _duplicate_problem(body, db, exclude_id=r.id)
+    duplicate = _duplicate_problem(body, db, exclude_id=r.id) or _share_total_problem(body, db, exclude_id=r.id)
     if duplicate:
         raise HTTPException(status_code=409, detail=duplicate)
     _standards_lock(db, r, body)  # neither the rule's current products nor its new ones may be collecting

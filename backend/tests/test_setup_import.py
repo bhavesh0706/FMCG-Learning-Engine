@@ -13,7 +13,7 @@ QUESTIONS = [
     ("How do you rate the taste?", "Rating 1–5", None),
     ("Would you buy it again?", "Yes / No", None),
     ("What did you like most?", "Text answer", None),
-    ("Which pack size do you prefer?", "Choice", "Small | Medium | Large"),
+    ("Which pack size do you prefer?", "Single choice (one answer)", "Small | Medium | Large"),
     ("How do you rate the crunch?", "Rating 1–5", None),
 ]
 
@@ -174,7 +174,7 @@ def test_errors_name_the_sheet_row_and_column_and_nothing_is_saved(client, db):
     sheets = _setup(tag)
     sheets["Recipe Ingredients"].append([f"IMP-{tag}", "Peanuts", 1, "kg", None])             # twice in the recipe
     sheets["Recipe Standards"].append([f"IMP-{tag}", "Other", "No such type", None, None, None, None])
-    sheets["Survey Questions"].append([f"IMP-{tag}", 6, "Pick one", "Choice", "Only one", None, None, None, None])
+    sheets["Survey Questions"].append([f"IMP-{tag}", 6, "Pick one", "Single choice (one answer)", "Only one", None, None, None, None])
     sheets["Survey Plans"].append([f"P-{tag}", 5, "next week", day(3), None, None])            # not a date
     sheets["Products"].append([f"NEW-{tag}", "", f"Imp Cat {tag}", None])                     # no name
     files = {"file": ("s.xlsx", _fill(_template(client, org), sheets), "application/octet-stream")}

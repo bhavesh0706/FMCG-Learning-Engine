@@ -86,8 +86,8 @@ function clientRecipeChange(p) {
 const TYPES = {
   rating: "Rating 1–5",
   yes_no: "Yes / No",
-  single_choice: "Choice",
-  multiple_choice: "Multiple choice",
+  single_choice: "Single choice (one answer)",
+  multiple_choice: "Multiple choice (many answers)",
   preference: "Preference (Sample A vs B)",
   text: "Text answer",
 };
@@ -1818,7 +1818,8 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
                 </button>
               </div>
             </div>
-            {(batchError || batchLive) && <p className="form-error batch-error" role="alert">{batchError || batchLive}</p>}
+            {/* The live batch-weight message shows once: here, unless the ingredients box (which shows it) is open */}
+            {(batchError || (!editing.ingredients && batchLive)) && <p className="form-error batch-error" role="alert">{batchError || batchLive}</p>}
           </div>
         ) : (
           batchLabel(recipe) ? (
@@ -1905,14 +1906,6 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
                 <input className="input" aria-label="Purpose" placeholder="e.g. Sweetness" value={ing.notes}
                   onChange={(e) => setList("ingredients", i, "notes", e.target.value)} />
                 <button type="button" className="icon-btn danger" aria-label={`Remove ingredient ${i + 1}`} onClick={() => removeRow("ingredients", i)}>×</button>
-                {presetOf(ing.name) && (presetOf(ing.name).usage_pct != null || presetOf(ing.name).cost_per_kg != null) && (
-                  <p className="ing-preset">
-                    From the recipe standards:{" "}
-                    {[presetOf(ing.name).usage_pct != null && `${+presetOf(ing.name).usage_pct}% of the batch${batchFor() ? ` = ${+(batchFor().qty * presetOf(ing.name).usage_pct / 100).toFixed(3)} ${batchFor().unit}` : " (set the batch size to fill the quantity)"}`,
-                      presetOf(ing.name).cost_per_kg != null && `${formatMoney(presetOf(ing.name).cost_per_kg)} per kg`].filter(Boolean).join(" · ")}
-                    {" "}· you can change both.
-                  </p>
-                )}
                 {unmetFor(ing.name).length > 0 && (
                   <p className="ing-unmet" role="alert">{unmetFor(ing.name).map(unmetText).join(" · ")}</p>
                 )}
@@ -2003,7 +1996,7 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
         ) : (
           <p className="recipe-empty">No ingredients yet.</p>
         )}
-        {batchCheck(recipe).checked && (
+        {batchCheck(recipe).checked && !(editing.ingredients && batchLive) && (
           <p className={`batch-check ${batchCheck(recipe).ok ? "is-ok" : "is-over"}`} role={batchCheck(recipe).ok ? "status" : "alert"}>
             {batchCheck(recipe).message}
           </p>

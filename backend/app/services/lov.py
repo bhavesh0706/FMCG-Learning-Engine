@@ -64,8 +64,8 @@ DEFAULTS = [
     ("QUESTION_TYPE", "Question type", 1, [
         ("rating", "Rating 1–5", None),
         ("yes_no", "Yes / No", None),
-        ("single_choice", "Choice", None),
-        ("multiple_choice", "Multiple choice", None),
+        ("single_choice", "Single choice (one answer)", None),
+        ("multiple_choice", "Multiple choice (many answers)", None),
         ("preference", "Preference (Sample A vs B)", None),
         ("text", "Text answer", None),
         # The Super Admin writes the answer type for the question; the respondent answers in words.
@@ -130,6 +130,9 @@ RENAMED_DEFAULTS = {
     ("USAGE_PERIOD", "last_3_months"): ("In the last 3 months", "For the last 3 months"),
     ("USAGE_PERIOD", "more_than_3_months"): ("More than 3 months ago", "For more than 3 months"),
     ("REPORT_BREAKDOWN", "usage_period"): ("When used", "How long used"),
+    # "Choice" and "Multiple choice" read alike: each now says how many answers it takes
+    ("QUESTION_TYPE", "single_choice"): ("Choice", "Single choice (one answer)"),
+    ("QUESTION_TYPE", "multiple_choice"): ("Multiple choice", "Multiple choice (many answers)"),
 }
 
 

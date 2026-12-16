@@ -18,7 +18,7 @@ import {
    - QuestionTemplatesPage (Super Admin > Settings > Question Templates): create, edit and remove
      templates per category. */
 
-const TYPE = { rating: "Rating 1–5", single_choice: "Single choice", multiple_choice: "Multiple choice", yes_no: "Yes / No",
+const TYPE = { rating: "Rating 1–5", single_choice: "Single choice (one answer)", multiple_choice: "Multiple choice (many answers)", yes_no: "Yes / No",
   text: "Text answer", preference: "Preference (A vs B)", number: "Number" };
 const errorText = (e, fallback) => {
   const d = e?.response?.data?.detail;
@@ -316,17 +316,21 @@ function questionProblem(q, base) {
   return "";
 }
 
-export function TemplateEditorDialog({ template = null, categories, defaultCategoryId = "", onClose, onSaved }) {
+export function TemplateEditorDialog({ template = null, categories, defaultCategoryId = "", onClose, onSaved, onChanged }) {
   const types = typeChoices(); // read on every render: follows Master as soon as it loads or changes
   const baseOf = (code) => types.find((t) => t.code === code)?.base || code;
   const [name, setName] = useState(template?.name || "");
   const [description, setDescription] = useState(template?.description || "");
   const [categoryId, setCategoryId] = useState(template ? (template.category_id != null ? String(template.category_id) : "") : defaultCategoryId);
   const [questions, setQuestions] = useState(() => (template?.questions?.length
-    ? template.questions.map((q) => ({ ...q, question_type: q.type_code || q.question_type, options: q.options || [], required: q.required !== false }))
+    ? template.questions.map((q) => ({ ...q, question_type: q.type_code || q.question_type, options: q.options || [], required: q.required !== false, allow_other: false }))
     : [blankQuestion()]));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Each question has its own Save: it saves the template and keeps the dialog open.
+  const [savedId, setSavedId] = useState(template?.id ?? null);
+  const [snap, setSnap] = useState(() => questions.map((q) => JSON.stringify(q)));
+  const [justSaved, setJustSaved] = useState(null); // index of the question saved last
   const change = (i, patch) => setQuestions((qs) => qs.map((q, k) => (k === i ? { ...q, ...patch } : q)));
   const move = (i, d) => setQuestions((qs) => {
     const next = [...qs];
@@ -336,9 +340,15 @@ export function TemplateEditorDialog({ template = null, categories, defaultCateg
   const problems = questions.map((q) => questionProblem(q, baseOf(q.question_type)));
   const ready = name.trim().length >= 2 && questions.length > 0 && questions.length <= MAX_QUESTIONS
     && problems.every((p) => !p) && !overWords(description);
-  const save = async () => {
+  const save = async (row = null) => {
+    if (row != null && !ready) {
+      const bad = problems.findIndex((p) => p);
+      return setError(name.trim().length < 2 ? "Enter the template name before saving a question."
+        : bad >= 0 ? `Fix question ${bad + 1} first: ${problems[bad]}` : "Fix the template before saving.");
+    }
     setBusy(true);
     setError("");
+    setJustSaved(null);
     const body = {
       name: name.trim(), description: description.trim() || null, category_id: categoryId ? Number(categoryId) : null,
       questions: questions.map((q) => {
@@ -347,13 +357,16 @@ export function TemplateEditorDialog({ template = null, categories, defaultCateg
         return { text: q.text.trim(), question_type: q.question_type, required: q.required,
           ...(CHOICE[base] || (base === "preference" && opts.length) ? { options: opts } : {}),
           ...(q.report_role ? { report_role: q.report_role } : {}),
-          ...(q.question_type === "other" ? { type_label: (q.type_label || "").trim() } : {}),
-          ...(CHOICE[base] && base !== "preference" && q.allow_other ? { allow_other: true } : {}) };
+          ...(q.question_type === "other" ? { type_label: (q.type_label || "").trim() } : {}) };
       }),
     };
     try {
-      const saved = template ? await updateQuestionTemplate(template.id, body) : await createQuestionTemplate(body);
-      onSaved(saved);
+      const saved = savedId ? await updateQuestionTemplate(savedId, body) : await createQuestionTemplate(body);
+      if (row == null) return onSaved(saved);
+      setSavedId(saved?.id ?? savedId);
+      setSnap(questions.map((q) => JSON.stringify(q)));
+      setJustSaved(row);
+      onChanged?.(saved);
     } catch (e) {
       setError(errorText(e, "The template couldn't be saved. Try again."));
     } finally {
@@ -361,11 +374,11 @@ export function TemplateEditorDialog({ template = null, categories, defaultCateg
     }
   };
   return (
-    <Modal title={template ? `Edit “${template.name}”` : "Add question template"} size="wide" icon="questions" onClose={onClose}
+    <Modal title={template ? `Edit “${template.name}”` : "Add question template"} size="qte" icon="questions" onClose={onClose}
       footer={(
         <>
           <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-          <button type="button" className="btn btn-primary" onClick={save} disabled={!ready || busy}>{busy ? "Saving…" : template ? "Save Changes" : "Create Template"}</button>
+          <button type="button" className="btn btn-primary" onClick={() => save()} disabled={!ready || busy}>{busy ? "Saving…" : savedId ? "Save Changes" : "Create Template"}</button>
         </>
       )}>
       <div className="qte-top">
@@ -403,7 +416,7 @@ export function TemplateEditorDialog({ template = null, categories, defaultCateg
                 <input className="input" value={q.text} maxLength={500} placeholder="e.g. How would you rate the taste of {product}?"
                   aria-label={`Question ${i + 1}`} onChange={(e) => change(i, { text: e.target.value })} />
                 <Select className="input qte-type" value={q.question_type} aria-label={`Question ${i + 1} type`}
-                  onChange={(e) => change(i, { question_type: e.target.value, options: [] })}>
+                  onChange={(e) => change(i, { question_type: e.target.value, options: [], optionsText: undefined })}>
                   {types.map((t) => <option key={t.code} value={t.code}>{t.label}</option>)}
                   {/* A saved question keeps its type even if that type was later removed from Master. */}
                   {!types.some((t) => t.code === q.question_type) && (
@@ -412,6 +425,12 @@ export function TemplateEditorDialog({ template = null, categories, defaultCateg
                 </Select>
                 <label className="qte-req"><input type="checkbox" checked={q.required} onChange={(e) => change(i, { required: e.target.checked })} /> Mandatory</label>
                 <span className="qte-actions">
+                  {justSaved === i && snap[i] === JSON.stringify(q) ? (
+                    <span className="qte-saved" role="status">✓ Saved</span>
+                  ) : (
+                    <button type="button" className="btn btn-primary btn-sm qte-save" disabled={busy || !q.text.trim() || snap[i] === JSON.stringify(q)}
+                      aria-label={`Save question ${i + 1}`} onClick={() => save(i)}>Save</button>
+                  )}
                   <button type="button" className="icon-btn" aria-label="Move up" title="Move up" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
                   <button type="button" className="icon-btn" aria-label="Move down" title="Move down" disabled={i === questions.length - 1} onClick={() => move(i, 1)}>↓</button>
                   <button type="button" className="icon-btn" aria-label="Remove question" title="Remove" disabled={questions.length === 1}
@@ -419,19 +438,15 @@ export function TemplateEditorDialog({ template = null, categories, defaultCateg
                 </span>
               </div>
               {needsOptions && (
-                <input className="input qte-options" value={q.options.join(", ")}
+                <input className="input qte-options" value={q.optionsText ?? q.options.join(", ")}
                   placeholder={base === "preference" ? "Sample A, Sample B" : "Options, separated by commas"}
                   aria-label={`Question ${i + 1} options`}
-                  onChange={(e) => change(i, { options: e.target.value.split(",") })} />
+                  onChange={(e) => change(i, { optionsText: e.target.value, options: e.target.value.split(",") })} />
               )}
               {q.question_type === "other" && (
                 <input className="input qte-options" maxLength={80} value={q.type_label || ""}
                   placeholder="Write the answer type, e.g. Age in years" aria-label={`Question ${i + 1} answer type`}
                   onChange={(e) => change(i, { type_label: e.target.value })} />
-              )}
-              {CHOICE[base] && base !== "preference" && (
-                <label className="qte-req qte-other"><input type="checkbox" checked={Boolean(q.allow_other)}
-                  onChange={(e) => change(i, { allow_other: e.target.checked })} /> Add An “Other (Please Specify)” Option</label>
               )}
               {q.text.trim() && problems[i] && <p className="form-error small">{problems[i]}</p>}
             </li>
@@ -515,7 +530,7 @@ export default function QuestionTemplatesPage() {
                     <td>{t.category_name ? <span className="status-chip is-act">{t.category_name}</span> : <span className="status-chip is-neutral">General</span>}</td>
                     <td>{t.question_count}</td>
                     <td className="muted">{t.updated_at ? new Date(t.updated_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—"}</td>
-                    <td className="cell-action">
+                    <td className="cell-action qt-row-actions">
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing(t)}>Edit</button>{" "}
                       <button type="button" className="btn btn-sm btn-danger-ghost" onClick={() => remove(t)}>Delete</button>
                     </td>
@@ -529,7 +544,7 @@ export default function QuestionTemplatesPage() {
       {editing && (
         <TemplateEditorDialog template={editing === "new" ? null : editing} categories={categories}
           defaultCategoryId={cat !== "all" && cat !== "general" ? cat : ""}
-          onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />
+          onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} onChanged={load} />
       )}
     </section>
   );

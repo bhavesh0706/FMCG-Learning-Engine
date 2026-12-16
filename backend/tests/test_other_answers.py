@@ -89,3 +89,16 @@ def test_respondents_can_write_an_other_answer(client, db):
     by_id = {q["question_id"]: q for q in report["questions"]}
     assert by_id[1]["distribution"] == {"Other": 1} and by_id[1]["other_answers"] == ["Weekly market"]
     assert by_id[2]["distribution"] == {"Nut": 1, "Other": 1} and by_id[2]["other_answers"] == ["Mango"]
+
+
+def test_a_template_keeps_its_other_question(client, db):
+    """Saving a template keeps an "Other" question as Other, with its written answer type."""
+    org = make_user(db, role="client")
+    qs = [{"text": f"Question {i} about {{product}}?", "question_type": "rating"} for i in range(4)]
+    qs.append({"text": "Where would you buy it?", "question_type": "other", "type_label": "Preferred Location"})
+    made = client.post("/question-templates", headers=auth(org), json={"name": _unique("Other kept "), "questions": qs})
+    assert made.status_code == 201, made.text
+    last = made.json()["questions"][-1]
+    assert (last["type_code"], last["type_label"]) == ("other", "Preferred Location")
+    again = client.put(f"/question-templates/{made.json()['id']}", headers=auth(org), json={"name": made.json()["name"], "questions": qs})
+    assert again.status_code == 200 and again.json()["questions"][-1]["type_code"] == "other"

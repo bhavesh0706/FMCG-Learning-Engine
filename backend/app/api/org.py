@@ -483,7 +483,10 @@ def round_snapshot(product_id: int, number: int, request: Request, db: Session =
         "round": survey,
         "recipe": {"version": version, "saved_at": _iso(saved.created_at) if saved is not None else None,
                    "saved_by": saved.changed_by_name if saved is not None else None,
-                   "batch_size": recipe.get("batch_size"), "ingredients": recipe.get("ingredients") or [],
+                   # The batch exactly as saved (size + unit), not re-read from the description text
+                   "batch_size": recipe.get("batch_size"), "batch_qty": recipe.get("batch_qty"),
+                   "batch_unit": recipe.get("batch_unit"), "batch_kg": recipe.get("batch_kg"),
+                   "ingredients": recipe.get("ingredients") or [],
                    "steps": recipe.get("steps") or [], "process": recipe.get("process"), "notes": recipe.get("notes"),
                    "has_recipe": bool(recipe)},
         "standards": standards,

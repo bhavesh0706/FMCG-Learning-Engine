@@ -11,6 +11,7 @@ import { fillArray, lovChildren, lovMatch, lovValues, masterOptions, onLovLoaded
 import { API_BASE_URL } from "../config";
 import { captureFix, describeFix, fixFields, isPlaceholder, keepFix, keptFix, placeholderFor } from "../services/gps";
 import Select from "./Select";
+import { confirmDialog } from "./ConfirmDialog";
 import { QuestionMic, QuestionMicMessage, useVoiceAnswers, VoiceAnswersBar } from "./VoiceAnswers";
 
 /*
@@ -1170,8 +1171,20 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
           <>
             <div className="survey-step-head">
               <h2 className="survey-step-title">Questions about {product?.name}</h2>
-              <span className="answered-count" aria-live="polite">
-                {answeredCount} of {questions.length} answered
+              <span className="survey-step-actions">
+                <span className="answered-count" aria-live="polite">
+                  {answeredCount} of {questions.length} answered
+                </span>
+                {/* Clear All: empties every answer (typed, tapped or filled by voice), after a confirm */}
+                <button type="button" className="btn btn-secondary btn-sm" disabled={answeredCount === 0 || voice.phase !== "idle"}
+                  onClick={async () => {
+                    const ok = await confirmDialog({ title: "Clear all answers?", message: `All ${answeredCount} ${answeredCount === 1 ? "answer" : "answers"} on this page will be removed. You can answer the questions again.`,
+                      confirmLabel: "Clear All", danger: true });
+                    if (!ok) return;
+                    setAnswers((prev) => Object.fromEntries(Object.keys(prev).map((k) => [k, ""])));
+                    setFromVoice(new Set());
+                    voice.cancel();
+                  }}>Clear All</button>
               </span>
             </div>
 

@@ -14777,3 +14777,18 @@ code { background: #eef2f8; color: #1e3a5f; border: 1px solid #d7e0ec; border-ra
 .modal.modal-setup .modal-head, .modal.modal-setup .modal-foot { flex: none; }
 .modal.modal-setup .modal-foot { border-top: 1px solid var(--line, #e3e8ef); }
 .modal.modal-setup .modal-body { flex: 1; min-height: 0; overflow-y: auto; align-content: start; padding-bottom: 12px; }
+
+/* Question Templates: Edit and Delete side by side; each question's own Save */
+.qt-row-actions { white-space: nowrap; }
+.qt-row-actions .btn { display: inline-flex; vertical-align: middle; }
+.qte-actions .qte-save { padding: 4px 12px; }
+.qte-saved { font-size: 12.5px; font-weight: 600; color: #1f7a4d; padding: 0 6px; white-space: nowrap; }
+
+/* Question template popup: fixed header and buttons, only the form scrolls, shorter popup */
+.modal.modal-qte { width: min(1100px, calc(100vw - 48px)); display: flex; flex-direction: column; height: min(680px, calc(100vh - 80px)); overflow: hidden; }
+.modal.modal-qte .modal-head, .modal.modal-qte .modal-foot { flex: none; }
+.modal.modal-qte .modal-foot { border-top: 1px solid var(--line, #e3e8ef); }
+.modal.modal-qte .modal-body { flex: 1; min-height: 0; overflow-y: auto; align-content: start; padding-bottom: 12px; }
+
+/* Survey Questions step: "N of M answered" with the Clear All button beside it */
+.survey-step-actions { display: inline-flex; align-items: center; gap: 12px; }

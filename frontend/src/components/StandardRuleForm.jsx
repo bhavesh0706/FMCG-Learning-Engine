@@ -165,6 +165,15 @@ export default function StandardRuleForm({ productId = null, rule = null, onSave
     if (bk === "ingredient_share") {
       const pct = num(f.max_value);
       if (pct == null || !(pct > 0) || pct > 100) return setError("Enter the ingredient's Usage % of the batch (more than 0, at most 100).");
+      // The product's Usage % rules together can't go above 100% of the batch (the server checks it too).
+      if (productId) {
+        const used = (rules || []).filter((r) => r.id !== (rule?.id ?? null) && ruleKind(r) === "ingredient_share" && r.is_active !== false)
+          .reduce((n, r) => n + Number(r.max_value ?? r.min_value ?? 0), 0);
+        if (used + pct > 100 + 1e-9) {
+          return setError(`Usage % of this product's ingredients would total ${+(used + pct).toFixed(2)}%: it can't go above 100%. `
+            + `${+used.toFixed(2)}% is already used by its other rules, so at most ${+Math.max(0, 100 - used).toFixed(2)}% is left for this ingredient.`);
+        }
+      }
     }
     if (NEEDS_INGREDIENT.includes(bk) && taken.has(norm(f.ingredient))) {
       return setError(`“${f.ingredient.trim()}” already has a “${KINDS[f.kind] || f.kind}” rule: edit that rule instead.`);

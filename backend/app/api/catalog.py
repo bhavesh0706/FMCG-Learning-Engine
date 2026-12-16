@@ -646,11 +646,12 @@ def question_dicts(questions) -> List[dict]:
     """
     out = []
     for i, q in enumerate(questions or [], start=1):
-        data = q if isinstance(q, dict) else {
+        # A saved question dict keeps its Master type in type_code (question_type is the type it behaves like)
+        data = ({**q, "question_type": q.get("type_code") or q.get("question_type")} if isinstance(q, dict) else {
             "text": q.text, "question_type": getattr(q, "type_code", None) or q.question_type, "options": q.options,
             "required": bool(q.required), "report_role": getattr(q, "report_role", None),
             "type_label": getattr(q, "type_label", None), "allow_other": bool(getattr(q, "allow_other", 0)),
-        }
+        })
         try:
             checked = QuestionIn(**{k: data.get(k) for k in ("text", "question_type", "options", "required", "report_role",
                                                              "type_label", "allow_other") if data.get(k) is not None})

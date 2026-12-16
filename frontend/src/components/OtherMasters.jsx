@@ -245,8 +245,8 @@ function DeleteTableDialog({ table, onClose, onDeleted }) {
 
 const PAGE_SIZES = [10, 20, 50, 0];
 // The six question types the app itself knows how to ask and report (backend BUILT_IN_QUESTION_TYPES).
-const BUILT_IN_TYPES = { rating: "Rating 1–5", yes_no: "Yes / No", single_choice: "Choice (one answer)",
-  multiple_choice: "Multiple choice", preference: "Preference (Sample A vs B)", text: "Text answer" }; // 0 = all on one page
+const BUILT_IN_TYPES = { rating: "Rating 1–5", yes_no: "Yes / No", single_choice: "Single choice (one answer)",
+  multiple_choice: "Multiple choice (many answers)", preference: "Preference (Sample A vs B)", text: "Text answer" }; // 0 = all on one page
 // The six recipe standard rules the app knows how to check (backend BUILT_IN_STANDARD_TYPES).
 const BUILT_IN_STANDARDS = { required_ingredient: "Must contain an ingredient", ingredient_share: "Ingredient usage % of the batch",
   ingredient_cost_per_kg: "Ingredient cost at most (per UOM)", max_cost_per_kg: "Recipe cost at most (per UOM, whole recipe)",

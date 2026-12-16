@@ -898,8 +898,8 @@ class _RecipeEditorPageState extends State<RecipeEditorPage> {
 const _typeLabels = {
   'rating': 'Rating 1–5',
   'yes_no': 'Yes / No',
-  'single_choice': 'Single choice',
-  'multiple_choice': 'Multiple choice',
+  'single_choice': 'Single choice (one answer)',
+  'multiple_choice': 'Multiple choice (many answers)',
   'preference': 'Preference (Sample A vs B)',
   'text': 'Text answer',
 };
