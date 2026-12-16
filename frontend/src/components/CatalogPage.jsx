@@ -732,7 +732,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
               <div className="catalog-main-actions">
                 {/* An empty category shows its own Add product box below instead */}
                 {category.is_active && (visible.length > 0 || query) && canDo("fmcg.sa.product.create") && (
-                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setDialog({ type: "product" })}>Add product</button>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setDialog({ type: "product" })}>+ Add product</button>
                 )}
                 {canDo("fmcg.sa.category.edit") && (
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDialog({ type: "category", category })}>Edit category</button>
@@ -783,7 +783,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
                 ? "Add a product to start collecting feedback on it."
                 : "The Super Admin adds products in their portal."}</p>
               {!query && canManage && canDo("fmcg.sa.product.create") && (!category || category.is_active) && (
-                <button type="button" className="btn btn-primary" onClick={() => setDialog({ type: "product" })}>Add product</button>
+                <button type="button" className="btn btn-primary" onClick={() => setDialog({ type: "product" })}>+ Add product</button>
               )}
             </div>
           ) : (

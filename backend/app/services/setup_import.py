@@ -464,6 +464,9 @@ class Run:
         self.lists = masters(db)
         self.cats: dict = {}       # name key -> {"id", "name", "code", "new", "row"}
         self.products: dict = {}   # code key -> {"id", "name", "sku", "category", "row"}
+        # Product codes already in ShelfVoice: reported once on the Products sheet, and every other
+        # sheet's rows of that product are left out without repeating the problem.
+        self.existing: set = set()
         self.projects: dict = {}   # ref key -> {"id", "code", "name", "row"}
         self.counts = {"standards": 0, "approved": 0, "recipes": 0, "questions": 0, "plans": 0, "new_ingredients": 0}
         self.recipes: list = []
@@ -547,7 +550,7 @@ class Run:
             self._err(sheet, row, "product", "Product Code is required.")
             return None
         p = self.products.get(_key(code))
-        if p is None:
+        if p is None and _key(code) not in self.existing:
             self._err(sheet, row, "product", f"“{code}” isn't a product on the Products sheet.")
         return p
 
@@ -596,7 +599,7 @@ class Run:
         from app.database.models import Category, Product
 
         fields = {"name": "Product Name", "sku": "Product Code", "description": "Description", "category_id": "Category Name"}
-        taken = {_key(s) for (s,) in self.db.query(Product.sku).filter(Product.sku.isnot(None)).all()}
+        taken = {_key(p.sku): p for p in self.db.query(Product).filter(Product.sku.isnot(None)).all()}
         others = {_key(c.name): c for c in self.db.query(Category).all()}
         for row, r in self.rows["products"]:
             sku, name, cat_name = _text(r.get("sku")), _text(r.get("name")), _text(r.get("category"))
@@ -611,7 +614,12 @@ class Run:
                 self._err("products", row, "sku", f"{sku} is on the Products sheet twice (row {self.products[_key(sku)]['row']}).")
                 continue
             if _key(sku) in taken:
-                self._err("products", row, "sku", f"{sku} already exists.")
+                have = taken[_key(sku)]
+                where = self.db.get(Category, have.category_id) if have.category_id else None
+                self.existing.add(_key(sku))
+                self._err("products", row, "sku",
+                          f"The product “{have.name}” ({have.sku}) already exists"
+                          + (f" in the {where.name} category" if where else "") + ".")
                 continue
             cat = self.cats.get(_key(cat_name))
             if cat is None:

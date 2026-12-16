@@ -151,7 +151,22 @@ def test_existing_categories_are_reused_and_existing_codes_refused(client, db):
     files = {"file": ("s.xlsx", _fill(_template(client, org), again), "application/octet-stream")}
     body = client.post(f"{URL}/check", headers=auth(org), files=files).json()
     assert body["ok"] is False
-    assert {"sheet": "Products", "row": 3, "column": "Product Code", "message": f"TAKEN-{tag} already exists."} in body["errors"]
+    same = {"sheet": "Products", "row": 3, "column": "Product Code",
+            "message": f"The product “Taken {tag}” (TAKEN-{tag}) already exists in the Existing Cat {tag} category."}
+    assert same in body["errors"]
+
+    # The whole setup of a product that already exists: that one problem, not one per row of every sheet.
+    code = again["Products"][0][0]
+    whole = _setup(_unique("E"))
+    old = whole["Products"][0][0]
+    for rows in whole.values():
+        for r in rows:
+            for i, v in enumerate(r):
+                if v == old:
+                    r[i] = code
+    files = {"file": ("s.xlsx", _fill(_template(client, org), whole), "application/octet-stream")}
+    body = client.post(f"{URL}/check", headers=auth(org), files=files).json()
+    assert body["errors"] == [same], body["errors"]
 
 
 def test_errors_name_the_sheet_row_and_column_and_nothing_is_saved(client, db):

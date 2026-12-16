@@ -832,6 +832,7 @@ class AdminTeamPage extends StatefulWidget {
 class _AdminTeamPageState extends State<AdminTeamPage> {
   String _filter = 'all';
   String _query = '';
+  String _tab = 'members'; // members | admins (web: Team tabs)
 
   bool _activeToday(Json u) => intOf(asJson(u['stats'])['today']) > 0;
 
@@ -866,40 +867,45 @@ class _AdminTeamPageState extends State<AdminTeamPage> {
           }
         }
 
+        final admins = users.where((u) => str(u['role']) == 'admin').toList();
         return ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
-            Text('Survey executives using the mobile app. Add executives and choose who may see their survey history.',
-                style: TextStyle(color: AppColors.muted, height: 1.4)),
+            FilledButton.icon(onPressed: add, icon: const Icon(Icons.person_add_alt_1), label: const Text('Add Team Member')),
             const SizedBox(height: 12),
-            FilledButton.icon(onPressed: add, icon: const Icon(Icons.person_add_alt_1), label: const Text('Add team member')),
+            // Same tabs as the web Team page
+            SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: [
+                ButtonSegment(value: 'members', label: Text('Survey Persons ${members.length}')),
+                ButtonSegment(value: 'admins', label: Text('Admins ${admins.length}')),
+              ],
+              selected: {_tab},
+              onSelectionChanged: (s) => setState(() => _tab = s.first),
+            ),
             const SizedBox(height: 12),
-            _AdminsSection(admins: users.where((u) => str(u['role']) == 'admin').toList(), onChanged: reload),
-            const SizedBox(height: 12),
+            if (_tab == 'admins') _AdminsSection(admins: admins, onChanged: reload),
+            if (_tab == 'members') ..._membersList(counts, shown, reload),
+          ],
+        );
+      },
+    );
+  }
+
+  List<Widget> _membersList(Map<String, int> counts, List<Json> shown, Future<void> Function() reload) => [
             TextField(
               decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search by name, mobile or email'),
               onChanged: (v) => setState(() => _query = v),
             ),
             const SizedBox(height: 10),
             Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final f in const [('all', 'All'), ('history', 'History on'), ('today', 'Active today'), ('disabled', 'Disabled')])
+              for (final f in const [('all', 'All'), ('history', 'History On'), ('today', 'Active Today'), ('disabled', 'Disabled')])
                 ChoiceChip(label: Text('${f.$2} ${counts[f.$1]}'), selected: _filter == f.$1, onSelected: (_) => setState(() => _filter = f.$1)),
             ]),
             const SizedBox(height: 10),
             if (shown.isEmpty) const EmptyNote(icon: Icons.groups_outlined, title: 'No team members here', text: 'Add a survey executive to get started.'),
-            for (final u in shown) ...[_MemberCard(user: u, onChanged: reload), const SizedBox(height: 8)],
-            const SizedBox(height: 6),
-            Text(
-              'Survey history on: the executive\'s app shows the History tab with their own surveys. '
-              'Active off: their login is refused; their account and surveys are kept. '
-              'Sign out everywhere ends every sign-in of that person (lost or shared phone).',
-              style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.45),
-            ),
-          ],
-        );
-      },
-    );
-  }
+            for (final u in shown) ...[_MemberCard(user: u, onChanged: reload), const SizedBox(height: 10)],
+          ];
 }
 
 class _MemberCard extends StatelessWidget {
@@ -969,68 +975,90 @@ class _MemberCard extends StatelessWidget {
       if (saved == true) await onChanged();
     }
 
-    return Panel(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          CircleAvatar(
-            radius: 18,
-            backgroundColor: AppColors.brandSoft,
-            child: Text(str(u['name'], '?')[0].toUpperCase(), style: TextStyle(color: AppColors.brand, fontWeight: FontWeight.w800)),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(str(u['name']), style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.ink)),
-              Text(str(u['mobile'], str(u['email'])), style: TextStyle(fontSize: 12, color: AppColors.muted)),
-            ]),
-          ),
-          if (u['is_active'] == false) const Pill('Disabled', tone: 'neg'),
+    final active = u['is_active'] != false;
+    final contact = [str(u['mobile']), str(u['email'])].where((x) => x.isNotEmpty).join(' · ');
+    final lastSurvey = agoText(s['last_survey_at']);
+    final lastLogin = agoText(u['last_login_at']);
+    final me = id == Session.user.value?.id;
+
+    // Same columns as the web Team table: person · surveys · last activity · can survey ·
+    // survey history · status · actions (icons)
+    return Opacity(
+      opacity: active ? 1 : 0.7,
+      child: Panel(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            CircleAvatar(
+              radius: 18,
+              backgroundColor: AppColors.brandSoft,
+              child: Text(str(u['name'], '?')[0].toUpperCase(), style: TextStyle(color: AppColors.brand, fontWeight: FontWeight.w800)),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(str(u['name']), style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.ink)),
+                Text(contact.isEmpty ? '—' : contact, style: TextStyle(fontSize: 12, color: AppColors.muted)),
+              ]),
+            ),
+            Pill(active ? 'Active' : 'Disabled', tone: active ? 'ok' : 'neg'),
+          ]),
+          const SizedBox(height: 12),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(
+              child: _col('Surveys', '${intOf(s['total'])}', '${intOf(s['today'])} today · ${intOf(s['this_week'])} this week'),
+            ),
+            Expanded(
+              child: _col('Last Activity', lastSurvey.isEmpty ? 'No surveys yet' : 'Surveyed $lastSurvey',
+                  lastLogin.isEmpty ? 'Never signed in' : 'Signed in $lastLogin', small: true),
+            ),
+          ]),
+          const SizedBox(height: 10),
+          Row(children: [
+            Text('Can Survey', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.muted)),
+            const SizedBox(width: 8),
+            InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: manageProducts,
+              child: Pill(assigned == 0 ? 'Not Assigned' : '$assigned Open', tone: assigned == 0 ? 'muted' : 'ok'),
+            ),
+            const Spacer(),
+            Text('Survey History', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.muted)),
+            Switch(
+              value: u['can_view_history'] == true,
+              onChanged: (v) => run(() => AdminApi.updateMember(id, {'can_view_history': v}),
+                  v ? 'Survey history turned on.' : 'Survey history turned off.'),
+            ),
+          ]),
+          const Divider(height: 18),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            _action(Icons.lock_reset, 'Reset password', resetPassword),
+            const SizedBox(width: 8),
+            _action(Icons.logout, 'Sign out everywhere', signOut),
+            if (!me) ...[
+              const SizedBox(width: 8),
+              _action(Icons.power_settings_new, active ? 'Disable' : 'Reactivate', toggleActive,
+                  color: active ? AppColors.warn : AppColors.pos),
+            ],
+          ]),
         ]),
-        const SizedBox(height: 10),
-        Row(children: [
-          Expanded(child: _num('Today', '${intOf(s['today'])}')),
-          Expanded(child: _num('This week', '${intOf(s['this_week'])}')),
-          Expanded(child: _num('Total', '${intOf(s['total'])}', sub: '${intOf(s['analyzed'])} analyzed')),
-        ]),
-        const SizedBox(height: 8),
-        Text('Last survey ${agoText(s['last_survey_at']).isEmpty ? '—' : agoText(s['last_survey_at'])} · '
-            'last login ${agoText(u['last_login_at']).isEmpty ? 'never' : agoText(u['last_login_at'])}',
-            style: TextStyle(fontSize: 12, color: AppColors.muted)),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: manageProducts,
-          icon: const Icon(Icons.inventory_2_outlined, size: 18),
-          label: Text(assigned == 0 ? 'Nothing to survey · Manage' : 'Can survey $assigned ${assigned == 1 ? 'product' : 'products'} · Manage'),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          title: const Text('Survey history'),
-          value: u['can_view_history'] == true,
-          onChanged: (v) => run(() => AdminApi.updateMember(id, {'can_view_history': v}),
-              v ? 'Survey history turned on.' : 'Survey history turned off.'),
-        ),
-        Row(children: [
-          Text('Status', style: TextStyle(color: AppColors.ink2)),
-          const SizedBox(width: 8),
-          Pill(u['is_active'] == false ? 'Disabled' : 'Active', tone: u['is_active'] == false ? 'neg' : 'ok'),
-          const Spacer(),
-          if (id != Session.user.value?.id)
-            TextButton(onPressed: toggleActive, child: Text(u['is_active'] == false ? 'Reactivate' : 'Disable')),
-        ]),
-        Wrap(spacing: 4, children: [
-          TextButton(onPressed: resetPassword, child: const Text('Reset password')),
-          TextButton(onPressed: signOut, child: const Text('Sign out everywhere')),
-        ]),
-      ]),
+      ),
     );
   }
 
-  Widget _num(String label, String value, {String? sub}) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(label, style: TextStyle(fontSize: 11.5, color: AppColors.muted)),
-        Text(value, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: AppColors.ink)),
-        if (sub != null) Text(sub, style: TextStyle(fontSize: 11, color: AppColors.muted)),
+  Widget _col(String label, String value, String sub, {bool small = false}) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.muted)),
+        const SizedBox(height: 2),
+        Text(value, style: TextStyle(fontWeight: FontWeight.w800, fontSize: small ? 13.5 : 18, color: AppColors.ink)),
+        Text(sub, style: TextStyle(fontSize: 11.5, color: AppColors.muted)),
       ]);
+
+  Widget _action(IconData icon, String label, VoidCallback onTap, {Color? color}) => IconButton(
+        tooltip: label,
+        onPressed: onTap,
+        icon: Icon(icon, size: 20, color: color ?? AppColors.ink2),
+        style: IconButton.styleFrom(side: BorderSide(color: AppColors.line), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+      );
 }
 
 String _generatedPassword() {

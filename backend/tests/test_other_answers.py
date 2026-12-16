@@ -74,6 +74,11 @@ def test_respondents_can_write_an_other_answer(client, db):
     saved = {a["question_id"]: a["value"] for a in r.json()["answers"]}
     assert saved[qs[0].id] == "Other: Weekly market"
     assert saved[qs[1].id] == "Nut | Other: Mango lime"
+    # Answer type "Other" takes any answer: words, numbers, symbols or a mix.
+    for anything in ("31", "4.5", "₹45.50 a pack, 2–3 times a week!", "Amul", "No idea"):
+        r = put("Shop", "Honey", "A", anything)
+        assert r.status_code == 200, r.text
+        assert {a["question_id"]: a["value"] for a in r.json()["answers"]}[qs[3].id] == anything
 
     # The report counts them as one "Other" bar and lists their words.
     base = {"rating": None, "tone": "neutral", "aspects": [], "gender": None, "age": None, "location": None, "usage_period": None}

@@ -58,6 +58,8 @@ class KpiCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (color, soft) = kpiColors(tone);
+    // Three cards share one line (KpiGrid): smaller text and icon so each fits a third of a phone.
+    final compact = context.dependOnInheritedWidgetOfExactType<_KpiCompact>() != null;
     final card = Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
@@ -80,7 +82,7 @@ class KpiCard extends StatelessWidget {
           children: [
             Container(height: 3, color: color),
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 11, 12, 13),
+              padding: compact ? const EdgeInsets.fromLTRB(10, 9, 8, 10) : const EdgeInsets.fromLTRB(14, 11, 12, 13),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -93,7 +95,7 @@ class KpiCard extends StatelessWidget {
                             child: Text(label,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.ink2, height: 1.25)),
+                                style: TextStyle(fontSize: compact ? 11.5 : 12.5, fontWeight: FontWeight.w700, color: AppColors.ink2, height: 1.25)),
                           ),
                           if (live) ...[
                             const SizedBox(width: 6),
@@ -113,28 +115,28 @@ class KpiCard extends StatelessWidget {
                             CountUp(value,
                                 style: TextStyle(
                                   fontFamily: kDisplayFont,
-                                  fontSize: 26,
+                                  fontSize: compact ? 21 : 26,
                                   fontWeight: FontWeight.w800,
                                   height: 1.05,
                                   color: AppColors.ink,
                                 )),
                         if (note != null && note!.isNotEmpty) ...[
                           const SizedBox(height: 4),
-                          Text(note!, style: TextStyle(fontSize: 12.5, color: AppColors.ink2, height: 1.3)),
+                          Text(note!, style: TextStyle(fontSize: compact ? 11 : 12.5, color: AppColors.ink2, height: 1.3)),
                         ],
                       ],
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  SizedBox(width: compact ? 4 : 8),
                   Container(
-                    width: 34,
-                    height: 34,
+                    width: compact ? 24 : 34,
+                    height: compact ? 24 : 34,
                     decoration: BoxDecoration(
                       color: soft,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: color.withValues(alpha: 0.14)),
                     ),
-                    child: Icon(icon, size: 18, color: color),
+                    child: Icon(icon, size: compact ? 14 : 18, color: color),
                   ),
                 ],
               ),
@@ -153,7 +155,7 @@ class KpiCard extends StatelessWidget {
   }
 }
 
-/// KPI cards two per row (the web's phone layout); an odd last card, or one marked
+/// KPI cards: three share one line; otherwise two per row, and an odd last card, or one marked
 /// [wide], spans the full row.
 class KpiGrid extends StatelessWidget {
   const KpiGrid({super.key, required this.cards, this.wide = const {}, this.gap = 10});
@@ -166,6 +168,22 @@ class KpiGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Three cards: all on one line (web: the KPI row), each a little more compact.
+    if (cards.length == 3 && wide.isEmpty) {
+      return Appear(
+        delay: Appear.stagger(0),
+        child: _KpiCompact(
+          child: IntrinsicHeight(
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              for (var k = 0; k < cards.length; k++) ...[
+                if (k > 0) SizedBox(width: gap * 0.8),
+                Expanded(child: cards[k]),
+              ],
+            ]),
+          ),
+        ),
+      );
+    }
     final rows = <Widget>[];
     var i = 0;
     while (i < cards.length) {
@@ -194,6 +212,14 @@ class KpiGrid extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Marks KPI cards that share one line three at a time (smaller text, see KpiCard).
+class _KpiCompact extends InheritedWidget {
+  const _KpiCompact({required super.child});
+
+  @override
+  bool updateShouldNotify(_KpiCompact oldWidget) => false;
 }
 
 /// The product logo (web: public/favicon.svg).
