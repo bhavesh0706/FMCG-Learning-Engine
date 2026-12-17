@@ -412,20 +412,6 @@ class _NotificationDetails extends StatelessWidget {
                   ],
                 ),
               ),
-            if (n.kind == AppNotification.productMismatch && Session.isAdmin) ...[
-              const SizedBox(height: 18),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProductChecksPage()));
-                  },
-                  icon: const Icon(Icons.fact_check_outlined),
-                  label: const Text('Open Product verification'),
-                ),
-              ),
-            ],
             if (onStartSurvey != null) ...[
               const SizedBox(height: 18),
               SizedBox(

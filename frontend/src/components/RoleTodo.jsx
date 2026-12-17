@@ -48,7 +48,7 @@ export function AllocateTeamSection({ onOpenProject, onOpenPlan = (projectId) =>
               </div>
               <span className={`status-chip ${it.kicked_off ? "is-live" : "is-warn"}`}>{it.status}</span>
             </div>
-            <StepTrack steps={it.steps} nextKey={it.next?.key} label={`Survey plans of ${it.project.code}`}
+            <StepTrack steps={it.steps} nextKey={it.next?.key} label={`Survey plans of ${it.project.code}`} sequential={false}
               pathOf={(s) => (s.plan_id ? String(s.plan_id) : null)} onOpen={(_, s) => onOpenPlan(it.project.id, s.plan_id)} />
             <div className="wf-next">
               <span className="muted small">

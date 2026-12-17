@@ -1,4 +1,4 @@
-import { setApprovedIngredients } from "../services/catalogAdminApi";
+import { getApprovedIngredients, setApprovedIngredients } from "../services/catalogAdminApi";
 import Modal from "./Modal";
 import { loadLov, lovValues, useLov } from "../services/lov";
 import SectionIcon from "./SectionIcon";
@@ -82,9 +82,36 @@ function StdBlock({ tone, icon, title, count, aside, children }) {
   );
 }
 
+/* View only (a survey is collecting): the product's approved ingredients, marked "In recipe" when
+   the survey's recipe uses them. Nothing can be ticked, added or removed. */
+export function ApprovedIngredientsView({ productId, recipeIngredients = [] }) {
+  const [list, setList] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    getApprovedIngredients(productId).then((d) => { if (alive) setList(d?.ingredients || []); }).catch(() => { if (alive) setList([]); });
+    return () => { alive = false; };
+  }, [productId]);
+  if (list === null) return null;
+  const used = new Set(recipeIngredients.map((n) => String(n || "").trim().toLowerCase()));
+  return (
+    <StdBlock tone="ingr" icon="ingredients" title="Approved Ingredients" count={list.length}>
+      {list.length ? (
+        <ul className="appr-chips appr-view" aria-label="Approved ingredients (view only)">
+          {list.map((n) => (
+            <li key={n} className={used.has(String(n).trim().toLowerCase()) ? "is-used" : ""}>
+              <span>{n}</span>
+              {used.has(String(n).trim().toLowerCase()) && <span className="appr-used" title="Used in this survey's recipe">In recipe</span>}
+            </li>
+          ))}
+        </ul>
+      ) : <p className="muted">No approved ingredients list for this product.</p>}
+    </StdBlock>
+  );
+}
+
 /* The ingredients this product's recipe may use. Once listed, the recipe editor offers only these
    (each once) and the server refuses others. Ingredients already in the recipe can't be removed. */
-function ApprovedIngredients({ productId, approved, recipeIngredients, onChanged }) {
+function ApprovedIngredients({ productId, approved, recipeIngredients, rules = [], onChanged }) {
   const [picking, setPicking] = useState(false); // the "Add approved ingredients" popup
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -94,7 +121,37 @@ function ApprovedIngredients({ productId, approved, recipeIngredients, onChanged
   const ticked = chosen.filter((n) => approved.includes(n)); // ignore names no longer in the list
   const toggle = (n) => setChosen((c) => (c.includes(n) ? c.filter((x) => x !== n) : [...c, n]));
   const allTicked = approved.length > 0 && ticked.length === approved.length;
+  // An ingredient can't leave the list while rules set for it are still there: remove those rules first.
+  const rulesFor = (names) => {
+    const wanted = new Set(names.map(key));
+    return rules.filter((r) => r.ingredient && wanted.has(key(r.ingredient)));
+  };
+  const blockedByRules = async (names) => {
+    const found = rulesFor(names);
+    if (!found.length) return false;
+    const which = [...new Set(found.map((r) => r.ingredient))];
+    await confirmDialog({
+      title: `Remove the rules for ${which.join(", ")} first`,
+      message: `${which.join(", ")} still ${which.length === 1 ? "has" : "have"} ${found.length === 1 ? "a rule" : `${found.length} rules`} in Configured Rules: `
+        + `${found.map((r) => `“${r.name}”`).join(", ")}. Remove ${found.length === 1 ? "that rule" : "those rules"}, then remove the ingredient.`,
+      confirmLabel: "OK", cancelLabel: null,
+    });
+    return true;
+  };
+  const removeOne = async (n) => {
+    if (await blockedByRules([n])) return;
+    const ok = await confirmDialog({
+      title: `Remove “${n}”?`,
+      message: inRecipe.has(key(n))
+        ? "The current recipe uses it: the next recipe version must leave it out."
+        : `${n} will no longer be approved for this product.`,
+      confirmLabel: "Remove", danger: true,
+    });
+    if (!ok) return;
+    save(approved.filter((a) => a !== n));
+  };
   const removeTicked = async () => {
+    if (await blockedByRules(ticked)) return;
     const used = ticked.filter((n) => inRecipe.has(key(n)));
     const ok = await confirmDialog({
       title: `Remove ${ticked.length} ingredient${ticked.length === 1 ? "" : "s"}?`,
@@ -159,14 +216,7 @@ function ApprovedIngredients({ productId, approved, recipeIngredients, onChanged
                 disabled={busy} onChange={() => toggle(n)} />
               <span>{n}</span>
               {inRecipe.has(key(n)) && <span className="appr-used" title="Used in the current recipe">In recipe</span>}
-              <button type="button" aria-label={`Remove ${n}`} title="Remove" disabled={busy} onClick={async () => {
-                if (inRecipe.has(key(n)) && !(await confirmDialog({
-                  title: `Remove “${n}”?`,
-                  message: "The current recipe uses it: the next recipe version must leave it out.",
-                  confirmLabel: "Remove", danger: true,
-                }))) return;
-                save(approved.filter((a) => a !== n));
-              }}>×</button>
+              <button type="button" aria-label={`Remove ${n}`} title="Remove" disabled={busy} onClick={() => removeOne(n)}>×</button>
             </li>
           ))}
         </ul>
@@ -215,24 +265,38 @@ function IngredientPicker({ approved, busy, onClose, onAdd }) {
     setFresh("");
   };
   const isNew = (n) => !master.some((m) => key(m) === key(n));
+  // Return / Enter: adds the ticked ingredients. On an ingredient with nothing ticked yet it ticks that
+  // one; in the search box with text typed it ticks the first match (Space still ticks a check box).
+  const submit = () => { if (!busy && chosen.length) onAdd(chosen); };
+  const onSearchKey = (e) => {
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    if (needle && shown.length) { toggle(shown[0]); setQ(""); return; }
+    submit();
+  };
+  const onTickKey = (n) => (e) => {
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    if (chosen.length) submit(); else toggle(n);
+  };
   return (
     <Modal title="Add ingredients" onClose={onClose}
       footer={<>
         <span className="muted small ap-count">{chosen.length} selected</span>
         <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-primary" disabled={busy || !chosen.length} onClick={() => onAdd(chosen)}>
+        <button type="button" className="btn btn-primary" data-enter-default disabled={busy || !chosen.length} onClick={submit}>
           {busy ? "Saving…" : `Add ${chosen.length || ""} ingredient${chosen.length === 1 ? "" : "s"}`}
         </button>
       </>}>
       <input className="input" type="search" placeholder="Search the ingredient master" value={q} onChange={(e) => setQ(e.target.value)}
-        aria-label="Search ingredients" autoFocus />
+        aria-label="Search ingredients" autoFocus onKeyDown={onSearchKey} />
       <ul className="ing-pick">
         {shown.map((n) => {
           const on = chosen.some((x) => key(x) === key(n));
           return (
             <li key={n}>
               <label className={`ing-pick-item${on ? " is-on" : ""}`}>
-                <input type="checkbox" checked={on} onChange={() => toggle(n)} />
+                <input type="checkbox" checked={on} onChange={() => toggle(n)} onKeyDown={onTickKey(n)} />
                 <span>{n}</span>
               </label>
             </li>
@@ -344,7 +408,7 @@ export function StandardsCard({ standards, productId, readOnly = true, onChanged
       </StdBlock>
       )}
       {!readOnly && productId && approved && (
-        <ApprovedIngredients productId={productId} approved={approved} recipeIngredients={recipeIngredients} onChanged={onChanged} />
+        <ApprovedIngredients productId={productId} approved={approved} recipeIngredients={recipeIngredients} rules={rules} onChanged={onChanged} />
       )}
       {!readOnly && productId && (
         <StdBlock tone="rules" icon="rules" title="Configured Rules" count={rules.length}

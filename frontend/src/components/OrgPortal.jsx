@@ -9,8 +9,9 @@ import { listCategories, listProducts, listQuestionTemplates } from "../services
 import { dayLabel as isoDayLabel, lastPlanEnd } from "../services/surveyDates";
 import SuperAdminsCard from "./SuperAdminsCard";
 import { getRecipe } from "../services/catalogAdminApi";
-import { removeStandard } from "../services/nextApi";
-import { StandardsCard } from "./RecipeExtras";
+import { listStandards, removeStandard } from "../services/nextApi";
+import { standardsMissing } from "./StandardRuleForm";
+import { ApprovedIngredientsView, StandardsCard } from "./RecipeExtras";
 import AnalyticsPage from "./AnalyticsPage";
 import NotificationBell from "./NotificationBell";
 import OtherMasters from "./OtherMasters";
@@ -1326,6 +1327,8 @@ function SurveySnapshot({ product, survey, tab }) {
           </span>
         </header>
         <p className="muted small">The standards in place today, checked against the recipe this survey used.</p>
+        {/* View only: the approved ingredients can't change while the survey is collecting */}
+        <ApprovedIngredientsView productId={product.id} recipeIngredients={(recipe.ingredients || []).map((i) => i.name)} />
         <ul className="std-results">
           {results.map((r) => (
             <li key={r.rule_id}>
@@ -1364,6 +1367,10 @@ function ProductPage({ productId, tab, round, ReportView, project = null, onProj
   const [state, reload] = useData(() => getOrgProduct(productId), [productId]);
   // "Open project" only shows once a project exists for the product's current recipe version.
   const [projState] = useData(() => listProjects(), [productId]);
+  // Recipe standards must be complete before the recipe: every approved ingredient with its three
+  // rules, plus one overall recipe-cost rule. Reloaded whenever a rule or ingredient changes.
+  const [rulesState, reloadRules] = useData(
+    () => Promise.all([getRecipe(productId), listStandards(productId)]), [productId]);
   // Inside a project the tabs stay in the project's address (#/projects/3/recipe)
   const base = project ? `projects/${project.id}` : `products/${productId}`;
   const back = project ? ["projects", "Projects"] : ["products", "Products"];
@@ -1405,6 +1412,10 @@ function ProductPage({ productId, tab, round, ReportView, project = null, onProj
   // "Current" setup then, the tabs show what the collecting survey uses (read-only) until it ends.
   const liveRound = rounds.find((r) => r.status === "live") || null;
   const snapRound = snapTab ? (round ? rounds.find((r) => r.number === round) || null : liveRound) : null;
+  const rulesMissing = rulesState.data && !liveRound
+    ? standardsMissing(rulesState.data[0]?.approved_ingredients || [], rulesState.data[1]?.standards || []) : [];
+  const recipeLocked = rulesMissing.length > 0;
+  const lockNote = "Finish the recipe standards first: every approved ingredient needs its rules, plus one overall recipe-cost rule.";
 
   return (
     <section className="org-product" aria-labelledby="org-product-title">
@@ -1457,6 +1468,7 @@ function ProductPage({ productId, tab, round, ReportView, project = null, onProj
       <div className="page-tabs-u" role="tablist" aria-label={project ? project.project_name : product.name}>
         {tabs.map(([key, label]) => (
           <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? "is-on" : ""}
+            disabled={key === "recipe" && recipeLocked && tab !== "recipe"} title={key === "recipe" && recipeLocked ? lockNote : undefined}
             onClick={() => go(`${base}/${key}`)}>
             {label}
           </button>
@@ -1472,10 +1484,14 @@ function ProductPage({ productId, tab, round, ReportView, project = null, onProj
       {tab === "report" && <ReportTab product={product} rounds={rounds} round={shownRound} ReportView={ReportView} />}
       {snapTab && <SurveyBox survey={snapRound} rounds={rounds} latest={detail.latest_version} />}
       {snapTab && snapRound && <SurveySnapshot product={product} survey={snapRound} tab={tab} />}
-      {tab === "recipe" && !snapRound && (
+      {tab === "recipe" && !snapRound && !recipeLocked && (
         <RecipeSection product={product} onNotice={onNotice} onSaved={() => reload({ silent: true })} />
       )}
-      {tab === "standards" && !snapRound && <StandardsSection product={product} onChanged={() => reload({ silent: true })} />}
+      {tab === "recipe" && !snapRound && recipeLocked && <RulesMissing missing={rulesMissing} onOpen={() => go(`${base}/standards`)} />}
+      {tab === "standards" && !snapRound && (
+        <StandardsSection product={product} onChanged={() => { reload({ silent: true }); reloadRules({ silent: true }); }} />
+      )}
+      {tab === "standards" && !snapRound && recipeLocked && <RulesMissing missing={rulesMissing} />}
       {/* Recipe standards <-> Recipe: write rules, then the recipe, then back to add a rule (named like the tabs) */}
       {(tab === "standards" || tab === "recipe") && (() => {
         const i = tabs.findIndex(([key]) => key === tab);
@@ -1492,7 +1508,9 @@ function ProductPage({ productId, tab, round, ReportView, project = null, onProj
               </button>
             ) : <span />}
             {next && (
-              <button type="button" className="btn btn-primary" onClick={() => { go(`${base}/${next[0]}`); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
+              <button type="button" className="btn btn-primary" disabled={next[0] === "recipe" && recipeLocked}
+                title={next[0] === "recipe" && recipeLocked ? lockNote : undefined}
+                onClick={() => { go(`${base}/${next[0]}`); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
                 Next <span aria-hidden="true">→</span>
               </button>
             )}
@@ -2607,6 +2625,31 @@ function ReportTab({ product, rounds, round, ReportView }) {
 }
 
 /* ---------------- Recipe ---------------- */
+
+/* The recipe standards still to add before the recipe can be written, grouped by ingredient. */
+function RulesMissing({ missing, onOpen = null }) {
+  const groups = [];
+  missing.forEach((m) => {
+    const name = m.ingredient || "";
+    const g = groups.find((x) => x.name === name) || groups[groups.push({ name, labels: [] }) - 1];
+    g.labels.push(m.label);
+  });
+  return (
+    <section className="std-missing" aria-label="Rules still needed">
+      <h3>Add These Rules To Continue To The Recipe</h3>
+      <p className="muted">Every approved ingredient needs a Must Contain, a Usage % and a Cost At Most rule, the Usage % rules must add up to exactly 100%, and the product needs one overall recipe-cost rule.</p>
+      <ul>
+        {groups.map((g) => (
+          <li key={g.name || "_all"}>
+            <strong>{g.name || "Whole recipe"}</strong>
+            <span>{g.labels.join(" · ")}</span>
+          </li>
+        ))}
+      </ul>
+      {onOpen && <button type="button" className="btn btn-primary btn-sm" onClick={onOpen}>Go To Recipe Standards</button>}
+    </section>
+  );
+}
 
 /* Recipe standards of ONE product (its own tab): every result, and the rules made for
    this product (add, edit, remove). Rules from before per-product standards (a whole

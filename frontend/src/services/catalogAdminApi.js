@@ -50,6 +50,7 @@ export const reorderQuestions = (productId, ids) =>
 export const getRecipe = (productId) => data(api.get(`/products/${productId}/recipe`));
 export const saveRecipe = (productId, recipe) => change(api.put(`/products/${productId}/recipe`, recipe));
 // Recipe standards: the ingredients this product's recipe may use (backend api/recipes.py).
+export const getApprovedIngredients = (productId) => data(api.get(`/products/${productId}/approved-ingredients`));
 export const setApprovedIngredients = (productId, ingredients) => data(api.put(`/products/${productId}/approved-ingredients`, { ingredients }));
 // Recipes a new recipe can start from: other products' recipes and saved versions.
 // The recipe being edited against its standards, without saving (POST /products/{id}/recipe/check)

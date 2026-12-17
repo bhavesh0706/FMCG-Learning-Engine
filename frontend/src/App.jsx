@@ -12,7 +12,6 @@ import {
   getFeedbackById,
   getFeedbackHistory,
   getProducts,
-  listProductChecks,
   saveSurveyAnswers,
   submitSurveyResponse,
   uploadVideo,
@@ -54,7 +53,6 @@ import { buildClientSections, clientHeadline, normalizeNarrative } from "./servi
 import { downloadDesignedReport } from "./services/consolidatedReportDesigned";
 import axios from "axios";
 import { AddMemberDialog, AdminsPanel, CredentialsDialog, EditMemberDialog, ResetPasswordDialog } from "./components/TeamDialogs";
-import ProductChecks from "./components/ProductChecks";
 import ReportReviews from "./components/ReportReviews";
 import ReportStatus from "./components/ReportStatus";
 import ReportDownloads from "./components/ReportDownloads";
@@ -2178,18 +2176,13 @@ const HISTORY_SORTS = {
 };
 
 // Survey history tabs, each with its own address: #/survey-history/<tab> (By product has none).
-const HISTORY_TABS = ["products", "surveys", "checks", "analytics", "reviews"];
+const HISTORY_TABS = ["products", "surveys", "analytics", "reviews"];
 
 function ProductHistory({ onOpenProduct, onOpenUnlinked, onOpenFeedback, tab = "products", onTabChange }) {
-  // Product checks waiting for review (badge on the tab)
-  const [checkCounts, setCheckCounts] = useState({});
   // Survey reports waiting for an admin (badge on the Report approvals tab)
   const [reviewCounts, setReviewCounts] = useState({});
   useEffect(() => {
     listReportReviews().then((r) => setReviewCounts(r?.counts || {})).catch(() => {});
-  }, [tab]);
-  useEffect(() => {
-    listProductChecks("pending").then((r) => setCheckCounts(r?.counts || {})).catch(() => {});
   }, [tab]);
   const [data, setData] = useState(() => pageCache.productHistory || { loading: true, error: "", products: [], unlinked: 0 });
   const [q, setQ] = useState("");
@@ -2262,10 +2255,6 @@ function ProductHistory({ onOpenProduct, onOpenUnlinked, onOpenFeedback, tab = "
           <button type="button" role="tab" aria-selected={tab === "surveys"} className={tab === "surveys" ? "is-on" : ""} onClick={() => onTabChange?.("surveys")}>
             All surveys
           </button>
-          <button type="button" role="tab" aria-selected={tab === "checks"} className={tab === "checks" ? "is-on" : ""} onClick={() => onTabChange?.("checks")}>
-            Product verification
-            {checkCounts.pending > 0 && <span className="seg-count" aria-label={`${checkCounts.pending} need review`}> {checkCounts.pending}</span>}
-          </button>
           <button type="button" role="tab" aria-selected={tab === "analytics"} className={tab === "analytics" ? "is-on" : ""} onClick={() => onTabChange?.("analytics")}>
             Analytics
           </button>
@@ -2280,8 +2269,6 @@ function ProductHistory({ onOpenProduct, onOpenUnlinked, onOpenFeedback, tab = "
         <AnalyticsPage />
       ) : tab === "reviews" ? (
         <ReportReviews onCounts={setReviewCounts} onOpenReport={onOpenProduct} />
-      ) : tab === "checks" ? (
-        <ProductChecks onCounts={setCheckCounts} />
       ) : tab === "surveys" ? (
         <AllSurveysList onOpenFeedback={onOpenFeedback} />
       ) : (
@@ -5324,7 +5311,7 @@ function AppContent({ user }) {
   };
 
   /* The inner page of the address (onHash, and once when the app opens):
-       #/survey-history                        products tab    #/survey-history/surveys  every survey (also /checks, /analytics, /reviews)
+       #/survey-history                        products tab    #/survey-history/surveys  every survey (also /analytics, /reviews)
        #/survey-history/unlinked               recordings without a product
        #/survey-history/product/5[/round/2]    a product's report (that round)
        #/survey-history/feedback/9             one recording's analysis

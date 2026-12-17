@@ -468,8 +468,33 @@ def _tell_admins(db: Session, request: Request, entity: str, action: str, name: 
         db.rollback()
 
 
+def _squash(text) -> str:
+    """A name compared without spaces or letter case: "Sauces & Condiments" = "sauces &condiments"."""
+    return "".join(str(text or "").lower().split())
+
+
+def _category_name_free(db: Session, name, exclude_id: Optional[int] = None) -> None:
+    key = _squash(name)
+    for c in db.query(Category).filter(Category.id != (exclude_id or 0)).all():
+        if _squash(c.name) == key:
+            raise HTTPException(status_code=409, detail=f'A category named "{c.name}" already exists: choose it instead of adding it again.')
+
+
+def _product_name_free(db: Session, category, name, sku=None, exclude_id: Optional[int] = None) -> None:
+    """One product name per category, and one product code overall, ignoring spaces and letter case."""
+    key, code = _squash(name), _squash(sku)
+    if key and category is not None and _squash(category.name) == key:
+        raise HTTPException(status_code=409, detail=f'A product can\'t have the same name as its category "{category.name}": give the product its own name.')
+    for p in db.query(Product).filter(Product.id != (exclude_id or 0)).all():
+        if key and p.category_id == category.id and _squash(p.name) == key:
+            raise HTTPException(status_code=409, detail=f'A product named "{p.name}" already exists in {category.name}.')
+        if code and _squash(p.sku) == code:
+            raise HTTPException(status_code=409, detail=f'The product code "{p.sku}" is already used by {p.name}.')
+
+
 @router.post("/categories", status_code=201)
 def create_category(body: CategoryIn, request: Request, db: Session = Depends(get_db)):
+    _category_name_free(db, body.name)
     code = canonical_category_code(body.project_id)
     _project_id_free(db, code)
     category = Category(name=body.name, description=body.description, project_id=code)
@@ -523,6 +548,11 @@ def update_category(category_id: int, body: CategoryUpdate, request: Request, db
         _project_id_free(db, data["project_id"], category.id)
         category.project_id = data["project_id"]
     if "name" in data and data["name"]:
+        _category_name_free(db, data["name"], category.id)
+        same = next((p for p in db.query(Product).filter(Product.category_id == category.id).all()
+                     if _squash(p.name) == _squash(data["name"])), None)
+        if same is not None:
+            raise HTTPException(status_code=409, detail=f'A category can\'t have the same name as its product "{same.name}": give the category its own name.')
         category.name = data["name"]
     if "description" in data:
         category.description = data["description"]
@@ -687,6 +717,7 @@ def create_product(body: ProductIn, request: Request, db: Session = Depends(get_
         # admin dashboard: a new product starts without questions.
         raise HTTPException(status_code=403, detail="Survey questions are added by the Super Admin in their portal. "
                             "Create the product without starting questions.")
+    _product_name_free(db, category, body.name, body.sku)
     starting = _starting_questions(db, body)  # validated before anything is written
 
     # One transaction: the product and its starting questions are saved together, or not at all.
@@ -751,6 +782,9 @@ def update_product(product_id: int, body: ProductUpdate, request: Request, db: S
         if db.query(SurveyRound).filter(SurveyRound.product_id == product.id, SurveyRound.status == "live").first():
             raise HTTPException(status_code=409, detail="A survey is collecting responses for this product, so its name, "
                                                         "code and description are locked. They unlock when the survey ends.")
+    if data.get("name") or data.get("sku") or data.get("category_id"):
+        target = db.get(Category, data.get("category_id") or product.category_id)
+        _product_name_free(db, target, data.get("name") or product.name, data.get("sku"), product.id)
     for field in ("category_id", "name", "sku", "description", "launch_date", "min_responses"):
         if field in data and (data[field] is not None or field in ("sku", "description", "launch_date")):
             setattr(product, field, data[field])

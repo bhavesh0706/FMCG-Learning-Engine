@@ -47,6 +47,9 @@ import { canDo } from "../services/permissions";
 import SetupImportDialog from "./SetupImport";
 import { money as formatMoney, currencySymbol } from "../services/currency";
 
+// The Import From Excel button is hidden for now; the import (dialog, API) still works.
+const SHOW_EXCEL_IMPORT = false;
+
 /*
   Catalog (admin)
     Overview: setup guide, category sidebar, products table
@@ -657,6 +660,16 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
           <h1 id="catalog-title">Categories</h1>
         </div>
         <div className="catalog-head-actions">
+          {/* The category whose products are listed below (inactive ones last, marked Inactive) */}
+          {orderedCategories.length > 0 && (
+            <Select className="input catalog-category-select" value={selectedId === "all" ? "all" : String(selectedId)} aria-label="Select Category" title="Select Category"
+              onChange={(e) => { const c = categories.find((x) => String(x.id) === e.target.value); setCategoryId(c ? c.id : "all"); }}>
+              <option value="all">All Categories</option>
+              {orderedCategories.map((c) => (
+                <option key={c.id} value={String(c.id)} className={c.is_active ? "" : "is-inactive-option"}>{c.is_active ? `${c.name} (${countIn(c.id)})` : `${c.name} (Inactive)`}</option>
+              ))}
+            </Select>
+          )}
           {canManage && (
             <>
               {canDo("fmcg.sa.category.create") && (
@@ -665,22 +678,13 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
                 </button>
               )}
               {/* Excel bulk setup (Super Admin), beside the manual Add buttons: api/setup_import.py */}
-              {getSession()?.user?.role === "client" && canDo("fmcg.sa.setup.import") && (
+              {/* Hidden for now (the import itself still works): set SHOW_EXCEL_IMPORT to true to show it again. */}
+              {SHOW_EXCEL_IMPORT && getSession()?.user?.role === "client" && canDo("fmcg.sa.setup.import") && (
                 <button type="button" className="btn btn-secondary btn-excel-import" onClick={() => setDialog({ type: "import" })}>
                   Import From Excel
                 </button>
               )}
             </>
-          )}
-          {/* The category whose products are listed below (inactive ones last, marked Inactive) */}
-          {orderedCategories.length > 0 && (
-            <Select className="input catalog-category-select" value={selectedId === "all" ? "" : String(selectedId)} placeholder="Select Category" aria-label="Select Category" title="Select Category"
-              onChange={(e) => { const c = categories.find((x) => String(x.id) === e.target.value); setCategoryId(c ? c.id : "all"); }}>
-              <option value="all">All Categories</option>
-              {orderedCategories.map((c) => (
-                <option key={c.id} value={String(c.id)} className={c.is_active ? "" : "is-inactive-option"}>{c.is_active ? `${c.name} (${countIn(c.id)})` : `${c.name} (Inactive)`}</option>
-              ))}
-            </Select>
           )}
         </div>
       </header>
@@ -792,8 +796,8 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
                 <caption className="visually-hidden">Products</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Product</th>
                     {selectedId === "all" && <th scope="col" className="col-category">Category</th>}
+                    <th scope="col">Product</th>
                     <th scope="col">Survey questions</th>
                     <th scope="col">Recipe</th>
                     <th scope="col" title="Each saved change to the recipe is a new product version">Versions</th>
@@ -806,6 +810,7 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
                     const st = productStatus(p);
                     return (
                       <tr key={p.id} className={`is-clickable${isLive(p) ? "" : " is-pending"}`} onClick={() => showProduct(p.id)}>
+                        {selectedId === "all" && <td className="col-category">{p.category_name}</td>}
                         <td>
                           <div className="cell-product">
                             <button type="button" className="row-link" onClick={(e) => { e.stopPropagation(); showProduct(p.id); }}>
@@ -814,7 +819,6 @@ export default function CatalogPage({ openRequest = null, onOpenRound = null, mo
                             <span>{p.sku || "No product code"}</span>
                           </div>
                         </td>
-                        {selectedId === "all" && <td className="col-category">{p.category_name}</td>}
                         <td>
                           <div className="cell-progress">
                             <div className="mini-progress" aria-hidden="true">

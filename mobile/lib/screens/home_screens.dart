@@ -10,7 +10,6 @@ import '../services/survey_queue.dart';
 import 'onboarding_screens.dart';
 import 'report_screens.dart';
 import 'survey_flow.dart';
-import 'product_checks_screen.dart';
 import 'next_update_screens.dart' show AnalyticsView, ReportReviewsView;
 import '../widgets/motion.dart';
 
@@ -791,13 +790,13 @@ class MobileHistoryPage extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!Session.isAdmin) return const SurveyHistoryList(ownOnly: true);
     return DefaultTabController(
-      length: 5,
+      length: 4,
       child: Column(
         children: [
           Container(
             color: AppColors.surface,
             child: TabBar(
-              // 5 tabs: scroll sideways on narrow phones instead of squeezing the labels
+              // 4 tabs: scroll sideways on narrow phones instead of squeezing the labels
               isScrollable: true,
               tabAlignment: TabAlignment.start,
               labelColor: AppColors.brand,
@@ -808,7 +807,6 @@ class MobileHistoryPage extends StatelessWidget {
               tabs: [
                 Tab(text: 'Surveys'),
                 Tab(text: 'Products'),
-                Tab(text: 'Verification'), // web: Survey history > Product verification
                 Tab(text: 'Analytics'), // reports from a prompt, across products
                 Tab(text: 'Approvals'), // web: Survey history > Report approvals
               ],
@@ -819,7 +817,6 @@ class MobileHistoryPage extends StatelessWidget {
               children: [
                 SurveyHistoryList(),
                 ProductReportsList(),
-                ProductChecksView(),
                 AnalyticsView(),
                 ReportReviewsView(),
               ],

@@ -121,6 +121,36 @@ const norm = (t) => String(t || "").trim().toLowerCase().replace(/\s+/g, " ");
 const ruleKind = (r) => baseKind((r.type_code && KINDS[r.type_code] ? r.type_code : r.kind) || "");
 
 /**
+ * What the Recipe Standards tab still needs before the recipe can be written: every approved
+ * ingredient needs its three rules (must contain, usage % of the batch, cost at most) and the
+ * product needs one overall recipe-cost rule. Only active rules count.
+ * Returns a list of { ingredient, kind, label } (ingredient null = the overall cost rule).
+ */
+export const PER_INGREDIENT_KINDS = ["required_ingredient", "ingredient_share", "ingredient_cost_per_kg"];
+export function standardsMissing(approved = [], rules = []) {
+  const key = (n) => String(n || "").trim().toLowerCase();
+  const have = new Set(rules.filter((r) => r.is_active !== false).map((r) => `${ruleKind(r)}|${key(r.ingredient)}`));
+  const missing = [];
+  if (!approved.length) missing.push({ ingredient: null, kind: "approved", label: "Add the approved ingredients" });
+  approved.forEach((n) => PER_INGREDIENT_KINDS.forEach((k) => {
+    if (!have.has(`${k}|${key(n)}`)) missing.push({ ingredient: n, kind: k, label: KINDS[k] || KIND_DEFAULTS[k] || k });
+  }));
+  // The ingredients' Usage % must add up to exactly 100% of the batch: not less, not more.
+  const shares = rules.filter((r) => r.is_active !== false && ruleKind(r) === "ingredient_share");
+  if (shares.length) {
+    const total = Math.round(shares.reduce((s, r) => s + Number(r.max_value ?? r.min_value ?? 0), 0) * 100) / 100;
+    if (total !== 100) {
+      missing.push({ ingredient: null, kind: "share_total",
+        label: `Usage % adds up to ${total}%: it must total exactly 100% (${total < 100 ? `${Math.round((100 - total) * 100) / 100}% still to give` : `${Math.round((total - 100) * 100) / 100}% too much`})` });
+    }
+  }
+  if (![...have].some((h) => h.startsWith("max_cost_per_kg|"))) {
+    missing.push({ ingredient: null, kind: "max_cost_per_kg", label: KINDS.max_cost_per_kg || KIND_DEFAULTS.max_cost_per_kg || "Recipe cost at most" });
+  }
+  return missing;
+}
+
+/**
  * Ingredients that already have a rule of this same type (other than the rule being edited): one
  * "Must contain sugar" is enough, so sugar isn't offered again for that type. Another type
  * (e.g. "sugar usage %") still offers it.

@@ -106,7 +106,7 @@ class _OrgProductPageState extends State<OrgProductPage> {
                     )),
                     _WithTabSteps(back: (0, 'Recipe standards'), next: (2, 'Report'), child: SurveyScoped(productId: widget.productId, detail: _detail!, kind: 'recipe',
                         snapshotView: (d) => _RecipeTab(productId: widget.productId, onSaved: _load, snapshot: {...asJson(d['recipe']), '_costing': d['costing']}),
-                        child: _RecipeTab(productId: widget.productId, onSaved: _load))),
+                        child: _RecipeGate(productId: widget.productId, child: _RecipeTab(productId: widget.productId, onSaved: _load)))),
                     _ReportTab(productId: widget.productId),
                     ActionPlansView(productId: widget.productId),
                     _RoundsTab(productId: widget.productId, detail: _detail!, onChanged: _load),
@@ -385,6 +385,119 @@ class _WithTabSteps extends StatelessWidget {
         ),
       ),
     ]);
+  }
+}
+
+/// Same as the web: the recipe can be written only once the recipe standards are complete. Every
+/// approved ingredient needs a Must contain, a Usage % and a Cost at most rule, and the product
+/// needs one overall recipe-cost rule. Checked each time the Recipe tab opens.
+class _RecipeGate extends StatefulWidget {
+  const _RecipeGate({required this.productId, required this.child});
+
+  final int productId;
+  final Widget child;
+
+  @override
+  State<_RecipeGate> createState() => _RecipeGateState();
+}
+
+class _RecipeGateState extends State<_RecipeGate> {
+  List<(String, String)>? _missing; // (ingredient or '' for the whole recipe, rule type)
+
+  static const _perIngredient = {
+    'required_ingredient': 'Must contain',
+    'ingredient_share': 'Usage % of the batch',
+    'ingredient_cost_per_kg': 'Cost at most',
+  };
+
+  String _k(String s) => s.trim().toLowerCase();
+
+  @override
+  void initState() {
+    super.initState();
+    _check();
+  }
+
+  Future<void> _check() async {
+    try {
+      final full = await OrgApi.recipeFull(widget.productId);
+      final r = await OrgApi.request('GET', '/recipe-standards?product_id=${widget.productId}');
+      final approved = [for (final n in (full['approved_ingredients'] as List? ?? const [])) '$n'];
+      final have = {
+        for (final s in asJsonList(r['standards']))
+          if (s['is_active'] != false) '${str(s['kind'])}|${_k(str(s['ingredient']))}'
+      };
+      final missing = <(String, String)>[];
+      if (approved.isEmpty) missing.add(('', 'Add the approved ingredients'));
+      for (final n in approved) {
+        _perIngredient.forEach((kind, label) {
+          if (!have.contains('$kind|${_k(n)}')) missing.add((n, label));
+        });
+      }
+      // The ingredients' Usage % must add up to exactly 100% of the batch: not less, not more.
+      final shares = [
+        for (final s in asJsonList(r['standards']))
+          if (s['is_active'] != false && str(s['kind']) == 'ingredient_share') s
+      ];
+      if (shares.isNotEmpty) {
+        double total = 0;
+        for (final s in shares) {
+          total += ((s['max_value'] ?? s['min_value'] ?? 0) as num).toDouble();
+        }
+        total = (total * 100).round() / 100;
+        if (total != 100) {
+          String fmt(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
+          final gap = ((100 - total).abs() * 100).round() / 100;
+          missing.add(('', 'Usage % adds up to ${fmt(total)}%: it must total exactly 100% (${fmt(gap)}% ${total < 100 ? 'still to give' : 'too much'})'));
+        }
+      }
+      if (!have.any((h) => h.startsWith('max_cost_per_kg|'))) missing.add(('', 'Recipe cost at most'));
+      if (mounted) setState(() => _missing = missing);
+    } catch (_) {
+      if (mounted) setState(() => _missing = const []); // the server still checks the recipe
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = _missing;
+    if (m == null) return const Center(child: CircularProgressIndicator());
+    if (m.isEmpty) return widget.child;
+    final groups = <String, List<String>>{};
+    for (final (name, label) in m) {
+      groups.putIfAbsent(name, () => []).add(label);
+    }
+    return RefreshIndicator(
+      onRefresh: _check,
+      child: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 32), children: [
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(color: const Color(0xFFFFF7EC), border: Border.all(color: const Color(0xFFF2C99A)), borderRadius: BorderRadius.circular(14)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Add These Rules To Continue To The Recipe',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Color(0xFF8A5A1F))),
+            const SizedBox(height: 4),
+            Text('Every approved ingredient needs a Must Contain, a Usage % and a Cost At Most rule, the Usage % rules must add up to exactly 100%, and the product needs one overall recipe-cost rule.',
+                style: TextStyle(fontSize: 13, color: AppColors.muted)),
+            const SizedBox(height: 10),
+            for (final e in groups.entries)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text.rich(TextSpan(children: [
+                  TextSpan(text: e.key.isEmpty ? 'Whole recipe: ' : '${e.key}: ', style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.ink)),
+                  TextSpan(text: e.value.join(' · '), style: const TextStyle(color: Color(0xFF8A5A1F))),
+                ])),
+              ),
+            const SizedBox(height: 8),
+            Row(children: [
+              FilledButton(onPressed: () => DefaultTabController.of(context).animateTo(0), child: const Text('Go To Recipe Standards')),
+              const SizedBox(width: 8),
+              TextButton(onPressed: _check, child: const Text('Check Again')),
+            ]),
+          ]),
+        ),
+      ]),
+    );
   }
 }
 
@@ -1620,6 +1733,39 @@ class _ApprovedIngredientsPanelState extends State<ApprovedIngredientsPanel> {
     }
   }
 
+  /// Same as the web: an ingredient with rules in Configured Rules can't be removed until those rules
+  /// are removed; otherwise the removal is confirmed first.
+  Future<void> _remove(String n) async {
+    List<Json> rules = const [];
+    try {
+      final r = await OrgApi.request('GET', '/recipe-standards?product_id=${widget.productId}');
+      rules = [for (final s in asJsonList(r['standards'])) if (_k(str(s['ingredient'])) == _k(n)) s];
+    } catch (_) {}
+    if (!mounted) return;
+    if (rules.isNotEmpty) {
+      final names = rules.map((s) => '“${str(s['name'])}”').join(', ');
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Remove the rules for $n first'),
+          content: Text('$n still has ${rules.length == 1 ? 'a rule' : '${rules.length} rules'} in Configured Rules: $names. '
+              'Remove ${rules.length == 1 ? 'that rule' : 'those rules'}, then remove the ingredient.'),
+          actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+        ),
+      );
+      return;
+    }
+    final ok = await confirmAction(context,
+        title: 'Remove “$n”?',
+        message: _inRecipe.contains(_k(n))
+            ? 'The current recipe uses it: the next recipe version must leave it out.'
+            : '$n will no longer be approved for this product.',
+        confirmLabel: 'Remove',
+        cancelLabel: 'Keep');
+    if (!ok) return;
+    _save(_list.where((a) => a != n).toList());
+  }
+
   void _add() {
     final names = _text.text.split(RegExp(r'[,\n]')).map((n) => n.trim()).where((n) => n.isNotEmpty);
     final fresh = names.where((n) => !_list.any((a) => _k(a) == _k(n))).toList();
@@ -1644,19 +1790,7 @@ class _ApprovedIngredientsPanelState extends State<ApprovedIngredientsPanel> {
           for (final n in _list)
             InputChip(
               label: Text(_inRecipe.contains(_k(n)) ? '$n · in recipe' : n),
-              onDeleted: _busy
-                  ? null
-                  : () async {
-                      if (_inRecipe.contains(_k(n))) {
-                        final ok = await confirmAction(context,
-                            title: 'Remove “$n”?',
-                            message: 'The current recipe uses it: the next recipe version must leave it out.',
-                            confirmLabel: 'Remove',
-                            cancelLabel: 'Keep');
-                        if (!ok) return;
-                      }
-                      _save(_list.where((a) => a != n).toList());
-                    },
+              onDeleted: _busy ? null : () => _remove(n),
             ),
         ]),
         const SizedBox(height: 8),

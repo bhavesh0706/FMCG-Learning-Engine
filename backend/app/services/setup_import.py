@@ -43,7 +43,7 @@ MAX_BYTES = 5 * 1024 * 1024  # 5 MB
 MAX_ROWS = 2000              # data rows per sheet
 XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
-AUDIENCE = {"internal and external": None, "internal only": "internal", "external only": "external",
+AUDIENCE = {"internalandexternal": None, "internalonly": "internal", "externalonly": "external",
             "": None, "internal": "internal", "external": "external", "both": None}
 AUDIENCE_LABELS = ["Internal and External", "Internal Only", "External Only"]
 YES = {"yes", "y", "true", "1"}
@@ -182,7 +182,8 @@ def _behaves_like_share(kind: str) -> bool:
 
 
 def _key(v) -> str:
-    return " ".join(str(v or "").split()).lower()
+    # Spaces and letter case don't make a different name: "biscuits &cookies" = "Biscuits & Cookies"
+    return "".join(str(v or "").split()).lower()
 
 
 def _lookup(pairs: list, value) -> Optional[str]:
@@ -604,11 +605,30 @@ class Run:
         for row, r in self.rows["products"]:
             sku, name, cat_name = _text(r.get("sku")), _text(r.get("name")), _text(r.get("category"))
             missing = False
-            for col, v in (("sku", sku), ("name", name), ("category", cat_name)):
+            # Checked in the order the Super Admin fills them: category, then product name, then product code.
+            for col, v in (("category", cat_name), ("name", name), ("sku", sku)):
                 if not v:
                     self._err("products", row, col, f"{self._header('products', col)} is required.")
                     missing = True
             if missing:
+                continue
+            cat = self.cats.get(_key(cat_name))
+            if cat is None:
+                have = others.get(_key(cat_name))
+                if have is None:
+                    self._err("products", row, "category", f"“{cat_name}” isn't a category: add it on the Categories sheet.")
+                    continue
+                if not have.is_active:
+                    self._err("products", row, "category", f"The category “{have.name}” is inactive.")
+                    continue
+                cat = self.cats[_key(cat_name)] = {"id": have.id, "name": have.name, "code": have.project_id, "new": False, "row": None}
+            # The same product name already in this category (spaces and letter case don't count): one
+            # clear error, and the product's rows on the other sheets are skipped quietly.
+            same = next((p for p in self.db.query(Product).filter(Product.category_id == cat["id"]).all()
+                         if _key(p.name) == _key(name)), None) if not cat.get("new") else None
+            if same is not None:
+                self.existing.add(_key(sku))
+                self._err("products", row, "name", f"A product named “{same.name}” already exists in the {cat['name']} category.")
                 continue
             if _key(sku) in self.products:
                 self._err("products", row, "sku", f"{sku} is on the Products sheet twice (row {self.products[_key(sku)]['row']}).")
@@ -621,16 +641,6 @@ class Run:
                           f"The product “{have.name}” ({have.sku}) already exists"
                           + (f" in the {where.name} category" if where else "") + ".")
                 continue
-            cat = self.cats.get(_key(cat_name))
-            if cat is None:
-                have = others.get(_key(cat_name))
-                if have is None:
-                    self._err("products", row, "category", f"“{cat_name}” isn't a category: add it on the Categories sheet.")
-                    continue
-                if not have.is_active:
-                    self._err("products", row, "category", f"The category “{have.name}” is inactive.")
-                    continue
-                cat = self.cats[_key(cat_name)] = {"id": have.id, "name": have.name, "code": have.project_id, "new": False, "row": None}
             body = self._model("products", row, fields, ProductIn, category_id=cat["id"], name=name, sku=sku,
                                description=_text(r.get("description")))
             if body is None:

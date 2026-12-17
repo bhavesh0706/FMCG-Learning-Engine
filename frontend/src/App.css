@@ -14792,3 +14792,17 @@ code { background: #eef2f8; color: #1e3a5f; border: 1px solid #d7e0ec; border-ra
 
 /* Survey Questions step: "N of M answered" with the Clear All button beside it */
 .survey-step-actions { display: inline-flex; align-items: center; gap: 12px; }
+
+/* Approved Ingredients, view only (survey collecting): chips without tick boxes or × */
+.snap-panel .std-block { margin: 12px 0 16px; }
+.appr-chips.appr-view li { padding-left: 14px; padding-right: 14px; }
+
+/* Recipe standards still needed before the recipe (product page) */
+.std-missing { margin: 16px 0; padding: 16px 20px; border: 1px solid #f2c99a; background: #fff7ec; border-radius: 14px; }
+.std-missing h3 { margin: 0 0 4px; font-size: 15px; color: #8a5a1f; }
+.std-missing p { margin: 0 0 10px; font-size: 13px; }
+.std-missing ul { list-style: none; margin: 0 0 4px; padding: 0; display: grid; gap: 6px; }
+.std-missing li { display: flex; gap: 10px; flex-wrap: wrap; font-size: 13.5px; }
+.std-missing li strong { min-width: 140px; color: var(--ink, #1c2533); }
+.std-missing li span { color: #8a5a1f; }
+.std-missing .btn { margin-top: 10px; }
