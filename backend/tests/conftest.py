@@ -242,7 +242,7 @@ def start_survey(client, user: User, product: Product) -> dict:
     r = client.post(
         "/surveys/respondents",
         headers=auth(user),
-        json={"name": "Customer Test", "mobile": "9876543210", "location": "Andheri, Mumbai", "consent_given": True},
+        json={"name": "Customer Test", "mobile": "024 123 4567", "location": "Andheri, Mumbai", "consent_given": True},
     )
     assert r.status_code == 201, r.text
     respondent_id = r.json()["id"]

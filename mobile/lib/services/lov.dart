@@ -5,7 +5,8 @@
 */
 
 class LovValue {
-  const LovValue({required this.id, required this.label, this.parentId, this.aliases = const [], this.code = '', this.behavesLike});
+  const LovValue({required this.id, required this.label, this.parentId, this.aliases = const [], this.code = '', this.behavesLike,
+      this.extra = const {}});
 
   final int id;
   final String label;
@@ -17,6 +18,9 @@ class LovValue {
 
   /// Other names of the same place (e.g. "Bangalore" for Bengaluru), from `extra.aliases`.
   final List<String> aliases;
+
+  /// The value's extra settings from Master (a unit's `to_base`/`base`, an ingredient's `density`).
+  final Map<String, dynamic> extra;
 }
 
 /// The currency every price is shown in: the ACTIVE value of Master > Currency, the same as
@@ -74,6 +78,7 @@ class Lov {
                 aliases: [
                   for (final a in ((v['extra'] is Map ? v['extra']['aliases'] : null) as List? ?? const [])) '$a',
                 ],
+                extra: v['extra'] is Map ? Map<String, dynamic>.from(v['extra'] as Map) : const {},
               ),
         ];
       });

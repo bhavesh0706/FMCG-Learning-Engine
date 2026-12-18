@@ -702,6 +702,8 @@ class _EditProjectPageState extends State<EditProjectPage> {
   late final _description = TextEditingController(text: str(widget.project['description']));
   late final _total = TextEditingController(text: widget.project['total_target'] == null ? '' : '${intOf(widget.project['total_target'])}');
   bool get _closed => widget.project['closed'] == true;
+  // Kicked off (a survey has started, or the project ended): the name and description are fixed.
+  bool get _kickedOff => _closed || (str(widget.project['status']).isNotEmpty && str(widget.project['status']) != 'draft');
   bool _busy = false;
   String? _error;
 
@@ -730,8 +732,10 @@ class _EditProjectPageState extends State<EditProjectPage> {
       if (totalChanged) {
         await _api('PUT', '/org/projects/${intOf(widget.project['id'])}/target', body: {'total_target': int.parse(_total.text.trim())});
       }
-      await _api('PUT', '/org/projects/${intOf(widget.project['id'])}',
-          body: {'project_name': _name.text.trim(), 'description': _description.text.trim().isEmpty ? null : _description.text.trim()});
+      if (!_kickedOff) {
+        await _api('PUT', '/org/projects/${intOf(widget.project['id'])}',
+            body: {'project_name': _name.text.trim(), 'description': _description.text.trim().isEmpty ? null : _description.text.trim()});
+      }
       if (mounted) Navigator.of(context).pop(true);
     } on ApiException catch (e) {
       if (mounted) setState(() {
@@ -759,9 +763,17 @@ class _EditProjectPageState extends State<EditProjectPage> {
           Expanded(child: fixed('Category code', str(asJson(p['category'])['code'], '—'))),
         ]),
         const SizedBox(height: 10),
-        TextField(controller: _name, textInputAction: TextInputAction.done, onSubmitted: (_) { if (!_busy) _save(); }, decoration: InputDecoration(label: requiredLabel('Project name'))),
-        const SizedBox(height: 10),
-        TextField(controller: _description, minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'Description (optional)')),
+        if (_kickedOff) ...[
+          fixed('Project name', str(p['project_name'])),
+          const SizedBox(height: 10),
+          TextField(controller: _description, enabled: false, minLines: 2, maxLines: 4,
+              decoration: const InputDecoration(labelText: 'Description',
+                  helperText: "The project has been kicked off, so its name and description can't be changed.", helperMaxLines: 2)),
+        ] else ...[
+          TextField(controller: _name, textInputAction: TextInputAction.done, onSubmitted: (_) { if (!_busy) _save(); }, decoration: InputDecoration(label: requiredLabel('Project name'))),
+          const SizedBox(height: 10),
+          TextField(controller: _description, minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'Description (optional)')),
+        ],
         const SizedBox(height: 10),
         fixed('Category', str(asJson(p['category'])['name'])),
         const SizedBox(height: 10),
@@ -950,6 +962,9 @@ class _PlanEditorSheetState extends State<_PlanEditorSheet> {
   late String? _start = widget.plan?['start_date'] as String?;
   late String? _end = widget.plan?['end_date'] as String?;
   late String _audience = str(widget.plan?['audience']);
+  // Once the Admin has allocated the team, the plan's audience and dates are fixed.
+  late final bool _fixedSlot = ((widget.plan?['members'] as List?) ?? const [])
+      .fold<int>(0, (n, m) => n + intOf(asJson(m)['target'])) > 0;
   bool _busy = false;
   bool _tried = false; // Save was pressed: missing dates are shown in red
   String? _error;
@@ -1037,9 +1052,10 @@ class _PlanEditorSheetState extends State<_PlanEditorSheet> {
   Widget build(BuildContext context) {
     Widget dateBox(String label, String? value, bool start) => Expanded(
           child: InkWell(
-            onTap: () => _pick(start),
+            onTap: _fixedSlot ? null : () => _pick(start),
             child: InputDecorator(
               decoration: InputDecoration(
+                enabled: !_fixedSlot,
                 label: requiredLabel(label),
                 prefixIcon: const Icon(Icons.calendar_month_outlined, size: 18),
                 errorText: _tried && value == null ? 'Required' : null,
@@ -1089,12 +1105,18 @@ class _PlanEditorSheetState extends State<_PlanEditorSheet> {
                 DropdownMenuItem(value: 'internal', child: Text('Internal only')),
                 DropdownMenuItem(value: 'external', child: Text('External only')),
               ],
-              onChanged: (v) => setState(() => _audience = v ?? ''),
+              onChanged: _fixedSlot ? null : (v) => setState(() => _audience = v ?? ''),
             ),
           ),
         ]),
         const SizedBox(height: 10),
         Row(children: [dateBox('Start date', _start, true), const SizedBox(width: 10), dateBox('End date', _end, false)]),
+        if (_fixedSlot)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text('The Admin already allocated the team, so you can only increase the responses. '
+                'The audience, start date and end date are fixed.', style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+          ),
         const SizedBox(height: 10),
         TextField(controller: _notes, minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'Other requirements')),
         if (_error != null) ...[const SizedBox(height: 10), Text(_error!, style: TextStyle(color: AppColors.neg))],

@@ -320,11 +320,15 @@ class ValueIn(BaseModel):
     factor: Optional[float] = Field(default=None, gt=0)
     # Question type: the built-in type a new type works like (its answers, options and report).
     behaves_like: Optional[str] = Field(default=None, max_length=30)
+    # Ingredient: kg per litre, to convert between kg and litres in recipes (none = 1, like water).
+    density: Optional[float] = Field(default=None, ge=0, le=25)
 
 
 class ValuePatch(BaseModel):
     description: Optional[str] = Field(default=None, max_length=255)
     factor: Optional[float] = Field(default=None, gt=0)
+    # Ingredient: kg per litre; 0 removes it (back to 1, like water).
+    density: Optional[float] = Field(default=None, ge=0, le=25)
     is_active: Optional[bool] = None
     sort_order: Optional[int] = Field(default=None, ge=0, le=10000)
 
@@ -394,6 +398,8 @@ def add_value(table_id: int, body: ValueIn, request: Request, db: Session = Depe
         # Nothing to choose: a new question type is answered as text, a new rule type is checked by people.
         base = body.behaves_like if body.behaves_like in BEHAVES_LIKE[m.master_code] else ADDED_BEHAVES_LIKE[m.master_code]
         extra = {"behaves_like": base}
+    if m.master_code == "INGREDIENT" and body.density:
+        extra = {"density": body.density}
     rows = db.query(OtherMasterData).filter(OtherMasterData.master_id == m.id).all()
     if any(r.data_code.lower() == code.lower() for r in rows):
         raise HTTPException(status_code=409, detail=f"The value code “{code}” is already in “{m.master_name}”.")
@@ -431,6 +437,13 @@ def change_value(value_id: int, body: ValuePatch, request: Request, db: Session 
         if "to_base" not in (v.extra or {}):
             raise HTTPException(status_code=422, detail=f"“{v.data_code}” isn't a unit of measure: it has no conversion factor.")
         v.extra = {**(v.extra or {}), "to_base": body.factor}  # a new dict, so the JSON column is saved
+    if body.density is not None:
+        if m.master_code != "INGREDIENT":
+            raise HTTPException(status_code=422, detail="Only ingredients have a density.")
+        extra = {k: x for k, x in (v.extra or {}).items() if k != "density"}
+        if body.density > 0:
+            extra["density"] = body.density
+        v.extra = extra or None
     db.commit()
     unit_table.invalidate()
     if m.master_code == "CURRENCY":

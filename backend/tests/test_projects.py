@@ -466,6 +466,10 @@ def test_the_admin_shares_the_target_among_the_team_and_nobody_exceeds_their_sha
     # The team is allocated: the Super Admin can only increase the plan's responses, never lower them.
     lower = client.put(f"/action-plans/{plan['id']}", headers=auth(org), json={**PLAN_DATES, **PLAN, "target": 3, "cities": []})
     assert lower.status_code == 409 and "can't go below 4 responses" in lower.json()["detail"]
+    # ...and its audience and dates are fixed
+    for change in ({"audience": "internal"}, {"end_date": day(20)}):
+        r = client.put(f"/action-plans/{plan['id']}", headers=auth(org), json={**PLAN_DATES, **PLAN, "target": 4, "cities": [], **change})
+        assert r.status_code == 409 and "audience, start date and end date" in r.json()["detail"], change
 
     hist = client.get(f"/admin/action-plans/{plan['id']}/allocation-history", headers=auth(admin)).json()["history"]
     assert {(h["old"], h["new"]) for h in hist} >= {(None, 2), (2, 3), (None, 1)} and all(h["by"] for h in hist)
@@ -629,3 +633,19 @@ def test_a_project_needs_the_products_setup_finished_whatever_the_screen_shows(c
     client.put(f"/products/{pid}/recipe", headers=auth(org), json=RECIPE)
     assert client.post("/org/projects", headers=auth(org), json={"project_name": "Now ready", "category_id": cid,
                                                                   "product_id": pid}).status_code == 201
+
+
+def test_name_and_description_are_fixed_after_kick_off(client, db):
+    org = make_user(db, role="client")
+    cid, _, pid = _setup(client, org, project=False)
+    proj = client.post("/org/projects", headers=auth(org), json={"project_name": "Lime", "category_id": cid, "product_id": pid,
+                                                                 "total_target": 4}).json()["id"]
+    client.post(f"/org/projects/{proj}/plans", headers=auth(org), json={**PLAN_DATES, **PLAN, "target": 4, "cities": []})
+    # Before kick-off both can change
+    assert client.put(f"/org/projects/{proj}", headers=auth(org), json={"project_name": "Lime 2", "description": "x"}).status_code == 200
+    assert client.post(f"/org/projects/{proj}/start", headers=auth(org), json={"due_date": survey_end(client, auth(org), proj)}).status_code == 200
+    for body in ({"project_name": "Lime 3"}, {"description": "changed"}):
+        r = client.put(f"/org/projects/{proj}", headers=auth(org), json=body)
+        assert r.status_code == 409 and "kicked off" in r.json()["detail"], body
+    # Saving the same values (the Edit page sends both) still works
+    assert client.put(f"/org/projects/{proj}", headers=auth(org), json={"project_name": "Lime 2", "description": "x"}).status_code == 200

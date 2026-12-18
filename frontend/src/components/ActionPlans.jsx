@@ -89,7 +89,7 @@ function AllocCity({ label, cities, options, onChange }) {
 }
 
 /* The plan form: responses, dates, cities, audience, notes. */
-export function PlanFields({ value, onChange, idPrefix = "plan", limit = null, missing = {} }) {
+export function PlanFields({ value, onChange, idPrefix = "plan", limit = null, missing = {}, fixedSlot = false }) {
   const set = (k) => (e) => onChange({ ...value, [k]: e.target.value });
   const today = todayIso();
   const targetText = String(value.target ?? "");
@@ -114,7 +114,7 @@ export function PlanFields({ value, onChange, idPrefix = "plan", limit = null, m
       </label>
       <label className="field">
         <span className="field-label">Audience</span>
-        <Select className="input" value={value.audience} onChange={set("audience")}>
+        <Select className="input" value={value.audience} onChange={set("audience")} disabled={fixedSlot}>
           <option value="">Internal and external</option>
           <option value="internal">Internal only</option>
           <option value="external">External only</option>
@@ -122,12 +122,13 @@ export function PlanFields({ value, onChange, idPrefix = "plan", limit = null, m
       </label>
       <div className={`field${missing.start_date ? " has-error" : ""}`}>
         <span className="field-label" id={`${idPrefix}-start-l`}>Start date <span className="req" aria-hidden="true">*</span></span>
-        <DateField id={`${idPrefix}-start`} ariaLabel="Start date (required)" value={value.start_date} min={today}
+        <DateField id={`${idPrefix}-start`} ariaLabel="Start date (required)" value={value.start_date} min={fixedSlot ? undefined : today}
+          disabled={fixedSlot} clearable={!fixedSlot}
           onChange={(d) => onChange({ ...value, start_date: d, end_date: value.end_date && d && value.end_date < d ? "" : value.end_date })} />
       </div>
       <div className={`field${missing.end_date ? " has-error" : ""}`}>
         <span className="field-label" id={`${idPrefix}-end-l`}>End date <span className="req" aria-hidden="true">*</span></span>
-        <DateField id={`${idPrefix}-end`} ariaLabel="End date (required)" value={value.end_date}
+        <DateField id={`${idPrefix}-end`} ariaLabel="End date (required)" value={value.end_date} disabled={fixedSlot} clearable={!fixedSlot}
           min={value.start_date && value.start_date > today ? value.start_date : today}
           onChange={(d) => onChange({ ...value, end_date: d })} />
       </div>
@@ -194,9 +195,11 @@ export function PlanDialog({ productId, plan, onClose, onSaved, create, update, 
         <p className="field-hint ap-limit">Up to <strong>{limit}</strong> consumer responses for this plan (response target {total}).</p>
       )}
       <PlanFields value={form} onChange={(f) => { setForm(f); setError(""); }} idPrefix="action-plan" limit={limit}
+        fixedSlot={allocated > 0}
         missing={tried ? { start_date: !form.start_date, end_date: !form.end_date } : {}} />
       {allocated > 0 && !lowered && (
-        <p className="field-hint">The Admin already allocated the team for {oldTarget} responses, so you can only increase them.</p>
+        <p className="field-hint">The Admin already allocated the team for {oldTarget} responses, so you can only increase them.
+          The audience, start date and end date are fixed.</p>
       )}
       {lowered && (
         <p className="form-error" role="alert">Can't go below {oldTarget}: the team is already allocated. You can only increase it.</p>

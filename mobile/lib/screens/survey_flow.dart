@@ -20,6 +20,7 @@ import '../services/survey_queue.dart';
 import 'capture_screens.dart';
 import '../widgets/search_dropdown.dart';
 import '../services/name_input.dart';
+import '../services/phone.dart';
 
 /*
   Field survey on the phone, one step per screen:
@@ -489,10 +490,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
 
   String? _validateRespondent() {
     if (_name.text.trim().isEmpty) return "Enter the respondent's name.";
-    final digits = _mobile.text.replaceAll(RegExp(r'\D'), '');
-    if (_mobile.text.trim().isNotEmpty && (digits.length < 10 || digits.length > 13)) {
-      return 'Enter a valid mobile number (10 digits).';
-    }
+    if (ghanaMobile(_mobile.text) == null) return ghanaMobileProblem;
     if (_age.text.trim().isNotEmpty) {
       final a = int.tryParse(_age.text.trim());
       if (a == null || a < 1 || a > 120) return 'Enter an age between 1 and 120.';
@@ -950,7 +948,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
         categoryName: _categoryName(p),
         respondent: {
           'name': _name.text.trim(),
-          'mobile': _mobile.text.trim().isEmpty ? null : _mobile.text.trim(),
+          'mobile': (ghanaMobile(_mobile.text) ?? '').isEmpty ? null : ghanaMobile(_mobile.text),
           'address': _address.text.trim().isEmpty ? null : _address.text.trim(),
           'gender': _gender,
           'age': int.tryParse(_age.text.trim()),
@@ -1383,7 +1381,7 @@ class _SurveyFlowScreenState extends State<SurveyFlowScreen> {
         _projectDetails(),
         const _SectionLabel('Consumer details'),
         _field(_name, 'Full name *', capitalization: TextCapitalization.words, autofill: const [AutofillHints.name]),
-        _field(_mobile, 'Mobile (optional)', keyboard: TextInputType.phone, hint: '98765 43210'),
+        _field(_mobile, 'Mobile (optional)', keyboard: TextInputType.phone, hint: '024 123 4567'),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

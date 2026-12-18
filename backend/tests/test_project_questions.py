@@ -14,7 +14,7 @@ def _product(client, org):
 def _add_questions(client, org, pid, n):
     for i in range(n):
         assert client.post(f"/products/{pid}/questions", headers=auth(org),
-                           json={"text": f"Question {i + 1}?", "question_type": "rating"}).status_code in (200, 201)
+                           json={"text": _unique("Question ") + "?", "question_type": "rating"}).status_code in (200, 201)
 
 
 def _create(client, org, cid, pid):

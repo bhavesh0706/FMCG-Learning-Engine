@@ -10,7 +10,7 @@ import uuid
 from app.database.models import AnalysisJob, Respondent, SurveyResponse, UploadSession
 from tests.conftest import answers_payload, assign, auth, open_round
 
-CUSTOMER = {"name": "Offline Customer", "mobile": "9876500000", "location": "Pune", "consent_given": True}
+CUSTOMER = {"name": "Offline Customer", "mobile": "024 765 0000", "location": "Pune", "consent_given": True}
 
 
 def _ready(db, product, user):

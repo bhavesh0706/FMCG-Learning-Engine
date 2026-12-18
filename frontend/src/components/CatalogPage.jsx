@@ -8,7 +8,7 @@ import { CostComparison, RecommendationsPanel } from "./RecipeEconomics";
 import { ActionPlansSection } from "./ActionPlans";
 import KpiIcon from "./KpiIcon";
 import { fillMap, lovReady, lovValues, masterOptions, onLovLoaded, patchMap } from "../services/lov";
-import { toKg, unitCode, unitGroups, unitTable } from "../services/units";
+import { baseOf, inBase, toKg, unitCode, unitGroups, unitTable } from "../services/units";
 import { AttachmentsCard, LegacyStepsCard, StandardsCard } from "./RecipeExtras";
 
 // Price with up to 2 decimals; "—" when unknown (same as the old Costing table)
@@ -1143,7 +1143,8 @@ export function QuestionsTab({ product, onChanged = () => {}, onNotice, readOnly
       onChanged();
       onNotice({ tone: "ok", text: editing.id ? "Question updated." : "Question added." });
     } catch (err) {
-      onNotice({ tone: "error", text: catalogError(err, "The question couldn't be saved.") });
+      // Shown in the form itself (e.g. the same question is already in the list)
+      setEditing((e) => (e ? { ...e, error: catalogError(err, "The question couldn't be saved.") } : e));
     } finally {
       setBusy(false);
     }
@@ -1252,6 +1253,7 @@ export function QuestionsTab({ product, onChanged = () => {}, onNotice, readOnly
           Add An “Other (Please Specify)” Option: The Respondent Writes Their Own Answer
         </label>
       )}
+      {editing.error && <p className="form-error" role="alert">{editing.error}</p>}
       <div className="catalog-form-actions">
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing(null)}>Cancel</button>
         <button type="button" className="btn btn-primary btn-sm"
@@ -1416,15 +1418,28 @@ const markEditing = (id, on) => {
 /** True while the product's recipe has unsaved changes (kept after a refresh) or a section open for editing. */
 export const hasRecipeDraft = (id) => Boolean(id) && (Boolean(readDraft(id)) || openEditors.has(Number(id)));
 
+/** The unit the batch is measured in: "L" for a batch in litres (L, mL, kL), else "kg" (as on the server). */
+function batchBaseOf(recipe, units = unitTable()) {
+  const unit = String(recipe?.batch_unit || "").trim();
+  if (unit && Number(recipe?.batch_qty) > 0) return baseOf(unit, units) || "kg";
+  if (Number(recipe?.batch_kg) > 0) return "kg";
+  for (const m of String(recipe?.batch_size || "").toLowerCase().replace(/,/g, "").matchAll(/(\d+(?:\.\d+)?)\s*(\p{L}+)/gu)) {
+    const b = baseOf(m[2], units);
+    if (b) return b;
+  }
+  return "kg";
+}
+
 export function batchCheck(recipe) {
   const units = unitTable();
   const batch = batchKgOf(recipe) || batchFromText(recipe?.batch_size, units);
+  const base = batchBaseOf(recipe, units); // every ingredient is counted in the batch's unit
   let total = 0, weighed = false;
   for (const ing of recipe?.ingredients || []) {
     const qty = Number(String(ing.quantity ?? "").replace(/,/g, "").match(/-?\d+(?:\.\d+)?/)?.[0]);
-    const unit = unitOf(ing);
-    const f = toKg(unit, units);
-    if (ing.name?.trim() && Number.isFinite(qty) && f !== undefined) { total += qty * f; weighed = true; }
+    // kg <-> L through the ingredient's density (Master > Ingredient)
+    const amount = inBase(qty, unitOf(ing), base, ing.name, units);
+    if (ing.name?.trim() && Number.isFinite(qty) && amount !== undefined) { total += amount; weighed = true; }
   }
   if (!batch || !weighed) return { checked: false, ok: true, message: "" };
   total = Math.round(total * 1000) / 1000; // whole grams: no floating-point dust (0.1 + 0.2)
@@ -1434,14 +1449,15 @@ export function batchCheck(recipe) {
   const short = Math.round(Math.max(0, batch - total) * 1000) / 1000;
   const over = Math.round(Math.max(0, total - allowed) * 1000) / 1000;
   const ok = !short && !over;
-  const bandText = band ? `batches up to ${band[0]} kg` : `batches over ${TOLERANCE_BANDS[TOLERANCE_BANDS.length - 1][0]} kg`;
+  const u = base;
+  const bandText = band ? `batches up to ${band[0]} ${u}` : `batches over ${TOLERANCE_BANDS[TOLERANCE_BANDS.length - 1][0]} ${u}`;
   return {
-    checked: true, ok, pct, batch, total, allowed,
+    checked: true, ok, pct, batch, total, allowed, unit: u,
     message: ok
-      ? `Ingredients total ${kgText(total)} kg: within the ${kgText(batch)} kg batch (up to ${kgText(allowed)} kg allowed, +${pct}%).`
+      ? `Ingredients total ${kgText(total)} ${u}: within the ${kgText(batch)} ${u} batch (up to ${kgText(allowed)} ${u} allowed, +${pct}%).`
       : short
-        ? `Ingredients total ${kgText(total)} kg, ${kgText(short)} kg less than the ${kgText(batch)} kg batch. Add ${kgText(short)} kg (up to ${kgText(allowed)} kg is allowed), or change the batch size.`
-        : `Ingredients total ${kgText(total)} kg, more than the ${kgText(batch)} kg batch allows: up to ${kgText(allowed)} kg (+${pct}% tolerance for ${bandText}). Reduce the quantities or change the batch size.`,
+        ? `Ingredients total ${kgText(total)} ${u}, ${kgText(short)} ${u} less than the ${kgText(batch)} ${u} batch. Add ${kgText(short)} ${u} (up to ${kgText(allowed)} ${u} is allowed), or change the batch size.`
+        : `Ingredients total ${kgText(total)} ${u}, more than the ${kgText(batch)} ${u} batch allows: up to ${kgText(allowed)} ${u} (+${pct}% tolerance for ${bandText}). Reduce the quantities or change the batch size.`,
   };
 }
 const blankStep = () => ({ title: "", details: "", temperature: "", duration: "" });
@@ -1736,6 +1752,11 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
   const round2 = (v) => Math.round(v * 100) / 100;
   const liveCostPerKg = allCosted && comparable ? round2(live.reduce((n, r) => n + (r.inUse || 0), 0)) : null;
   const liveBatchCost = allCosted && isMass ? round2(live.reduce((n, r) => n + (r.kg || 0) * (r.cpk || 0), 0)) : null;
+  // The recipe cost is per one unit of the batch: per kg, or per L for a batch in litres.
+  const costUnit = comparable ? (isMass ? "kg" : "L") : (costing?.batch_unit || "kg");
+  // The ingredients' total in the batch's unit (kg <-> L through each ingredient's density), as the batch check counts it.
+  const totalCheck = batchCheck(recipe);
+  const totalQty = totalCheck.checked ? `${kgText(totalCheck.total)} ${totalCheck.unit}` : "";
 
   return (
     <div className="recipe" data-enter-scope>
@@ -1808,7 +1829,7 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
                 </Select>
               </span>
               <span className="field-hint" id="batch-kg-hint">
-                Whole numbers: 100, 200 …{recipe.batch_unit && recipe.batch_unit.toLowerCase() !== "kg" && batchKgOf(recipe) ? ` (= ${batchKgOf(recipe)} kg)` : ""}
+                Whole numbers: 100, 200 …{recipe.batch_unit && !["kg", "l"].includes(recipe.batch_unit.toLowerCase()) && batchKgOf(recipe) ? ` (= ${batchKgOf(recipe)} ${batchBaseOf(recipe)})` : ""}
               </span>
             </label>
             <div className="field recipe-field">
@@ -1979,16 +2000,25 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
                 <tfoot>
                   <tr>
                     <td><strong>Total</strong></td>
-                    <td className="num-cell"><strong>{comparable ? totalLabel : ""}</strong></td>
+                    <td className="num-cell">
+                      <strong>{totalQty || (comparable ? totalLabel : "")}</strong>
+                      {totalQty && <span className="tot-cap">Total batch size</span>}
+                    </td>
                     {comparable && <td><strong>100%</strong></td>}
                     {hasCosting && (
-                      <td className="num-cell muted">
-                        {(liveBatchCost ?? (comparable ? null : costing?.batch_cost)) != null ? `Batch: ${money(liveBatchCost ?? costing?.batch_cost)}` : ""}
+                      <td className="num-cell">
+                        {(liveBatchCost ?? (comparable ? null : costing?.batch_cost)) != null && (
+                          <>
+                            <strong>{money(liveBatchCost ?? costing?.batch_cost)}</strong>
+                            <span className="tot-cap">Total batch cost</span>
+                          </>
+                        )}
                       </td>
                     )}
                     {hasCosting && (
-                      <td className="num-cell" title={allCosted ? "Recipe cost per kg" : "Add a Cost per KG to every ingredient to see the recipe cost"}>
-                        <strong>{money(liveCostPerKg ?? (comparable ? null : costing?.cost_per_kg))}</strong><span className="muted cost-unit"> /kg</span>
+                      <td className="num-cell" title={allCosted ? `Recipe cost per ${costUnit}` : "Add a Cost per KG to every ingredient to see the recipe cost"}>
+                        <strong>{money(liveCostPerKg ?? (comparable ? null : costing?.cost_per_kg))}</strong><span className="muted cost-unit"> /{costUnit}</span>
+                        <span className="tot-cap">Recipe cost per {costUnit}</span>
                       </td>
                     )}
                     <td />
@@ -1996,6 +2026,12 @@ export function RecipeTab({ product, onNotice, onSaved, readOnly: readOnlyProp =
                 </tfoot>
               )}
             </table>
+            {hasCosting && (
+              <p className="cost-formulas">
+                <span><strong>Cost in Use</strong> = Cost per KG × Quantity ÷ Total batch size</span>
+                <span><strong>Total Batch Cost</strong> = Sum of (Quantity × Cost per KG)</span>
+              </p>
+            )}
           </div>
         ) : (
           <p className="recipe-empty">No ingredients yet.</p>

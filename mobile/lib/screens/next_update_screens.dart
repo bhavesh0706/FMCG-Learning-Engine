@@ -329,9 +329,14 @@ class _RecipeExtrasViewState extends State<RecipeExtrasView> {
               ),
             const Divider(),
             Row(children: [
-              const Expanded(child: Text('Recipe cost per kg', style: TextStyle(fontWeight: FontWeight.w800))),
+              Expanded(child: Text('Recipe cost per ${costing['batch_unit'] ?? 'kg'}', style: const TextStyle(fontWeight: FontWeight.w800))),
               Text(_money(costing['cost_per_kg']), style: const TextStyle(fontWeight: FontWeight.w800)),
             ]),
+            if (costing['batch_cost'] is num)
+              Row(children: [
+                const Expanded(child: Text('Total Batch Cost')),
+                Text(_money(costing['batch_cost'])),
+              ]),
             if (costing['missing_costs'] is List && (costing['missing_costs'] as List).isNotEmpty)
               Align(
                 alignment: Alignment.centerLeft,

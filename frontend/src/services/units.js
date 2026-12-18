@@ -52,3 +52,26 @@ export function unitCode(unit, groups = unitGroups()) {
   if (hit && groups.some(([, us]) => us.some(([code]) => code === hit.code))) return hit.code;
   return u;
 }
+
+/** The base ("kg" or "L") of a master unit or spelling; undefined when it isn't a known unit. */
+export const baseOf = (unit, table = unitTable()) => table[String(unit || "").trim().toLowerCase()]?.base;
+
+/** Each ingredient's density (kg per litre) from Master > Ingredient (extra.density); 1 (water) when not set. */
+export function densityOf(name) {
+  const key = String(name || "").trim().replace(/\s+/g, " ").toLowerCase();
+  if (!key) return 1;
+  const hit = (lovValues("INGREDIENT") || []).find((v) =>
+    [v.code, v.label].some((x) => String(x || "").trim().replace(/\s+/g, " ").toLowerCase() === key));
+  const d = Number(hit?.extra?.density);
+  return d > 0 ? d : 1;
+}
+
+/** `qty` `unit` of `ingredient` in `targetBase` ("kg" or "L"): kg <-> L through its density. Undefined for an unknown unit. */
+export function inBase(qty, unit, targetBase, ingredient, table = unitTable()) {
+  const u = table[String(unit || "").trim().toLowerCase()];
+  if (!u || !Number.isFinite(qty)) return undefined;
+  const own = qty * u.toKg;
+  if ((u.base || "kg") === targetBase) return own;
+  const d = densityOf(ingredient);
+  return targetBase === "L" ? own / d : own * d;
+}

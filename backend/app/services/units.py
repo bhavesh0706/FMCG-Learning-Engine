@@ -111,3 +111,85 @@ TO_KG = _UnitTable()
 
 def invalidate() -> None:
     TO_KG.invalidate()
+    DENSITY.invalidate()
+
+
+# ---------------------------------------------------------------- density (kg per litre)
+# Each ingredient's density is in Master > Ingredient (extra.density, kg per L). It converts an
+# ingredient weighed in kg into litres for a batch measured in litres (and the other way round).
+# No density given = 1 kg per L (water).
+INGREDIENT_MASTER = "INGREDIENT"
+
+
+def _key(name) -> str:
+    return " ".join(str(name or "").split()).lower()
+
+
+class _DensityTable:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._table: Optional[dict] = None
+        self._loaded_at = 0.0
+
+    def invalidate(self) -> None:
+        with self._lock:
+            self._table = None
+
+    def _from_db(self) -> dict:
+        from app.database.database import SessionLocal
+        from app.database.models import OtherMasterData, OtherMasterName
+
+        db = SessionLocal()
+        try:
+            master = db.query(OtherMasterName).filter(OtherMasterName.master_code == INGREDIENT_MASTER).first()
+            if master is None:
+                return {}
+            out = {}
+            for v in db.query(OtherMasterData).filter(OtherMasterData.master_id == master.id):
+                try:
+                    d = float((v.extra or {}).get("density"))
+                except (TypeError, ValueError):
+                    continue
+                if d > 0:
+                    out[_key(v.data_code)] = d
+                    out[_key(v.data_value)] = d
+            return out
+        except Exception:  # noqa: BLE001 - no database (tests of pure functions): water for everything
+            return {}
+        finally:
+            db.close()
+
+    def get(self, name) -> float:
+        with self._lock:
+            if self._table is None or time.monotonic() - self._loaded_at >= CACHE_SECONDS:
+                self._table, self._loaded_at = self._from_db(), time.monotonic()
+            return self._table.get(_key(name), 1.0)
+
+
+DENSITY = _DensityTable()
+
+
+def base_of(unit) -> Optional[str]:
+    """The base ("kg" or "L") of a master unit or spelling; None when it isn't a known unit."""
+    u = str(unit or "").strip().lower()
+    if u not in TO_KG:
+        return None
+    units = TO_KG.units()
+    by_lower = {code.lower(): base for code, (_, base) in units.items()}
+    code = u if u in by_lower else SPELLINGS.get(u, "").lower()
+    return by_lower.get(code, "kg")
+
+
+def in_base(qty: float, unit, target_base: str, ingredient=None) -> Optional[float]:
+    """`qty` `unit` of `ingredient` in `target_base` ("kg" or "L"), using the ingredient's density
+    between weight and volume. None when the unit isn't a master unit."""
+    u = str(unit or "").strip().lower()
+    factor = TO_KG.get(u)
+    if qty is None or factor is None:
+        return None
+    own = qty * factor
+    base = base_of(u) or "kg"
+    if base == target_base:
+        return own
+    density = DENSITY.get(ingredient) if ingredient else 1.0
+    return own / density if target_base == "L" else own * density

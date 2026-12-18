@@ -119,7 +119,11 @@ function ValueDialog({ table, value, parentOptions, onClose, onSaved }) {
     code: value?.code || "", description: value?.description || "", is_active: value ? value.is_active : true,
     parent_id: value?.parent?.id ? String(value.parent.id) : (parentOptions[0] ? String(parentOptions[0].id) : ""),
     factor: value?.extra?.to_base != null ? String(value.extra.to_base) : "",
+    density: value?.extra?.density != null ? String(value.extra.density) : "",
   });
+  // Ingredients have a density (kg per litre): recipes use it to turn kg into litres and back.
+  const isIngredient = table.code === "INGREDIENT";
+  const densityNum = form.density.trim() === "" ? 0 : Number(form.density.replace(/,/g, "."));
   // A value inside a category with a base unit (Measurement unit: kg / L) is a unit of measure:
   // it has a conversion factor, which every recipe calculation uses.
   const parentOpt = parentOptions.find((p) => String(p.id) === form.parent_id);
@@ -130,15 +134,20 @@ function ValueDialog({ table, value, parentOptions, onClose, onSaved }) {
   const save = async () => {
     if (!value && !form.code.trim()) return setError("Enter the value code.");
     if (base && !(factorNum > 0)) return setError(`Enter the conversion factor: 1 ${form.code.trim() || "unit"} = how many ${base}?`);
+    if (isIngredient && !(densityNum >= 0 && densityNum <= 25)) return setError("Enter the density as kg per litre, e.g. 1.03 (up to 25), or leave it empty.");
     setBusy(true);
     setError("");
     try {
       onSaved(value
-        ? await updateMasterValue(value.id, { description: form.description.trim(), is_active: form.is_active, ...(base ? { factor: factorNum } : {}) })
+        ? await updateMasterValue(value.id, {
+          description: form.description.trim(), is_active: form.is_active, ...(base ? { factor: factorNum } : {}),
+          ...(isIngredient ? { density: densityNum } : {}),
+        })
         : await addMasterValue(table.id, {
           code: form.code.trim(), description: form.description.trim() || null, is_active: form.is_active,
           parent_id: table.parent ? Number(form.parent_id) || null : null,
           ...(base ? { factor: factorNum } : {}),
+          ...(isIngredient && densityNum > 0 ? { density: densityNum } : {}),
         }));
     } catch (e) {
       setError(masterError(e, "The value couldn't be saved."));
@@ -192,7 +201,24 @@ function ValueDialog({ table, value, parentOptions, onClose, onSaved }) {
                 onChange={(e) => setForm({ ...form, factor: e.target.value.replace(/[^0-9.,eE-]/g, "") })} aria-label={`How many ${base} in one unit`} />
               <span className="om-factor-unit">{base}</span>
             </div>
-            <p className="field-hint">Used by the batch weight, costing and recipe standards.{base === "L" ? " 1 L is counted as 1 kg for batch weights." : ""}</p>
+            <p className="field-hint">Used by the batch size, costing and recipe standards. Between kg and litres, each ingredient's density (Master › Ingredient) is used.</p>
+          </section>
+        )}
+
+        {isIngredient && (
+          <section className="om-section" aria-label="Density">
+            <h3 className="om-section-title">Density</h3>
+            <div className="om-factor-box">
+              <span className="om-factor-unit">1 L</span>
+              <span className="om-factor-eq">=</span>
+              <input className="input" inputMode="decimal" value={form.density} placeholder="1"
+                onChange={(e) => setForm({ ...form, density: e.target.value.replace(/[^0-9.,]/g, "") })} aria-label="Kilograms in one litre" />
+              <span className="om-factor-unit">kg</span>
+            </div>
+            <p className="field-hint">
+              Turns kg into litres (and back) when a recipe batch is in another unit. Empty = 1, like water.
+              Examples: milk 1.03, vegetable oil 0.92, honey 1.42.
+            </p>
           </section>
         )}
 
@@ -337,6 +363,7 @@ export default function OtherMasters() {
   const current = Math.min(page, pages);
   const pageValues = size ? filtered.slice((current - 1) * size, current * size) : filtered;
   const isUnits = Boolean(detail?.parent_options?.some((p) => p.extra?.base)); // a table of units of measure
+  const isIngredients = t?.code === "INGREDIENT"; // each ingredient has a density (kg per litre)
   // What the server allows (api/other_masters.py may_add / may_edit), with its reason.
   const addProblem = t?.add_problem || "";
   const editProblem = t?.edit_problem || "";
@@ -515,6 +542,7 @@ export default function OtherMasters() {
                         <th scope="col">Value code</th>
                         <th scope="col">Description</th>
                         {isUnits && <th scope="col">Conversion</th>}
+                        {isIngredients && <th scope="col">Density</th>}
                         <th scope="col">Status</th>
                         <th scope="col">Last changed</th>
                         <th scope="col"><span className="visually-hidden">Actions</span></th>
@@ -528,6 +556,7 @@ export default function OtherMasters() {
                           <td><strong>{v.code}</strong></td>
                           <td>{v.description && v.description !== v.code ? v.description : <span className="muted">—</span>}</td>
                           {isUnits && <td>{v.extra?.to_base != null ? `1 ${v.code} = ${Number(v.extra.to_base).toLocaleString(undefined, { maximumSignificantDigits: 12 })} ${v.extra.base || ""}` : "—"}</td>}
+                          {isIngredients && <td>{v.extra?.density != null ? `${Number(v.extra.density)} kg per L` : <span className="muted">1 kg per L (default)</span>}</td>}
                           <td><span className={`status-chip ${v.is_active ? "is-ok" : "is-neutral"}`}>{v.is_active ? "Active" : "Inactive"}</span></td>
                           <td className="muted small">{fmt(v.mod_at || v.created_at)}{(v.mod_by || v.created_by) ? ` · ${v.mod_by || v.created_by}` : ""}</td>
                           <td className="om-row-actions">

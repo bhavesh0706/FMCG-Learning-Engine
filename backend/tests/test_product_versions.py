@@ -39,7 +39,7 @@ def _survey(client, db, person, product, version=None, rating=None):
     The survey person is assigned to the live round first, as an admin would."""
     assign(db, product, person)
     r = client.post("/surveys/respondents", headers=auth(person),
-                    json={"name": "Customer Test", "mobile": "9876543210", "location": "Pune", "consent_given": True})
+                    json={"name": "Customer Test", "mobile": "024 123 4567", "location": "Pune", "consent_given": True})
     assert r.status_code == 201, r.text
     body = {"product_id": product.id, "respondent_id": r.json()["id"]}
     if version is not None:
@@ -130,7 +130,7 @@ def test_a_version_that_was_never_surveyed_is_refused(client, db, org, alice, pr
     _two_versions(client, org, product)
     assign(db, product, alice)
     r = client.post("/surveys/respondents", headers=auth(alice),
-                    json={"name": "Customer Test", "mobile": "9876543210", "location": "Pune", "consent_given": True})
+                    json={"name": "Customer Test", "mobile": "024 123 4567", "location": "Pune", "consent_given": True})
     assert r.status_code == 201, r.text
     bad = client.post("/surveys/responses", headers=auth(alice),
                       json={"product_id": product.id, "respondent_id": r.json()["id"], "recipe_version": 7})

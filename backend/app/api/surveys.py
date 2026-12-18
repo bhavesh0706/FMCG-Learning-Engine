@@ -22,6 +22,7 @@ from typing import List, Literal, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.services.phone import ghana_mobile
 from app.services.text_limits import CustomerName
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -235,6 +236,11 @@ class RespondentCreate(BaseModel):
     @classmethod
     def check_client_uuid(cls, value):
         return _client_uuid(value)
+
+    @field_validator("mobile")
+    @classmethod
+    def check_mobile(cls, value):
+        return ghana_mobile(value)  # the Ghana standard, stored as +233 XX XXX XXXX
 
     @field_validator(
         "name",

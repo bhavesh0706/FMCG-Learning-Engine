@@ -629,31 +629,75 @@ class _RecipeTab extends StatelessWidget {
 // its own % (the server checks the same: services/recipe_tools.batch_check).
 const _toleranceBands = [(100, 2.0), (200, 1.8), (300, 1.6), (400, 1.5), (500, 1.4), (600, 1.3), (700, 1.2), (800, 1.1), (900, 1.0), (1000, 0.9)];
 const _toleranceAbove = 0.8;
-const _weightToKg = {'kg': 1.0, 'kgs': 1.0, 'g': 0.001, 'gm': 0.001, 'gms': 0.001, 'gram': 0.001, 'grams': 0.001, 'mg': 0.000001,
-  'l': 1.0, 'ltr': 1.0, 'litre': 1.0, 'liter': 1.0, 'ml': 0.001};
-const _batchUnits = {..._weightToKg, 'kilo': 1.0, 'kilos': 1.0, 'kilogram': 1.0, 'kilograms': 1.0, 't': 1000.0, 'ton': 1000.0,
-  'tons': 1000.0, 'tonne': 1000.0, 'tonnes': 1000.0, 'quintal': 100.0, 'quintals': 100.0};
+
+/// Units of measure and ingredient densities, from Master (GET /lov), as on the web and server:
+/// each unit's factor to its base (kg or L) is Master > Measurement unit (extra.to_base, extra.base);
+/// between kg and litres, each ingredient's density (kg per L) is Master > Ingredient (extra.density, 1 = water).
+class RecipeUnits {
+  RecipeUnits(Lov lov) {
+    for (final u in lov.values('MEASUREMENT_UNIT')) {
+      final f = u.extra['to_base'];
+      if (f is num && f > 0) _units[u.code.toLowerCase()] = (f.toDouble(), '${u.extra['base'] ?? 'kg'}');
+    }
+    _spellings.forEach((spelling, code) {
+      final hit = _units[code.toLowerCase()];
+      if (hit != null) _units.putIfAbsent(spelling, () => hit);
+    });
+    for (final i in lov.values('INGREDIENT')) {
+      final d = i.extra['density'];
+      if (d is num && d > 0) {
+        _density[_key(i.code)] = d.toDouble();
+        _density[_key(i.label)] = d.toDouble();
+      }
+    }
+  }
+
+  static final empty = RecipeUnits(Lov.empty);
+
+  // Other ways people write a master unit (the same list as the web's services/units.js).
+  static const _spellings = {
+    'kgs': 'kg', 'kilo': 'kg', 'kilos': 'kg', 'kilogram': 'kg', 'kilograms': 'kg', 'gm': 'g', 'gms': 'g', 'gram': 'g',
+    'grams': 'g', 'milligram': 'mg', 'milligrams': 'mg', 'ug': 'µg', 'microgram': 'µg', 'micrograms': 'µg',
+    't': 'MT', 'ton': 'MT', 'tons': 'MT', 'tonne': 'MT', 'tonnes': 'MT', 'ltr': 'L', 'ltrs': 'L', 'litre': 'L',
+    'litres': 'L', 'liter': 'L', 'liters': 'L', 'millilitre': 'mL', 'milliliter': 'mL', 'ul': 'µL',
+    'kilolitre': 'kL', 'kiloliter': 'kL',
+  };
+  final Map<String, (double, String)> _units = {};
+  final Map<String, double> _density = {};
+
+  static String _key(String s) => s.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+
+  /// (factor to its base, base) of a unit, or null when it isn't a master unit.
+  (double, String)? unit(String u) => _units[u.trim().toLowerCase()];
+
+  /// `qty` `unit` of `ingredient` in `base` ("kg" or "L"), through its density between kg and L.
+  double? inBase(double qty, String unit, String base, String ingredient) {
+    final u = this.unit(unit);
+    if (u == null) return null;
+    final own = qty * u.$1;
+    if (u.$2 == base) return own;
+    final d = _density[_key(ingredient)] ?? 1.0;
+    return base == 'L' ? own / d : own * d;
+  }
+}
 
 /// 102 -> "102", 304.8 -> "304.8" (at most 3 decimals).
 String _kg(double v) => (v * 1000).round() % 1000 == 0 ? '${v.round()}' : '${(v * 1000).round() / 1000}';
 
-/// (checked, ok, message) for a batch size text and (name, quantity, unit) rows.
-({bool checked, bool ok, String message}) batchCheck(String batchText, Iterable<(String, String, String)> rows) {
-  double? batch;
-  for (final m in RegExp(r'(\d+(?:\.\d+)?)\s*([a-z]+)').allMatches(batchText.toLowerCase().replaceAll(',', ''))) {
-    final f = _batchUnits[m.group(2)];
-    if (f != null) {
-      batch = double.parse(m.group(1)!) * f;
-      break;
-    }
-  }
+/// (checked, ok, message) for a batch size (quantity, unit) and (name, quantity, unit) rows, every
+/// ingredient counted in the batch's unit (kg, or L for a batch in litres).
+({bool checked, bool ok, String message}) batchCheck((double, String)? batchSize, Iterable<(String, String, String)> rows,
+    RecipeUnits units) {
+  final b = batchSize == null ? null : units.unit(batchSize.$2);
+  final batch = b == null ? null : batchSize!.$1 * b.$1;
+  final base = b?.$2 ?? 'kg';
   var total = 0.0;
   var weighed = false;
   for (final (name, qty, unit) in rows) {
     final q = double.tryParse(RegExp(r'-?\d+(?:\.\d+)?').firstMatch(qty.replaceAll(',', ''))?.group(0) ?? '');
-    final f = _weightToKg[unit.trim().toLowerCase()];
-    if (name.trim().isNotEmpty && q != null && f != null) {
-      total += q * f;
+    final amount = q == null ? null : units.inBase(q, unit.trim().isEmpty ? 'kg' : unit, base, name);
+    if (name.trim().isNotEmpty && amount != null) {
+      total += amount;
       weighed = true;
     }
   }
@@ -672,17 +716,18 @@ String _kg(double v) => (v * 1000).round() % 1000 == 0 ? '${v.round()}' : '${(v 
   final allowed = (size * (1 + pct / 100) * 1000).round() / 1000;
   final short = ((size - kg) * 1000).round() / 1000;
   final over = ((kg - allowed) * 1000).round() / 1000;
-  final bandText = band != null ? 'batches up to ${band.$1} kg' : 'batches over ${_toleranceBands.last.$1} kg';
+  final u = base;
+  final bandText = band != null ? 'batches up to ${band.$1} $u' : 'batches over ${_toleranceBands.last.$1} $u';
   if (short <= 0 && over <= 0) {
-    return (checked: true, ok: true, message: 'Ingredients total ${_kg(kg)} kg: within the ${_kg(size)} kg batch (up to ${_kg(allowed)} kg allowed, +$pct%).');
+    return (checked: true, ok: true, message: 'Ingredients total ${_kg(kg)} $u: within the ${_kg(size)} $u batch (up to ${_kg(allowed)} $u allowed, +$pct%).');
   }
   return (
     checked: true,
     ok: false,
     message: short > 0
-        ? 'Ingredients total ${_kg(kg)} kg, ${_kg(short)} kg less than the ${_kg(size)} kg batch. '
-            'Add ${_kg(short)} kg (up to ${_kg(allowed)} kg is allowed), or change the batch size.'
-        : 'Ingredients total ${_kg(kg)} kg, more than the ${_kg(size)} kg batch allows: up to ${_kg(allowed)} kg '
+        ? 'Ingredients total ${_kg(kg)} $u, ${_kg(short)} $u less than the ${_kg(size)} $u batch. '
+            'Add ${_kg(short)} $u (up to ${_kg(allowed)} $u is allowed), or change the batch size.'
+        : 'Ingredients total ${_kg(kg)} $u, more than the ${_kg(size)} $u batch allows: up to ${_kg(allowed)} $u '
             '(+$pct% tolerance for $bandText). Reduce the quantities or change the batch size.',
   );
 }
@@ -744,6 +789,8 @@ class _RecipeEditorPageState extends State<RecipeEditorPage> {
   String? _error;
   /// Recipe standards: the ingredients this recipe may use (empty = any ingredient may be typed).
   List<String> _approved = const [];
+  /// Units and ingredient densities from Master (for the batch total).
+  RecipeUnits _units = RecipeUnits.empty;
   // Recipe standards per ingredient: Usage % of the batch and Cost per KG (fill a row in).
   List<Json> _presets = const [];
   Json? _presetOf(String name) => _presets.where((p) => _k(str(p['ingredient'])) == _k(name)).firstOrNull;
@@ -775,6 +822,12 @@ class _RecipeEditorPageState extends State<RecipeEditorPage> {
   Set<String> get _used => {for (final r in _ingredients) if (r[0].text.trim().isNotEmpty) _k(r[0].text)};
 
   Future<void> _loadApproved() async {
+    try {
+      final lov = Lov.parse(await OrgApi.request('GET', '/lov'));
+      if (mounted) setState(() => _units = RecipeUnits(lov));
+    } catch (_) {
+      // Offline: the server checks the batch again when the recipe is saved.
+    }
     try {
       final full = await OrgApi.recipeFull(widget.productId);
       if (mounted) {
@@ -809,7 +862,7 @@ class _RecipeEditorPageState extends State<RecipeEditorPage> {
   void _addIngredient() => setState(() => _ingredients.add(List.generate(5, (_) => TextEditingController())));
 
   ({bool checked, bool ok, String message}) _check() =>
-      batchCheck(_batch.text, [for (final r in _ingredients) (r[0].text, r[1].text, r[2].text)]);
+      batchCheck(_batchSize, [for (final r in _ingredients) (r[0].text, r[1].text, r[2].text)], _units);
 
   Future<void> _save() async {
     FocusManager.instance.primaryFocus?.unfocus(); // Save works with the keyboard open

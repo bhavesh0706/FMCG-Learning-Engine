@@ -23,12 +23,12 @@ export const currencySymbol = () => currency().symbol;
 export function money(v, dash = "—") {
   if (v == null || v === "") return dash;
   const { code, symbol } = currency();
-  return `${symbol}${Number(v).toLocaleString(code === "INR" ? "en-IN" : undefined, { maximumFractionDigits: 2 })}`;
+  return `${symbol}${Number(v).toLocaleString(code === "INR" ? "en-IN" : "en-US", { maximumFractionDigits: 2 })}`;
 }
 
 /** A price in a PDF (its fonts may lack ₵): GHS 1,234.5; "-" when unknown. */
 export function moneyText(v, dash = "-") {
   if (v == null || v === "") return dash;
   const { code } = currency();
-  return `${code} ${Number(v).toLocaleString(code === "INR" ? "en-IN" : undefined, { maximumFractionDigits: 2 })}`;
+  return `${code} ${Number(v).toLocaleString(code === "INR" ? "en-IN" : "en-US", { maximumFractionDigits: 2 })}`;
 }

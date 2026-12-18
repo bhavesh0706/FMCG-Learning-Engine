@@ -13,6 +13,7 @@ import { captureFix, describeFix, fixFields, isPlaceholder, keepFix, keptFix, pl
 import Select from "./Select";
 import { confirmDialog } from "./ConfirmDialog";
 import { QuestionMic, QuestionMicMessage, useVoiceAnswers, VoiceAnswersBar } from "./VoiceAnswers";
+import { GHANA_MOBILE_PROBLEM, ghanaMobile } from "../services/phone";
 
 /*
   Field survey, steps 1-3: Product -> Respondent -> Questions.
@@ -689,9 +690,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
       if (!myCities.some((c) => c.toLowerCase() === city))
         return `You survey customers in ${myCities.join(", ")} only (action plan “${myPlan.plan_name}”).`;
     }
-    const digits = respondent.mobile.replace(/\D/g, "");
-    if (respondent.mobile.trim() && (digits.length < 10 || digits.length > 13))
-      return "Enter a valid mobile number (10 digits, optionally with country code).";
+    if (ghanaMobile(respondent.mobile) === null) return GHANA_MOBILE_PROBLEM;
     if (respondent.age !== "") {
       const age = Number(respondent.age);
       if (!Number.isInteger(age) || age < 1 || age > 120) return "Enter an age between 1 and 120.";
@@ -745,7 +744,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
       place: { label: surveyLocation.trim(), city: surveyPlace?.city || "", state: surveyPlace?.state || "", country: surveyPlace?.country || "", coords },
       respondent: {
         name: respondent.name.trim(),
-        mobile: respondent.mobile.trim() || null,
+        mobile: ghanaMobile(respondent.mobile) || null,
         address: respondent.address.trim() || null,
         gender: respondent.gender || null,
         age: respondent.age === "" ? null : Number(respondent.age),
@@ -1023,7 +1022,7 @@ export default function SurveyWorkflow({ onReady, locked = false, initialContext
                   </Field>
                   <Field label="Mobile (optional)">
                     {(id) => (
-                      <input id={id} className="input" type="tel" inputMode="tel" autoComplete="off" placeholder="98765 43210"
+                      <input id={id} className="input" type="tel" inputMode="tel" autoComplete="off" placeholder="024 123 4567"
                         title="Never shown in product reports"
                         value={respondent.mobile} onChange={(e) => setRespondent({ ...respondent, mobile: e.target.value })} />
                     )}

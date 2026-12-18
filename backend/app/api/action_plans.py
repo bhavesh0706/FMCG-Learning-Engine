@@ -207,8 +207,15 @@ def update_action_plan(plan_id: int, body: ActionPlanBody, request: Request, db:
     plan = _plan(db, plan_id)
     rnd = _editable(db, plan)
     old_target = plan.target or 0
+    old_fixed = (plan.audience or None, plan.start_date, plan.end_date)
     try:
         P.apply_fields(plan, body.model_dump())
+        # Once the Admin has allocated the team, the plan's audience and dates are fixed:
+        # the survey persons were given their share for exactly these.
+        if (plan.audience or None, plan.start_date, plan.end_date) != old_fixed and \
+                sum(m.target or 0 for m in P.members_of(db, [plan.id]).get(plan.id, [])):
+            raise P.PlanError(f"The Admin already allocated the team of “{plan.name}”, so its audience, start date "
+                              "and end date can't be changed.", 409)
         P.check_total(_plan_total(db, plan), db.get(Product, plan.product_id).name, P.sibling_target(db, plan), old_target,
                       plan.target, used=_used_before(db, plan))
         # New dates / audience may now match another plan that surveys one of this plan's cities

@@ -53,9 +53,9 @@ export function CostingCard({ costing }) {
           </tbody>
           <tfoot>
             <tr>
-              <td><strong>Recipe cost per kg</strong></td>
+              <td><strong>Recipe cost per {costing.batch_unit || "kg"}</strong></td>
               <td className="num-cell"><strong>100%</strong></td>
-              <td className="num-cell muted">{costing.batch_cost != null ? `Batch: ${money(costing.batch_cost)}` : ""}</td>
+              <td className="num-cell muted">{costing.batch_cost != null ? `Total Batch Cost: ${money(costing.batch_cost)}` : ""}</td>
               <td className="num-cell"><strong>{money(costing.cost_per_kg)}</strong></td>
             </tr>
           </tfoot>

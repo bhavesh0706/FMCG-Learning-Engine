@@ -22,7 +22,7 @@ from typing import Optional
 
 # Units of measure and their factors come from Other Master > Measurement unit (services/units.py):
 # a live, read-only mapping {unit or spelling: kg per unit}. No unit is listed in code.
-from app.services.units import TO_KG  # noqa: E402
+from app.services.units import TO_KG, base_of, in_base  # noqa: E402
 
 
 def _number(value) -> Optional[float]:
@@ -47,11 +47,11 @@ def tolerance_pct(batch_kg: float) -> float:
     return TOLERANCE_ABOVE
 
 
-def _band_limit(batch_kg: float) -> str:
+def _band_limit(batch_kg: float, unit: str = "kg") -> str:
     for limit, _ in TOLERANCE_BANDS:
         if batch_kg <= limit:
-            return f"batches up to {limit} kg"
-    return f"batches over {TOLERANCE_BANDS[-1][0]} kg"
+            return f"batches up to {limit} {unit}"
+    return f"batches over {TOLERANCE_BANDS[-1][0]} {unit}"
 
 
 
@@ -75,6 +75,20 @@ def batch_target_kg(recipe: Optional[dict]) -> Optional[float]:
     if qty and unit in TO_KG:
         return round(qty * TO_KG[unit], 6)
     return recipe.get("batch_kg") or batch_weight_kg(recipe.get("batch_size"))
+
+
+def batch_base(recipe: Optional[dict]) -> str:
+    """The unit the batch is measured in: "L" for a batch in litres (L, mL, kL), else "kg"."""
+    recipe = recipe or {}
+    unit = str(recipe.get("batch_unit") or "").strip()
+    if unit and _number(recipe.get("batch_qty")):
+        return base_of(unit) or "kg"
+    if recipe.get("batch_kg"):
+        return "kg"
+    for m in re.finditer(r"(\d+(?:\.\d+)?)\s*([^\W\d_]+)", str(recipe.get("batch_size") or "").lower().replace(",", "")):
+        if m.group(2) in TO_KG:
+            return base_of(m.group(2)) or "kg"
+    return "kg"
 
 
 def batch_amount(recipe: Optional[dict]) -> str:
@@ -115,15 +129,18 @@ def _unit_of(ing: dict) -> str:
 def batch_check(recipe: Optional[dict]) -> dict:
     """Do the weighed ingredients fit the batch: at least the batch size, at most its tolerance over?"""
     recipe = recipe or {}
-    batch = batch_target_kg(recipe)
+    batch = batch_target_kg(recipe)  # in the batch's own base: kg, or L for a batch in litres
+    base = batch_base(recipe)
     grams = 0
     weighed = False
     for ing in recipe.get("ingredients") or []:
         if not str(ing.get("name") or "").strip():
             continue
         qty, unit = _number(ing.get("quantity")), _unit_of(ing)
-        if qty is not None and unit in TO_KG:
-            grams += round(qty * TO_KG[unit] * 1000, 3)
+        # In the batch's unit: kg <-> L through the ingredient's density (Master > Ingredient)
+        amount = in_base(qty, unit, base, ing.get("name")) if qty is not None else None
+        if amount is not None:
+            grams += round(amount * 1000, 3)
             weighed = True
     total = round(grams) / 1000  # whole grams: no floating-point dust (0.1 + 0.2)
     if batch is None or not weighed:
@@ -133,22 +150,26 @@ def batch_check(recipe: Optional[dict]) -> dict:
     short = round(max(0.0, batch - total), 3)
     over = round(max(0.0, total - allowed), 3)
     ok = short == 0 and over == 0
+    u = base
     if ok:
-        message = f"Ingredients total {total:g} kg: within the {batch:g} kg batch (up to {allowed:g} kg allowed, +{pct:g}%)."
+        message = f"Ingredients total {total:g} {u}: within the {batch:g} {u} batch (up to {allowed:g} {u} allowed, +{pct:g}%)."
     elif short:
-        message = (f"Ingredients total {total:g} kg, {short:g} kg less than the {batch:g} kg batch. "
-                   f"Add {short:g} kg (up to {allowed:g} kg is allowed), or change the batch size.")
+        message = (f"Ingredients total {total:g} {u}, {short:g} {u} less than the {batch:g} {u} batch. "
+                   f"Add {short:g} {u} (up to {allowed:g} {u} is allowed), or change the batch size.")
     else:
-        message = (f"Ingredients total {total:g} kg, more than the {batch:g} kg batch allows: up to {allowed:g} kg "
-                   f"(+{pct:g}% tolerance for {_band_limit(batch)}). Reduce the quantities or change the batch size.")
-    return {"checked": True, "batch_kg": batch, "total_kg": total, "tolerance_pct": pct, "max_kg": allowed,
+        message = (f"Ingredients total {total:g} {u}, more than the {batch:g} {u} batch allows: up to {allowed:g} {u} "
+                   f"(+{pct:g}% tolerance for {_band_limit(batch, u)}). Reduce the quantities or change the batch size.")
+    return {"checked": True, "unit": u, "batch_kg": batch, "total_kg": total, "tolerance_pct": pct, "max_kg": allowed,
             "short_kg": short, "over_kg": over, "ok": ok, "message": message}
 
 
 def costing(recipe: Optional[dict]) -> dict:
     """Per-ingredient Usage % and Cost in Use, and the recipe's cost per kg."""
     ingredients = (recipe or {}).get("ingredients") or []
-    rows, kg = [], {}
+    # kg: each ingredient in its own unit's base (kg, or L), what its cost per unit applies to.
+    # share: the same amount in the batch's unit (kg <-> L through the ingredient's density), for Usage %.
+    base = batch_base(recipe)
+    rows, kg, share = [], {}, {}
     percent_given = {}
     for i, ing in enumerate(ingredients):
         qty, unit = _number(ing.get("quantity")), _unit_of(ing)
@@ -156,19 +177,26 @@ def costing(recipe: Optional[dict]) -> dict:
             percent_given[i] = qty
         elif qty is not None and unit in TO_KG:
             kg[i] = qty * TO_KG[unit]
-    total_kg = sum(kg.values())
+            share[i] = in_base(qty, unit, base, ing.get("name"))
+    total_kg = sum(share.values())
     for i, ing in enumerate(ingredients):
         usage = percent_given.get(i)
-        if usage is None and i in kg and total_kg > 0:
-            usage = kg[i] / total_kg * 100
+        if usage is None and i in share and total_kg > 0:
+            usage = share[i] / total_kg * 100
         cost = ing.get("cost_per_kg")
         cost = float(cost) if isinstance(cost, (int, float)) else _number(cost)
+        if cost is not None and i in kg and total_kg > 0:
+            in_use = cost * kg[i] / total_kg  # its cost in one unit (kg or L) of the batch
+        elif cost is not None and usage is not None:
+            in_use = cost * usage / 100
+        else:
+            in_use = None
         rows.append({
             "name": ing.get("name"),
             "kg": round(kg[i], 9) if i in kg else None,  # its weight in the batch (custom quantity rules; µg-precise)
             "usage_pct": round(usage, 2) if usage is not None else None,
             "cost_per_kg": cost,
-            "cost_in_use": round(cost * usage / 100, 2) if cost is not None and usage is not None else None,
+            "cost_in_use": round(in_use, 2) if in_use is not None else None,
         })
     known = [r["cost_in_use"] for r in rows if r["cost_in_use"] is not None]
     missing = [r["name"] for r in rows if r["cost_per_kg"] is None]
@@ -176,6 +204,7 @@ def costing(recipe: Optional[dict]) -> dict:
         "ingredients": rows,
         "cost_per_kg": round(sum(known), 2) if known else None,
         "batch_kg": round(total_kg, 3) if total_kg else None,
+        "batch_unit": base,
         "batch_check": batch_check(recipe),
         # Only when some weighed ingredient has a cost (no misleading "₹0" batch)
         "batch_cost": (round(sum(r["cost_per_kg"] * kg[i] for i, r in enumerate(rows) if i in kg and r["cost_per_kg"] is not None), 2)

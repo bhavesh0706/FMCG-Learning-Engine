@@ -755,8 +755,8 @@ function RecipeCodeDialog({ product, onClose }) {
                 <td><strong>Total</strong></td>
                 <td className="num-cell"><strong>{d.costing?.batch_kg != null ? `${d.costing.batch_kg} kg` : ""}</strong></td>
                 <td className="num-cell"><strong>100%</strong></td>
-                <td className="num-cell muted">{d.costing?.batch_cost != null ? `Batch: ${rupees(d.costing.batch_cost)}` : ""}</td>
-                <td className="num-cell"><strong>{rupees(d.costing?.cost_per_kg)}</strong>{d.costing?.cost_per_kg != null && <span className="muted"> /kg</span>}</td>
+                <td className="num-cell muted">{d.costing?.batch_cost != null ? `Total Batch Cost: ${rupees(d.costing.batch_cost)}` : ""}</td>
+                <td className="num-cell"><strong>{rupees(d.costing?.cost_per_kg)}</strong>{d.costing?.cost_per_kg != null && <span className="muted"> /{d.costing?.batch_unit || "kg"}</span>}</td>
                 <td />
               </tr>
             </tfoot>
@@ -2098,6 +2098,8 @@ function EditProjectPage({ projectId, focus = null }) {
     return () => clearTimeout(t);
   }, [loaded, focus]);
   if (!project) return error ? <ErrorPanel text={error} /> : <Loading />;
+  // Kicked off (a survey has started, or the project ended): the name and description are fixed.
+  const kickedOff = project.closed || (project.status && project.status !== "draft");
   const submit = async () => {
     if (form.project_name.trim().length < 2) return setError("Enter the project name (at least 2 characters).");
     const totalChanged = !project.closed && form.total.trim() !== (project.total_target != null ? String(project.total_target) : "");
@@ -2110,7 +2112,7 @@ function EditProjectPage({ projectId, focus = null }) {
     try {
       // The total first: the server refuses it below what's collected or planned (nothing else is saved then).
       if (totalChanged) await setProjectTarget(project.id, Number(form.total.trim()));
-      await updateProject(project.id, { project_name: form.project_name.trim(), description: form.description.trim() || null });
+      if (!kickedOff) await updateProject(project.id, { project_name: form.project_name.trim(), description: form.description.trim() || null });
       go(`projects/${project.id}`);
     } catch (e) {
       setError(orgError(e, "The project couldn't be saved."));
@@ -2138,15 +2140,28 @@ function EditProjectPage({ projectId, focus = null }) {
             {fixed("Project code", project.project_code)}
             {fixed("Category code", project.category.code || "—")}
           </div>
-          <label className="field">
-            <span className="field-label">Project name <span className="req">*</span></span>
-            <input className="input" maxLength={200} value={form.project_name} autoFocus onChange={(e) => setForm({ ...form, project_name: e.target.value })} />
-          </label>
-          <label className="field">
-            <span className="field-label">Description</span>
-            <textarea className="input" rows={3} maxLength={5000} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-            <WordCounter value={form.description} />
-          </label>
+          {kickedOff ? (
+            <>
+              {fixed("Project name", project.project_name)}
+              <div className="field">
+                <span className="field-label">Description</span>
+                <textarea className="input" rows={3} value={project.description || ""} placeholder="No description" readOnly disabled aria-readonly="true" />
+                <span className="field-hint">The project has been kicked off, so its name and description can't be changed.</span>
+              </div>
+            </>
+          ) : (
+            <>
+              <label className="field">
+                <span className="field-label">Project name <span className="req">*</span></span>
+                <input className="input" maxLength={200} value={form.project_name} autoFocus onChange={(e) => setForm({ ...form, project_name: e.target.value })} />
+              </label>
+              <label className="field">
+                <span className="field-label">Description</span>
+                <textarea className="input" rows={3} maxLength={5000} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                <WordCounter value={form.description} />
+              </label>
+            </>
+          )}
           <div className="field-row is-three">
             {fixed("Category", project.category.name)}
             {fixed("Product", project.product.name)}

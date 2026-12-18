@@ -536,6 +536,11 @@ def update_project(project_id: int, body: ProjectUpdate, request: Request, db: S
     _client(request)
     project = _get(db, project_id)
     data = body.model_dump(exclude_unset=True)
+    # Once kicked off (any survey started), the project's name and description are fixed.
+    name_changes = bool(data.get("project_name")) and data["project_name"].strip() != (project.project_name or "").strip()
+    desc_changes = "description" in data and (data["description"] or "").strip() != (project.description or "").strip()
+    if (name_changes or desc_changes) and _version_rounds(db, project, db.get(Product, project.product_id)):
+        raise HTTPException(status_code=409, detail="This project has been kicked off, so its name and description can't be changed.")
     if data.get("project_name"):
         project.project_name = data["project_name"]
     if "description" in data:

@@ -14806,3 +14806,8 @@ code { background: #eef2f8; color: #1e3a5f; border: 1px solid #d7e0ec; border-ra
 .std-missing li strong { min-width: 140px; color: var(--ink, #1c2533); }
 .std-missing li span { color: #8a5a1f; }
 .std-missing .btn { margin-top: 10px; }
+
+/* Recipe ingredients: Total row captions and the two costing formulas */
+.ing-table tfoot .tot-cap { display: block; margin-top: 2px; font-size: 11px; font-weight: 500; color: var(--muted, #6b7280); }
+.cost-formulas { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 8px 2px 0; font-size: 11.5px; color: var(--muted, #6b7280); }
+.cost-formulas strong { color: var(--text, #1f2937); font-weight: 600; }

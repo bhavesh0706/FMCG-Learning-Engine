@@ -61,10 +61,12 @@ def test_plans_with_the_same_dates_and_audience_cant_share_a_city(client, db, ad
     # another city is fine
     assert client.put(f"/admin/action-plans/{two['id']}/members", headers=auth(admin),
                       json={"members": [{"user_id": b.id, "cities": ["Pune"], "target": 5}]}).status_code == 200
-    # a different audience may survey the same city ...
-    client.put(f"/action-plans/{two['id']}", headers=auth(org), json={**PLAN_DATES, "target": 5, **slot, "audience": "internal"})
+    # a different audience may survey the same city (the audience changes only while no team is allocated) ...
+    client.put(f"/admin/action-plans/{two['id']}/members", headers=auth(admin), json={"members": []})
+    assert client.put(f"/action-plans/{two['id']}", headers=auth(org),
+                      json={**PLAN_DATES, "target": 5, **slot, "audience": "internal"}).status_code == 200
     assert client.put(f"/admin/action-plans/{two['id']}/members", headers=auth(admin),
                       json={"members": [{"user_id": b.id, "cities": ["Agra"], "target": 5}]}).status_code == 200
-    # ... but changing it back to the same dates and audience is refused
+    # ... and once its team is allocated, the audience can't be changed back
     back = client.put(f"/action-plans/{two['id']}", headers=auth(org), json={**PLAN_DATES, "target": 5, **slot})
-    assert back.status_code == 409 and "Agra" in back.json()["detail"]
+    assert back.status_code == 409 and "audience, start date and end date" in back.json()["detail"]

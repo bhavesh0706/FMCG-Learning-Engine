@@ -669,6 +669,26 @@ def list_products(
     return {"products": out}
 
 
+def _question_key(text, type_code, report_role, required) -> tuple:
+    """What makes two survey questions the same: the question (spaces and letter case ignored), its
+    answer type, how the client report uses it and whether it is required."""
+    return (_squash(text), str(type_code or ""), str(report_role or ""), bool(required))
+
+
+_SAME_QUESTION = "with the same answer type, report use and Required setting"
+
+
+def _no_same_question(db: Session, product_id: int, final, exclude_id: Optional[int] = None) -> None:
+    """Refuses a question that is already in the product's list (409)."""
+    key = _question_key(final.text, final.type_code or final.question_type, final.report_role, final.required)
+    for n, q in enumerate(_active_questions(db, product_id), start=1):
+        if q.id == exclude_id:
+            continue
+        if _question_key(q.text, getattr(q, "type_code", None) or q.question_type, getattr(q, "report_role", None), q.required) == key:
+            raise HTTPException(status_code=409, detail=f"This question is already question {n} (“{q.text}”) {_SAME_QUESTION}. "
+                                                        "Change it, or keep only one of them.")
+
+
 def question_dicts(questions) -> List[dict]:
     """
     Validate a list of questions (from a template, a product or a request) with the
@@ -687,7 +707,14 @@ def question_dicts(questions) -> List[dict]:
                                                              "type_label", "allow_other") if data.get(k) is not None})
         except ValueError as e:
             raise HTTPException(status_code=422, detail=f"Question {i}: {e}")
-        out.append(checked.model_dump())
+        d = checked.model_dump()
+        key = _question_key(d.get("text"), d.get("type_code") or d.get("question_type"), d.get("report_role"), d.get("required"))
+        for j, prev in enumerate(out, start=1):
+            if _question_key(prev.get("text"), prev.get("type_code") or prev.get("question_type"), prev.get("report_role"),
+                             prev.get("required")) == key:
+                raise HTTPException(status_code=422, detail=f"Question {i} is the same as question {j} (“{prev.get('text')}”) "
+                                                            f"{_SAME_QUESTION}: keep only one of them.")
+        out.append(d)
     if len(out) > MAX_QUESTIONS:
         raise HTTPException(status_code=422, detail=f"At most {MAX_QUESTIONS} questions are allowed; this has {len(out)}.")
     return out
@@ -970,6 +997,7 @@ def add_question(product_id: int, body: QuestionIn, request: Request, db: Sessio
     existing = _active_questions(db, product_id)
     if len(existing) >= MAX_QUESTIONS:
         raise HTTPException(status_code=400, detail=f"A product can have at most {MAX_QUESTIONS} questions.")
+    _no_same_question(db, product_id, body)
     question = SurveyQuestion(
         product_id=product_id,
         position=len(existing) + 1,
@@ -1015,6 +1043,8 @@ def update_question(question_id: int, body: QuestionUpdate, request: Request, db
     except ValidationError as e:
         message = e.errors()[0].get("msg", "Invalid question.").replace("Value error, ", "")
         raise HTTPException(status_code=422, detail=message)
+    if question.is_active or data.get("is_active"):
+        _no_same_question(db, question.product_id, final, exclude_id=question.id)
     question.text = final.text
     question.question_type = final.question_type
     question.type_code = final.type_code
